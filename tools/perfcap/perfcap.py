@@ -50,7 +50,7 @@ EVENTS = [
     ("boost", re.compile(r"(load|catch-up) boost (on|off)|more cores")),
     ("memory", re.compile(r"earthd\.memwatch|memory: |\bshed\b|rotat")),
     ("recycle", re.compile(r"recycl|hung|died|respawn")),
-    ("anchor", re.compile(r"\banchor\b.*(->|moved|new)|rebase", re.I)),
+    ("anchor", re.compile(r"earthd: anchor \d+ \(.*\) ready in|rebase", re.I)),
     ("warning", re.compile(r" WARNING ")),
     ("error", re.compile(r" ERROR |Traceback")),
 ]
@@ -266,6 +266,18 @@ def r1(x):
     return None if x is None else round(x, 1)
 
 
+SKIP_S = 15.0       # frames_after_start: the first SKIP_S s left out (harness start: the test car spawned, the world arriving)
+
+
+def frame_stats(ft):
+    mins = max(1e-9, sum(ft) / 60000.0)
+    return {"n": len(ft), "fps": r1(len(ft) / (sum(ft) / 1000.0)) if ft else None,
+            "p50": r1(q(ft, .5)), "p95": r1(q(ft, .95)), "p99": r1(q(ft, .99)), "p999": r1(q(ft, .999)),
+            "max": r1(max(ft) if ft else None),
+            "over33_min": r1(sum(x > 33.4 for x in ft) / mins), "over50_min": r1(sum(x > 50 for x in ft) / mins),
+            "over100_min": r1(sum(x > 100 for x in ft) / mins)}
+
+
 def summarize(out):
     m = json.load(open(os.path.join(out, "manifest.json")))
     S = {"label": m["label"], "note": m.get("note"), "cache": m.get("cache"), "commit": m["git"]["commit"],
@@ -273,12 +285,30 @@ def summarize(out):
     # frames
     ft = [float(x) for x in open(os.path.join(out, "game", "frames.txt")).read().split()] \
         if os.path.exists(os.path.join(out, "game", "frames.txt")) else []
-    mins = max(1e-9, sum(ft) / 60000.0)
-    S["frames"] = {"n": len(ft), "fps": r1(len(ft) / (sum(ft) / 1000.0)) if ft else None,
-                   "p50": r1(q(ft, .5)), "p95": r1(q(ft, .95)), "p99": r1(q(ft, .99)), "p999": r1(q(ft, .999)),
-                   "max": r1(max(ft) if ft else None),
-                   "over33_min": r1(sum(x > 33.4 for x in ft) / mins), "over50_min": r1(sum(x > 50 for x in ft) / mins),
-                   "over100_min": r1(sum(x > 100 for x in ft) / mins)}
+    S["frames"] = frame_stats(ft)
+    acc, k = 0.0, 0
+    while k < len(ft) and acc < SKIP_S * 1000:
+        acc += ft[k]
+        k += 1
+    S["frames_after_start"] = frame_stats(ft[k:])
+    # the world: how well the server kept up (tools/session_report.py on this run's log)
+    lp0 = os.path.join(out, "server.log")
+    if os.path.exists(lp0):
+        try:
+            r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "session_report.py"), "--log", lp0,
+                                "--no-record", "--json"], capture_output=True, text=True, timeout=120)
+            sess = json.loads(r.stdout)
+            sess = sess[-1] if isinstance(sess, list) else sess
+            w = {}
+            for key in ("terrain_s", "terrain_queue_s", "terrain_ready_s", "provisional_s", "road_tile_s",
+                        "road_queue_s", "road_work_s", "trees_tile_s"):
+                v = sess.get(key) or {}
+                w[key] = {"median": v.get("median"), "p95": v.get("p95"), "max": v.get("max"), "n": v.get("n")}
+            w["problems"] = sess.get("problems")
+            w["loads"] = sess.get("loads")
+            S["world"] = w
+        except (OSError, ValueError, subprocess.SubprocessError, IndexError) as e:
+            S["world"] = {"error": str(e)}
     # bins: engine CPU / GPU wait, Lua heap, the mod's parts per frame
     bins_p = os.path.join(out, "game", "bins.csv")
     if os.path.exists(bins_p):
@@ -374,6 +404,8 @@ def summarize(out):
 ROWS = [
     ("frames", "fps"), ("frames", "p50"), ("frames", "p95"), ("frames", "p99"), ("frames", "p999"), ("frames", "max"),
     ("frames", "over33_min"), ("frames", "over50_min"), ("frames", "over100_min"),
+    ("frames_after_start", "fps"), ("frames_after_start", "p99"), ("frames_after_start", "max"),
+    ("frames_after_start", "over50_min"), ("frames_after_start", "over100_min"),
     ("engine", "cpu_ms_mean"), ("engine", "cpu_ms_p95"), ("engine", "gpu_wait_ms_mean"),
     ("lua", "mb_max"), ("spikes", "n"),
     ("server", "pss_mb_mean"), ("server", "pss_mb_max"), ("server", "cpu_pct_mean"), ("server", "cpu_pct_p95"),
@@ -409,6 +441,13 @@ def render(sums):
         lines.append(f"| mod {p} ms/frame (max) | " + " | ".join(
             (lambda x: f"{x['ms_per_frame']:g} ({cell(x['max'])})" if x else "-")((s.get("mod_parts") or {}).get(p))
             for s in sums) + " |")
+    for k in ("terrain_s", "terrain_ready_s", "provisional_s", "road_tile_s", "road_queue_s"):
+        lines.append(f"| world.{k} median / p95 (n) | " + " | ".join(
+            (lambda x: f"{cell(x.get('median'))} / {cell(x.get('p95'))} ({cell(x.get('n'))})" if x else "-")(
+                ((s.get("world") or {}).get(k))) for s in sums) + " |")
+    for k in ("road_tile_not_ready", "plans_waited", "plans_waited_worst_s", "stalls", "workers_restarted"):
+        lines.append(f"| world.{k} | " + " | ".join(
+            cell(((s.get("world") or {}).get("problems") or {}).get(k)) for s in sums) + " |")
     for k in ("boost", "memory", "recycle", "anchor", "warning", "error"):
         lines.append(f"| events.{k} | " + " | ".join(cell((s.get("events") or {}).get(k)) for s in sums) + " |")
     notes = [f"- {s['label']}: {s['note']}" for s in sums if s.get("note")]
