@@ -226,3 +226,24 @@ with care. (replay1's per-pool split was lost to a sampler bug, fixed in `95a450
   need a builds-cold cache (downloads kept), issue 2.
 - Where the server's ~12.3 GB (mean) goes, by pool: road tiles 3.3, far tiles 3.4, terrain blocks 2.7, main process
   2.6, far buildings 0.9 GB.
+
+### Memory grows with distance until the server's own limit sheds caches (replays 2-3)
+
+Server PSS over a replay (chi-low50, 4-core test PC, Auto limit 19.2 GB): 6 GB at 60 s, 9 at 120 s, 10 at 180 s,
+12.5 at 240 s, 15 at 300 s, 17 at 360 s: **~2 GB a minute at 112 mph, close to linear, no plateau of its own**. At ~7
+min the memory watch hit "17559 MB of 19207: caches dropped where over 2183 MB" (each pool's caches), then ~16.4 GB
+with one far-tile process fewer (11 -> 10). The flattening is the budget machinery, not saturation.
+
+Processes (memwatch at 4.5 min): road tile 3 x ~1.45 GB, far tile 4 x ~1.14 GB, terrain block 2 x ~1.6 GB, main 2.6
+GB, far buildings 0.95 GB.
+
+CPU per pool (core-seconds over the 10 min replay, ~2,200 in all; the server saturates its 4 threads from ~60 s):
+terrain blocks 790-860 (~37 %), main 470-490 (~22 %), road tiles 340-400, far tiles 335-385, far buildings 175-190.
+
+Consequences:
+- Peak memory is set by the limit; what to compare is the **growth rate** (PSS at the checkpoints) and **where the
+  CPU goes** (core-seconds per pool). Both show in a 2.5-3 min replay (`perfcap.py replay --seconds 180`): the quick
+  test. Full replays confirm.
+- On a machine with less RAM the limit comes sooner and the sheds start earlier and repeat: a candidate for "falls
+  apart when RAM is tight" (issue 5).
+- Terrain blocks take the most CPU, in flight at 150 m too (the collidable ground block around the player).
