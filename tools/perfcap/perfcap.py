@@ -330,9 +330,9 @@ def summarize(out):
                 parts[k] = {"ms_per_frame": round(sum(r[i] for r in rows) / nf, 2),
                             "max": r1(max((r[col["modmax_" + k]] for r in rows), default=0))}
         S["mod_parts"] = dict(sorted(parts.items(), key=lambda kv: -kv[1]["ms_per_frame"]))
-        sp = [r[col["speed"]] for r in rows]
+        sp = [r[col["speed"]] for r in rows if r[col["speed"]] < 2000]    # (a rebase frame's velocity holds the jump)
         z = [r[col["z"]] for r in rows]
-        S["player"] = {"speed_max": r1(max(sp) if sp else None), "speed_mean": r1(st.mean(sp)) if sp else None,
+        S["player"] = {"speed_max": r1(max(sp) if sp else None), "speed_median": r1(st.median(sp)) if sp else None,
                        "z_min": r1(min(z) if z else None), "z_max": r1(max(z) if z else None)}
     sp_p = os.path.join(out, "game", "spikes.json")
     if os.path.exists(sp_p):
@@ -410,7 +410,7 @@ ROWS = [
     ("lua", "mb_max"), ("spikes", "n"),
     ("server", "pss_mb_mean"), ("server", "pss_mb_max"), ("server", "cpu_pct_mean"), ("server", "cpu_pct_p95"),
     ("system", "avail_mb_min"), ("system", "swap_mb_max"),
-    ("player", "speed_mean"), ("player", "z_max"),
+    ("player", "speed_median"), ("player", "z_max"),
 ]
 
 
