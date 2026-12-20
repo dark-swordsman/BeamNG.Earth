@@ -5,6 +5,8 @@ reads /proc).
 
     perfcap.py record --out RUNS/<label> [--seconds N] [--cache cold|warm|-] [--note TEXT] [--teleport LAT,LON
                       [--settle S]] [-- DRIVE.PY ARGS...]
+    perfcap.py replay --rec REC.in.zst --out RUNS/<label> [--fast | --speed X] [--cache ...] [--note ...]
+                                              a recorded session against the running server, no game (hostreplay)
     perfcap.py summary RUNS/<label>           (re)write summary.json / summary.md from the raw files
     perfcap.py compare RUNS/a RUNS/b ...      the summaries side by side
 
@@ -254,6 +256,39 @@ def record(a):
     print(open(os.path.join(out, "summary.md")).read())
 
 
+def replay(a):
+    """A recorded session (BNGE_HOST_RECORD) played again against the running server, no game: the processes sampled,
+    the server log kept, the same summary (no game/ files: those rows stay empty)."""
+    out = os.path.abspath(a.out)
+    if os.path.exists(out) and os.listdir(out):
+        raise SystemExit(f"{out} exists and is not empty")
+    os.makedirs(out, exist_ok=True)
+    a.drive, a.seconds = None, None
+    m = manifest(a)
+    m.update(mode="replay", recording=os.path.abspath(a.rec), speed="fast" if a.fast else a.speed)
+    json.dump(m, open(os.path.join(out, "manifest.json"), "w"), indent=1)
+    log_pos = os.path.getsize(SERVER_LOG) if os.path.exists(SERVER_LOG) else 0
+    ps = ProcSampler(os.path.join(out, "procs.jsonl"))
+    ps.start()
+    t0 = time.time()
+    cmd = [sys.executable, os.path.join(REPO, "tools", "hostreplay.py"), a.rec, str(a.port), os.path.join(out, "replay.jsonl"),
+           "--linger", str(a.linger)] + (["--fast"] if a.fast else ["--speed", str(a.speed)])
+    print("replay:", " ".join(cmd[2:]))
+    try:
+        rc = subprocess.run(cmd, cwd=REPO).returncode
+    finally:
+        ps.stop_ev.set()
+        ps.join(5)
+        if os.path.exists(SERVER_LOG):
+            with open(SERVER_LOG, "rb") as f:
+                f.seek(log_pos if os.path.getsize(SERVER_LOG) >= log_pos else 0)
+                open(os.path.join(out, "server.log"), "wb").write(f.read())
+        m.update(wall_s=round(time.time() - t0, 1), replay_exit=rc if "rc" in locals() else None)
+        json.dump(m, open(os.path.join(out, "manifest.json"), "w"), indent=1)
+    summarize(out)
+    print(open(os.path.join(out, "summary.md")).read())
+
+
 # ---------------------------------------------------------------------------------------------- summary
 def q(a, p):
     if not a:
@@ -465,6 +500,15 @@ def main():
     r.add_argument("--teleport", help="lat,lon: teleport there first, wait for the world (api.ready), then --settle")
     r.add_argument("--settle", type=float, default=10.0, help="seconds after ready before the capture starts")
     r.add_argument("drive", nargs=argparse.REMAINDER, help="-- then tools/drive.py arguments (without --out)")
+    rp = sub.add_parser("replay")
+    rp.add_argument("--rec", required=True, help="a recording (.in.zst) from BNGE_HOST_RECORD")
+    rp.add_argument("--out", required=True)
+    rp.add_argument("--port", type=int, default=47613)
+    rp.add_argument("--speed", type=float, default=1.0)
+    rp.add_argument("--fast", action="store_true")
+    rp.add_argument("--linger", type=float, default=30.0, help="seconds after the last frame (the server finishing)")
+    rp.add_argument("--cache", default="-")
+    rp.add_argument("--note", default="")
     s = sub.add_parser("summary")
     s.add_argument("run")
     c = sub.add_parser("compare")
@@ -473,6 +517,8 @@ def main():
     if a.cmd == "record":
         a.drive = [x for x in a.drive if x != "--"] if a.drive else []
         record(a)
+    elif a.cmd == "replay":
+        replay(a)
     elif a.cmd == "summary":
         summarize(a.run)
         print(open(os.path.join(a.run, "summary.md")).read())
