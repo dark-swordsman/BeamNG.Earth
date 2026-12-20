@@ -26,7 +26,9 @@ fault is kept on its own layer object even when the layer is on the lidar rule. 
 
 Why the output should not change: the specs' inputs (`_spec_inputs`, itself kept on the layer; the land cover function
 in the key; the regional and marking helpers) are the same for the object's life. A layer's `_lidar_rule` is set once
-and never cleared. Upstream already keeps specs made from the same inputs on clean layers. The rule's purpose
+and never cleared. Upstream already keeps specs made from the same inputs on clean layers, and already keeps a ruled layer's level
+ranges for the session (`_cell_ranges`: `keep_session = ... (clean or (rule and reason == "lidar-rule"))`): specs
+are the odd one out. The rule's purpose
 ("nothing built on it is kept") is about storing builds, and builds that read ruled data still fault through their
 own paths (`level_ranges`, `_lidar_answers`).
 
