@@ -186,3 +186,25 @@ warm: c1 had fallen so far behind that it built only 12 road tiles over the rout
 - 2 terrain requests timed out (`terrain request N failed`, `TERRAIN_STUCK_S` in `prepare_terrain`).
 - A real warm cache needs the route built completely first (fly it slowly, or replay until done); one fast cold pass
   is not enough.
+
+### Server replay validated (2026-12-19, 4-core test PC)
+
+`chi-low50-r1`: a cold Chicago low50 flight with `BNGE_HOST=on BNGE_HOST_RECORD=DIR` (the game's messages recorded,
+220 KB). Game side and server load matched c1 (fps after start 95.4 vs 98.8, engine CPU 11.3 vs 11.3 ms, server CPU
+377 vs 384 %, PSS max 17.0 vs 15.6 GB); world built differed (46 vs 12 road tiles): cold runs are noisy on loading.
+
+`chi-replay1`: that recording played to a server alone (`perfcap.py replay`, real time, fresh `base` copy, normal
+asyncio connection):
+
+| | c1 (game) | r1 (game) | replay1 (no game) |
+|---|---|---|---|
+| server PSS mean / max | 11.7 / 15.6 GB | 12.8 / 17.0 GB | 12.3 / 17.5 GB |
+| server CPU mean | 384 % | 377 % | 363 % |
+| terrain block median / p95 | 9.2 / 122 s | 9.3 / 69 s | 9.9 / 92 s |
+| terrain ready median | 83 s | 50 s | 45 s |
+| road tiles built (median) | 12 (99 s) | 46 (10 s) | 69 (8.4 s) |
+
+**The replay reproduces the server's load.** Caveat: it is open loop: the game's acknowledgements arrive at their
+recorded times, out of step with this server's sends, so 12 terrain requests were abandoned during the replay
+(`pools.Abandoned`) where the real run had none mid-run. Use replays for server memory and CPU; read loading times
+with care. (replay1's per-pool split was lost to a sampler bug, fixed in `95a450ec4`; replays 2-3 for the noise.)
