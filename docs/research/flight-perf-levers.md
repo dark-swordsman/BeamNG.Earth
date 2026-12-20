@@ -1,7 +1,7 @@
 # Flight performance: tools and levers
 
 What we can use to find out what costs CPU and RAM, from the cheapest test to the most complete. Each lever says what
-it isolates and whether we have **tried** it here yet. Changes and their results go in [CHANGES.md](CHANGES.md).
+it isolates and whether we have **tried** it here yet. Changes and their results go in [flight-perf-changes.md](flight-perf-changes.md).
 
 ## Measurement
 

@@ -1,11 +1,11 @@
 # Flight performance: changes tried, in order
 
 The master list of every change tried in the flight performance work, newest last. Each line links to its own
-write-up (`NN-short-name.md` in this folder): what was changed and why, the runs before and after, and the result.
+write-up (`flight-perf-NN-short-name.md` beside it): what was changed and why, the runs before and after, and the result.
 What actually helped is marked **helped**; changes that did nothing or made things worse stay listed too, so they
 are not tried again.
 
-Background, the system map and the baseline runs: [flight-perf-2026-12-19.md](../flight-perf-2026-12-19.md).
+Background, the system map and the baseline runs: [flight-perf-2026-12-19.md](flight-perf-2026-12-19.md).
 
 ## How a change is judged
 
@@ -32,7 +32,7 @@ Background, the system map and the baseline runs: [flight-perf-2026-12-19.md](..
 |---|---|---|---|---|---|
 | | | | | | |
 
-## Write-up template (`NN-short-name.md`)
+## Write-up template (`flight-perf-NN-short-name.md`)
 
 ```markdown
 # NN: <change in a few words> (<date>)
