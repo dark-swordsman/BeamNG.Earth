@@ -4,7 +4,8 @@ Local working notes for dark's fork (not for a PR as is). Goal: understand BeamN
 behaviour when short of RAM, then make it lighter for low/fast and high flight. Every number here states machine,
 build and method; anything not measured is marked **[not measured]**.
 
-Changes tried, in order, and what each did: [flight-perf/CHANGES.md](flight-perf/CHANGES.md).
+Changes tried, in order, and what each did: [flight-perf/CHANGES.md](flight-perf/CHANGES.md). Tools and levers to
+isolate costs: [flight-perf/LEVERS.md](flight-perf/LEVERS.md).
 Capture tool: `tools/perfcap/perfcap.py` (record / summary / compare).
 
 ## Machine and builds
