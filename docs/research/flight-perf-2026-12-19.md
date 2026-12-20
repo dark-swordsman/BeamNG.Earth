@@ -4,6 +4,9 @@ Local working notes for dark's fork (not for a PR as is). Goal: understand BeamN
 behaviour when short of RAM, then make it lighter for low/fast and high flight. Every number here states machine,
 build and method; anything not measured is marked **[not measured]**.
 
+Changes tried, in order, and what each did: [flight-perf/CHANGES.md](flight-perf/CHANGES.md).
+Capture tool: `tools/perfcap/perfcap.py` (record / summary / compare).
+
 ## Machine and builds
 
 - PC: AMD Ryzen 7 5700X3D (8 cores / 16 threads), 62 GB RAM, RTX 3080 10 GB, CachyOS (kernel 7.3), BeamNG.drive
