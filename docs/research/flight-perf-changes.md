@@ -30,7 +30,8 @@ Background, the system map and the baseline runs: [flight-perf-2026-12-19.md](fl
 
 | Name | Date | Route / profile | Cache | Commit | Runs |
 |---|---|---|---|---|---|
-| | | | | | |
+| chi-low50 game | 2026-12-19 | Chicago O'Hare -> Loop, 150 m, 50 m/s (`profiles/chicago_low50.json`), with the game | cold (base copy) | 5377f6054, 6c9296931 | chi-low50-c1, chi-low50-r1 |
+| chi-low50 replay | 2026-12-19 | the recording of chi-low50-r1 played to the server alone | cold (base copy) | 95a450ec4 | chi-replay1..3 (server PSS / CPU spread 1-3 %) |
 
 ## Write-up template (`flight-perf-NN-short-name.md`)
 

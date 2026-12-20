@@ -208,3 +208,21 @@ asyncio connection):
 recorded times, out of step with this server's sends, so 12 terrain requests were abandoned during the replay
 (`pools.Abandoned`) where the real run had none mid-run. Use replays for server memory and CPU; read loading times
 with care. (replay1's per-pool split was lost to a sampler bug, fixed in `95a450ec4`; replays 2-3 for the noise.)
+
+**Replay noise baseline** (`chi-replay1..3`, same recording, each on a fresh `base` copy, commit `95a450ec4` for 2-3):
+
+| | replay1 | replay2 | replay3 | spread |
+|---|---|---|---|---|
+| server PSS mean | 12.35 GB | 12.44 GB | 12.31 GB | ~1 % |
+| server PSS max | 17.46 GB | 17.62 GB | 17.48 GB | ~1 % |
+| server CPU mean | 363 % | 358 % | 367 % | ~3 % |
+| roadtile / fartile / block / earthd / farbuildings PSS mean | - | 3.40 / 3.39 / 2.71 / 2.64 / 0.88 GB | 3.23 / 3.40 / 2.75 / 2.63 / 0.87 GB | |
+| terrain ready median | 45 s | 43 s | 25 s | large |
+| road tiles built (median) | 69 (8.4 s) | 75 (7.5 s) | 92 (6.2 s) | large |
+
+- **Server memory and CPU repeat within 1-3 %**: an experiment that moves them more than ~3 % is real.
+- World loading drifts better run after run (no state outside `--cache-dir` carried over: checked the data folder and
+  the game's temp): most likely the network side warming (remote hosts, the OS page cache). Loading-time comparisons
+  need a builds-cold cache (downloads kept), issue 2.
+- Where the server's ~12.3 GB (mean) goes, by pool: road tiles 3.3, far tiles 3.4, terrain blocks 2.7, main process
+  2.6, far buildings 0.9 GB.
