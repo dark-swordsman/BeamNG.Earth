@@ -1,0 +1,10 @@
+{
+  "_doc": "Low and fast over a dense, flat, rail-light city: west Phoenix (start 33.5000, -112.2500) due east toward Scottsdale, 150 m over the start ground, 50 m/s (112 mph), 25 km (~9 min). ~8 km north of the airport. Climb and speed-up over the first 1.5 km.",
+  "start": [33.5000, -112.2500],
+  "km": 25,
+  "points": [
+    {"s": 0, "speed": 20, "heading": 90, "alt": 5},
+    {"s": 1500, "speed": 50, "heading": 90, "alt": 150},
+    {"s": 25000, "speed": 50, "heading": 90, "alt": 150}
+  ]
+}
