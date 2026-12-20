@@ -92,6 +92,10 @@ Output: one table per part (server processes, pools, caches, mod, Lua GC) with R
   `~/src/bne-server.out`. Harness runs on that PC (`tools/perf_watch.py`, `tools/drive.py`), output in `~/perf/`.
 - Game's MCP server turned on there (`enableMcp: true` in `settings.json`, backup `settings.json.bak-before-mcp`).
 - Server's Auto memory limit there: **18.8 GB**, desktop tier.
+- No outside CPU cap there (dark's desktop uses `../BeamNG.Flight/dev/cpucap.py`, a cgroup quota; the living room
+  PC's `bne-server` cgroup has `cpu.max = max`). Earth's own pinning puts the server on CPUs 2,3,6,7 (half the
+  threads) at idle; load / catch-up boosts may widen that (#1643). Runs on dark's desktop must say whether cpucap
+  was on.
 - The game there has a **30 fps limit on** (`fpsLimit 30`): frame rates there measure the cap. Use CPU frame time.
 
 ## Open decisions (for dark)
@@ -119,3 +123,42 @@ removed, 1.80 GB left") after the version change.
 
 First lead: a single `net` scope taking 37 ms in a frame while loading. To look at: what `net` does per message
 (decoding big replies in one frame?).
+
+### perfcap runs (2026-12-19, living room PC, commit `5377f6054`, no fps cap, no outside CPU cap)
+
+Captured with `tools/perfcap/perfcap.py`; raw folders on that PC in `~/perf/runs/<label>`.
+
+**base-idle1**: the empty `base` cache filling at the spawn place (37.470, -118.474), standing, 180 s.
+106 fps, frame p50 9.4 / p99 14.7 ms, max 83; engine CPU 4.8 ms, GPU wait 5.1 ms. Game PSS 3.7 GB. Server PSS 5.4 GB
+mean / 6.3 max (fartile 1.6, roadtile 1.6, earthd 1.4, block 0.5 GB), CPU 142 % of a core mean. Again a `net` spike
+(43 ms in one frame).
+
+**chi-low50-c1**: cold (copy of `base`), teleport to O'Hare (ready 15 s after), 10 s settle, then
+`profiles/chicago_low50.json` (150 m over the start ground, 50 m/s, 25 km to the Loop, 519 s; drive kept 99.4 % of
+nominal speed).
+
+| | Whole run | After the first 15 s |
+|---|---|---|
+| fps | 96.7 | 98.8 |
+| frame p99 / max | 19.8 / 2139 ms | 18.3 / 455 ms |
+| frames > 50 / > 100 ms a minute | 3.2 / 1.4 | 1.9 / 0.2 |
+
+- The worst frames (1.4-2.1 s) are in the first 10 s: the harness spawning its test car (PhysicsAndVLUA, FramePresent)
+  and the world arriving. Hence `frames_after_start`.
+- In flight: a 455 ms frame (FramePresent 432 ms, sea+trees 11 ms) at t=113 s; a 132 ms frame (RenderShadows 95 ms).
+- Engine CPU 11.3 ms mean (16.3 p95; 4.8 idle). GPU wait 1 ms: **CPU bound** in flight. Mod parts' means are small
+  (roads 0.46, gc 0.31, sea+trees 0.23, net 0.17 ms a frame) but with maxima of 42-46 ms (roads, net, world).
+- **Server memory**: PSS 11.7 GB mean, **15.6 GB max** (block 2.8, earthd 2.8, fartile 2.9, roadtile 2.3, farbuildings
+  0.9 GB). MemAvailable fell to 7.2 GB; swap used 0.7 -> 2.2 GB.
+- **Server CPU**: 384 % mean, p95 400 %: **saturating the 4 threads it is pinned to** (CPUs 2,3,6,7). The catch-up
+  boost came on ("118 mph; next block asked 2.1 s ago") and asked for "more cores", but on 8 threads it stays on the
+  same 4.
+- **The world did not keep up** (session_report on the run's log): terrain block median 9.2 s but p95 122 s (queued up
+  to 115 s); terrain ready median 83 s; provisional blocks median 58 s; road tiles median 99 s, worst 274 s (working
+  84 s median: the build itself, not the queue); 10 road tiles not ready after 90 s; 17 waits on cell plans, worst
+  140 s; 17 stack dumps (watchdogs for slow plans / road tiles), no worker deaths or stalls.
+
+So on this 4-core PC at 112 mph the game's frame rate holds (~97 fps) and the problem is the **server**: CPU bound on
+its share of the cores, the world arriving minutes late. dark's desktop showed the opposite (15-30 fps, GE Lua heavy):
+likely because a faster server delivers far more to the game, whose per-arrival cost then shows. To check on the same
+route on the desktop later (cpucap noted).
