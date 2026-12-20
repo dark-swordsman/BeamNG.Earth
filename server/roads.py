@@ -27,6 +27,7 @@ import collections
 import hashlib
 import itertools
 import os
+import sys
 import threading
 import time
 import weakref
@@ -2985,9 +2986,21 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
                 got = (_road_specs(feats, urban_fn, left_hand, towns) if widths is None else
                        _measured_widths(feats, road_specs(feats, urban_fn, None, left_hand), widths))
             if SPECS_LOG:       # (fork experiment: who makes which cell's specs, how long, and whether they could be kept)
-                log.info("specs made cell=%s urban=%s widths=%s n=%d in %.3f s pid=%d faults=%d lidar=%d until=%s",
+                st = feats.__dict__
+                why = "cell" if cid is not None else ",".join(
+                    w for w, on in (("fallback", "_bnge_fallback" in st), ("marked", _marked(st)),
+                                    ("lidar_rule", bool(st.get("_lidar_rule"))), ("no_cell", "_bnge_cell" not in st)) if on)
+                fr, chain = sys._getframe(1), []
+                while fr is not None and len(chain) < 6:
+                    nm = f"{os.path.basename(fr.f_code.co_filename)[:-3]}.{fr.f_code.co_name}"
+                    if nm not in ("roads.road_specs", "roads._road_specs_kept"):
+                        chain.append(nm)
+                    fr = fr.f_back
+                log.info("specs made cell=%s urban=%s widths=%s n=%d in %.3f s pid=%d faults=%d lidar=%d until=%s "
+                         "type=%s id=%x why=%s by=%s",
                          cid, urban_fn is not None, widths is not None, len(feats), time.perf_counter() - t_spec,
-                         os.getpid(), revisit.thread_faults() - f0, revisit.thread_lidar_faults() - l0, rd.until)
+                         os.getpid(), revisit.thread_faults() - f0, revisit.thread_lidar_faults() - l0, rd.until,
+                         type(feats).__name__, id(feats), why, "<".join(chain))
             if widths is None:
                 _made("specs")          # (a measured one's plain specs counted by its own call above)
             clean = (revisit.thread_faults() == f0 and revisit.thread_lidar_faults() == l0 and rd.until is None
