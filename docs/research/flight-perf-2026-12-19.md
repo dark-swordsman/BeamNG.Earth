@@ -6,6 +6,7 @@ build and method; anything not measured is marked **[not measured]**.
 
 Changes tried, in order, and what each did: [flight-perf-changes.md](flight-perf-changes.md). Tools and levers to
 isolate costs: [flight-perf-levers.md](flight-perf-levers.md).
+Progress and to-dos: the fork's issues, milestone "Performance improvements" (dark-swordsman/BeamNG.Earth/milestone/1).
 Capture tool: `tools/perfcap/perfcap.py` (record / summary / compare).
 
 ## Machine and builds
