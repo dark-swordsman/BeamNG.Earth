@@ -77,8 +77,10 @@ class ProcSampler(threading.Thread):
         self.path, self.stop_ev, self.roles, self.last = path, threading.Event(), {}, {}
 
     def role(self, pid, comm, ppid, table):
-        if pid in self.roles:
-            return self.roles[pid]
+        if comm.startswith("bnge:"):        # (named by the pool after it starts: read every sample, never cached)
+            return comm
+        if (pid, comm) in self.roles:
+            return self.roles[(pid, comm)]
         cmd = (_read(f"/proc/{pid}/cmdline") or "").replace("\0", " ")
         r = None
         if "BeamNG.drive.x64" in cmd or comm.startswith("BeamNG.drive"):
@@ -96,7 +98,7 @@ class ProcSampler(threading.Thread):
                     r = "py:" + comm
                     break
                 q = table[q][1]
-        self.roles[pid] = r
+        self.roles[(pid, comm)] = r
         return r
 
     def run(self):
