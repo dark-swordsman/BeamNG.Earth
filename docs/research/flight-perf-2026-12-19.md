@@ -1,0 +1,118 @@
+# Flight performance investigation (started 2026-12-19)
+
+Local working notes for dark's fork (not for a PR as is). Goal: understand BeamNG.Earth's RAM and CPU cost and its
+behaviour when short of RAM, then make it lighter for low/fast and high flight. Every number here states machine,
+build and method; anything not measured is marked **[not measured]**.
+
+## Machine and builds
+
+- PC: AMD Ryzen 7 5700X3D (8 cores / 16 threads), 62 GB RAM, RTX 3080 10 GB, CachyOS (kernel 7.3), BeamNG.drive
+  0.40.6 native Linux.
+- Game currently runs the launcher AppImage **1.11.3-beta** (server log 2026-12-15). Latest stable is 1.11.4-beta
+  (2026-12-17); `dev` is at `7c283f56b` (1.11.5 release prep, 651 commits past what this fork had on 2026-12-13).
+- Measurements must say which of these ran.
+
+## What we already know
+
+From BeamNG.Flight (`../BeamNG.Flight/docs/quirks/beamng-earth.md`, issue #112), all on 1.11.3:
+
+| Case | Observation |
+|---|---|
+| Low and fast, uncached dense area (Chicago, ~111 mph) | 15-30 fps; main thread ~92 % busy; Earth's "perf drop" line: roads ~145 ms and sea+trees ~139 ms over 5 s; engine: ~16.5 ms GE Lua + ~5 ms Lua GC a frame |
+| 737 at 30,000 ft, ~420 kt, Denver | 42 fps, frame 21.6 ms median / 36.7 p95 / 90 max, GPU wait < 1 ms: CPU bound. Earth scopes modest on average (sea+trees 1.6, far 0.7, net 0.7, world 0.6 ms) but spiky (world 76, sea+trees 26, net 21, far 12 ms worst) |
+| Cached Denver | runs fine |
+| Load / catch-up boost | widens server affinity onto the game's cores (upstream #1643, still open) |
+| Rebase | hitch on fast jets (Flight #43), not investigated |
+
+## System map (from code reading at `7c283f56b`; not yet measured)
+
+### Server memory budget (`server/budget.py`, `memwatch.py`, `pools.py`, native `membudget.rs`)
+
+- Whole-server limit, "Max RAM" setting (`BNGE_MAX_RAM_GB`). Auto: a third of RAM below 22 GB (min 1.5 GB); 60 %
+  from 22 GB up, capped at 24 GB. **On this 62 GB PC Auto = 24 GB for the server alone.**
+- Tiers by that limit: desktop / small (< 20 GB) / lean (< 10 GB) / emergency (< 6 GB). Each shrinks per-process
+  caches (DEM tiles, map-data MB, imagery, PMTiles, sea cells), process counts and far-field density (`FAR_K`, far
+  texture size).
+- When over the limit: `memwatch` sets `OVER_LIMIT`; background pools (far tiles, far buildings) hand out one job at a
+  time; bursts stop; workers over a ceiling shed caches (`maybe_shed`) or get their pool rotated (`ROTATE_MB`).
+- Code comments record desktop peaks: a cold 40 mph Midtown drive, server peak 19.2 GB with 4 road processes, 21.9 GB
+  with 6 (2026-11-13, upstream's 16-thread PC). A road process is "~1-1.5 GB".
+- Every worker process keeps its **own** caches (DEM, map data, imagery): the RAM cost scales with process count.
+
+**Hypothesis to test:** "falls apart when RAM is tight" is the shed / rotate / gate path: caches dropped, then
+re-read and re-decoded from disk (the comments record minutes of re-decoding on a Steam Deck), with far-tile pools
+throttled to one job, so loading falls behind exactly when a plane needs it ahead.
+
+### Server processes and threads
+
+- Process pools: block workers (`blockworker.py`), road-tile processes (desktop: 3 / 4 / 6 by threads and RAM,
+  `ROAD_PROCESSES_BY_CPU`; this PC: 16 threads, so 4 if RAM allows), far-tile workers (`WORKERS = 3` while driving,
+  more as a burst), far buildings. Plus ~20 thread pools in `earthd.py` (heightmap, base photo, ground-ahead, sea,
+  map UI, ...) and per-source fetch pools (DEM 16, imagery, PMTiles).
+- CPU placement: `cpupin.py` (server share of cores, the player's core limit) and the load / catch-up boost (#1643).
+
+### Existing altitude awareness
+
+- `follow.altitudeHold`: the terrain block stops following high above the ground (`core.lua` ~2526).
+- `FLY_TEX_EYE_M = 300` (`earthd.py`): above 300 m over ground, far textures refine by eye height.
+- Nothing found yet that drops roads, trees, props or furniture by altitude or speed. **[to confirm]**
+
+## Measurement plan
+
+Tools already in the repo:
+- `tools/perf_watch.py`: per second, frame times, hitch split by engine subsystem and mod part, sim speed vs wall
+  clock, player speed / height, server backlog, CPU and RSS of game, server and each worker. Writes `report.md`.
+- `tools/drive.py`: scripted per-frame drive with a JSON profile; supports flight (`alt`, `vz`). Same route, same run.
+- `tools/session_report.py`: per-session load times and problems from the server log.
+- The in-game profiler (`docs/RUNTIME_PROFILER.md`): costs ~30 ms a frame with its window open; collapse it.
+
+Runs (each repeated, cold and warm cache noted):
+
+1. **Idle baseline**: spawned and settled, cached area. RSS per process (game, server, each pool), Lua memory, frame.
+2. **Low and fast**: `drive.py` flight profile, ~150 m AGL at 50 and 100 m/s over an uncached dense city.
+3. **High and fast**: ~9 km at ~220 m/s.
+4. **RAM starved**: runs 1-2 with the server in a cgroup memory cap (`systemd-run --user --scope -p MemoryMax=...`)
+   at e.g. 8, 4, 2 GB, and separately with the Max RAM setting at those values, to see which mechanism degrades:
+   sheds, rotations, swap, OOM, re-decode time.
+5. **CPU**: per-thread CPU from `/proc` for server and workers during 2-3 (the roadmap says use this, not the
+   wall-clock sampler); main-thread GE Lua split by Earth scope.
+
+Output: one table per part (server processes, pools, caches, mod, Lua GC) with RSS and CPU under each run.
+
+## Test rig (decided 2026-12-19)
+
+- Runs go on the **living room PC**, not dark's desktop: Intel i7-7700K (4 cores / 8 threads), 31 GB RAM, RTX 2080
+  Super capped at 130 W, CachyOS, BeamNG.drive **0.41.0**. 2560x1440.
+- **dev from source**: `~/src/BeamNG.Earth` there (clone of the fork's `dev`, `7c283f56b`), `install.py` run 2026-12-19
+  (mod copied into the game, `.venv` on the system's **Python 3.14.10**, not the release builds' 3.12: Python-side CPU
+  may differ). Server started with `start.py -- --status-interval 1` as the user unit `bne-server`; output in
+  `~/src/bne-server.out`. Harness runs on that PC (`tools/perf_watch.py`, `tools/drive.py`), output in `~/perf/`.
+- Game's MCP server turned on there (`enableMcp: true` in `settings.json`, backup `settings.json.bak-before-mcp`).
+- Server's Auto memory limit there: **18.8 GB**, desktop tier.
+- The game there has a **30 fps limit on** (`fpsLimit 30`): frame rates there measure the cap. Use CPU frame time.
+
+## Open decisions (for dark)
+
+- The 30 fps cap on the living room PC: remove it for the runs, or keep it and measure CPU time only.
+- Uncached test area: a city not yet in the cache (Chicago was used before).
+
+## Findings log
+
+### Run idle1 (2026-12-19, living room PC, dev `7c283f56b`, 30 fps cap on)
+
+Spawn place (Mount Whitney area, 37.470, -118.474), standing still, `perf_watch.py --minutes 3`, started ~1 min after
+the level reported ready. **Not settled**: the far field was still loading (50/520 tiles at the start) and the server
+backlog averaged 241 (peak 479), because the server had just cut the cache back ("revisit cut back: 12252 packs ...
+removed, 1.80 GB left") after the version change.
+
+| | Value |
+|---|---|
+| Frames | 5193 in 180 s, 29 fps average (the 30 fps cap); median per-second p99 34.7 ms |
+| Spikes > 50 ms | 2, both Lua, both in the mod's `net` scope (37 ms each, 58 and 51 ms frames) |
+| CPU frame time (`$fps::cpuTime`, one read after) | 5.2 ms |
+| GPU 2080 S (one read after) | 34 % busy, 55 W of 130 W |
+| Game process | CPU 67 % of one core average, 103 % peak; RSS up to 2.9 GB |
+| Server + workers (11 processes) | CPU 124 % average, 203 % peak; RSS up to 7.0 GB summed (shared pages counted more than once) |
+
+First lead: a single `net` scope taking 37 ms in a frame while loading. To look at: what `net` does per message
+(decoding big replies in one frame?).

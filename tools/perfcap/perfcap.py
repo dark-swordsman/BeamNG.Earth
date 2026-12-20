@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""Standard performance capture: one run = one folder with the same files and the same summary, so runs before and
+after a change compare line by line (perfcap.py compare). Runs on the machine with the game and the server (Linux:
+reads /proc).
+
+    perfcap.py record --out RUNS/<label> [--seconds N] [--cache cold|warm|-] [--note TEXT] [-- DRIVE.PY ARGS...]
+    perfcap.py summary RUNS/<label>           (re)write summary.json / summary.md from the raw files
+    perfcap.py compare RUNS/a RUNS/b ...      the summaries side by side
+
+record: with drive.py arguments after "--" the capture lasts for that drive (tools/drive.py, its own output in
+<out>/drive/); else --seconds (default 60). The game's MCP server must be on (tools/mcp.py), the server running.
+
+Files in a run folder:
+  manifest.json   what ran: label, note, cache state, git commit / branch / dirty of this checkout, the server's command
+                  line (its --cache-dir), machine (CPU, RAM, GPU), game version, the game's fps limit, Python
+  game/bins.csv   the game's frames in BIN_MS bins (tools/perfcap/perfcap.lua): frames, mean / max ms, over 33/50/100,
+                  engine CPU ms, GPU wait, Lua heap MB, speed, z, each mod part's ms (sum in the bin) and max
+  game/frames.txt each frame's wall ms (harness frames left out)
+  game/spikes.json frames over SPIKE_MS with the mod's parts and the engine's phases
+  procs.jsonl     every PROC_S: per role (game, earthd, bnge:<pool>, py:<comm>) processes, CPU % of one core, RSS MB;
+                  every PSS_S also PSS and swap MB (smaps_rollup); MemAvailable, swap used
+  server.log      the server log's lines written during the run
+  events.jsonl    lines of server.log matching EVENTS (load boosts, memory, recycles, warnings / errors)
+  summary.json, summary.md   the standard numbers (summarize)
+"""
+import argparse
+import json
+import os
+import platform
+import re
+import shutil
+import statistics as st
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, "tools"))
+import mcp  # noqa: E402
+
+BIN_MS = 100
+SPIKE_MS = 50
+PROC_S = 0.2
+PSS_S = 1.0
+SERVER_LOG = os.path.expanduser("~/.cache/beamng-earth/logs/server.log")
+EVENTS = [
+    ("boost", re.compile(r"(load|catch-up) boost (on|off)|more cores")),
+    ("memory", re.compile(r"earthd\.memwatch|memory: |\bshed\b|rotat")),
+    ("recycle", re.compile(r"recycl|hung|died|respawn")),
+    ("anchor", re.compile(r"\banchor\b.*(->|moved|new)|rebase", re.I)),
+    ("warning", re.compile(r" WARNING ")),
+    ("error", re.compile(r" ERROR |Traceback")),
+]
+TICK = os.sysconf("SC_CLK_TCK")
+PAGE_MB = os.sysconf("SC_PAGE_SIZE") / 2**20
+
+
+# ---------------------------------------------------------------------------------------------- the processes
+def _read(p):
+    try:
+        with open(p, "rb") as f:
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
+class ProcSampler(threading.Thread):
+    """Per-role CPU and memory of the game and the server's processes (roles as in the module doc)."""
+
+    def __init__(self, path):
+        super().__init__(daemon=True)
+        self.path, self.stop_ev, self.roles, self.last = path, threading.Event(), {}, {}
+
+    def role(self, pid, comm, ppid, table):
+        if pid in self.roles:
+            return self.roles[pid]
+        cmd = (_read(f"/proc/{pid}/cmdline") or "").replace("\0", " ")
+        r = None
+        if "BeamNG.drive.x64" in cmd or comm.startswith("BeamNG.drive"):
+            r = "game"
+        elif "earthd.py" in cmd:
+            r = "earthd"
+        elif comm.startswith("bnge:"):
+            r = comm
+        else:
+            q = ppid
+            for _ in range(10):
+                if q not in table:
+                    break
+                if table[q][2] == "earthd":
+                    r = "py:" + comm
+                    break
+                q = table[q][1]
+        self.roles[pid] = r
+        return r
+
+    def run(self):
+        t0, next_pss = time.monotonic(), 0.0
+        with open(self.path, "w") as f:
+            while not self.stop_ev.is_set():
+                now = time.monotonic()
+                table = {}
+                for d in os.listdir("/proc"):
+                    if not d.isdigit():
+                        continue
+                    s = _read(f"/proc/{d}/stat")
+                    if not s:
+                        continue
+                    i = s.rfind(")")
+                    comm, fl = s[s.find("(") + 1:i], s[i + 2:].split()
+                    pid = int(d)
+                    table[pid] = [comm, int(fl[1]), None, int(fl[11]) + int(fl[12]), int(fl[21])]
+                for pid in sorted(table):
+                    table[pid][2] = self.role(pid, table[pid][0], table[pid][1], table)
+                pss = now >= next_pss
+                if pss:
+                    next_pss = now + PSS_S
+                roles = {}
+                for pid, (comm, ppid, role, cpu, _rss) in table.items():
+                    if not role:
+                        continue
+                    a = roles.setdefault(role, {"n": 0, "cpu": 0.0, "rss": 0})
+                    a["n"] += 1
+                    prev = self.last.get(pid)
+                    if prev:
+                        a["cpu"] += 100.0 * (cpu - prev[1]) / TICK / max(1e-3, now - prev[0])
+                    self.last[pid] = (now, cpu)
+                    m = (_read(f"/proc/{pid}/statm") or "0 0").split()
+                    a["rss"] += int(int(m[1]) * PAGE_MB)
+                    if pss:
+                        for line in (_read(f"/proc/{pid}/smaps_rollup") or "").splitlines():
+                            k, _, v = line.partition(":")
+                            if k in ("Pss", "Swap"):
+                                a[k.lower()] = a.get(k.lower(), 0) + int(v.split()[0]) // 1024
+                for a in roles.values():
+                    a["cpu"] = round(a["cpu"], 1)
+                mi = {}
+                for line in (_read("/proc/meminfo") or "").splitlines():
+                    k, _, v = line.partition(":")
+                    if k in ("MemAvailable", "SwapTotal", "SwapFree"):
+                        mi[k] = int(v.split()[0]) // 1024
+                f.write(json.dumps({"t": round(now - t0, 2), "availMB": mi.get("MemAvailable"),
+                                    "swapMB": mi.get("SwapTotal", 0) - mi.get("SwapFree", 0), "roles": roles}) + "\n")
+                self.stop_ev.wait(max(0.0, PROC_S - (time.monotonic() - now)))
+
+
+# ---------------------------------------------------------------------------------------------- the manifest
+def _sh(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10, cwd=REPO).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def user_dir():
+    try:
+        return json.load(open(os.path.join(REPO, ".beamng_earth.json")))["user_dir"]
+    except (OSError, ValueError, KeyError):
+        return os.path.expanduser("~/.local/share/BeamNG/BeamNG.drive/current")
+
+
+def manifest(a):
+    m = {"label": os.path.basename(os.path.abspath(a.out)), "note": a.note, "cache": a.cache,
+         "started": time.strftime("%Y-%m-%d %H:%M:%S"), "drive": a.drive or None, "seconds": a.seconds,
+         "bin_ms": BIN_MS, "spike_ms": SPIKE_MS, "proc_s": PROC_S}
+    m["git"] = {"commit": _sh(["git", "rev-parse", "--short=9", "HEAD"]),
+                "branch": _sh(["git", "rev-parse", "--abbrev-ref", "HEAD"]),
+                "dirty": bool(_sh(["git", "status", "--porcelain", "--untracked-files=no"]))}
+    srv = _sh(["pgrep", "-af", "earthd.py"])
+    m["server_cmd"] = srv.splitlines()[0].split(" ", 1)[-1] if srv else None
+    cpu = next((ln.split(":", 1)[1].strip() for ln in (_read("/proc/cpuinfo") or "").splitlines()
+                if ln.startswith("model name")), None)
+    mem = next((int(ln.split()[1]) // 1024 for ln in (_read("/proc/meminfo") or "").splitlines()
+                if ln.startswith("MemTotal")), None)
+    m["machine"] = {"cpu": cpu, "threads": os.cpu_count(), "ramMB": mem, "kernel": platform.release(),
+                    "gpu": _sh(["nvidia-smi", "--query-gpu=name,power.limit", "--format=csv,noheader"]) or None,
+                    "python": platform.python_version()}
+    ud = user_dir()
+    try:
+        s = json.load(open(os.path.join(ud, "settings", "settings.json")))
+        m["game_settings"] = {k: s.get(k) for k in ("fpsLimitEnabled", "fpsLimit", "vsync", "GraphicDisplayModes",
+                                                    "GraphicDisplayResolutions") if k in s}
+    except (OSError, ValueError):
+        m["game_settings"] = None
+    log = _read(os.path.join(ud, "beamng.log")) or ""
+    v = re.search(r"Saving version '([0-9.]+)'", log)
+    m["game_version"] = v.group(1) if v else None
+    return m
+
+
+# ---------------------------------------------------------------------------------------------- record
+def lua(code):
+    return mcp.lua(code)
+
+
+def record(a):
+    out = os.path.abspath(a.out)
+    if os.path.exists(out) and os.listdir(out):
+        raise SystemExit(f"{out} exists and is not empty")
+    os.makedirs(os.path.join(out, "game"), exist_ok=True)
+    m = manifest(a)
+    json.dump(m, open(os.path.join(out, "manifest.json"), "w"), indent=1)
+    log_pos = os.path.getsize(SERVER_LOG) if os.path.exists(SERVER_LOG) else 0
+    rec = open(os.path.join(HERE, "perfcap.lua")).read()
+    print(lua(rec))
+    ps = ProcSampler(os.path.join(out, "procs.jsonl"))
+    ps.start()
+    print(lua(f"return PCAP.start({{ bin = {BIN_MS}, spike = {SPIKE_MS} }})"))
+    t0 = time.time()
+    rc = None
+    try:
+        if a.drive:
+            cmd = [sys.executable, os.path.join(REPO, "tools", "drive.py"), "--out", os.path.join(out, "drive")] + a.drive
+            print("drive:", " ".join(cmd[2:]))
+            rc = subprocess.run(cmd, cwd=REPO).returncode
+        else:
+            time.sleep(a.seconds)
+    except KeyboardInterrupt:
+        print("stopped early")
+    finally:
+        wall = time.time() - t0
+        print(lua("return PCAP.stop()"))
+        ps.stop_ev.set()
+        ps.join(5)
+        vfs = f"/temp/perfcap/{m['label']}"
+        print(lua(f"return PCAP.dump('{vfs}')"))
+        src = os.path.join(user_dir(), vfs.lstrip("/"))
+        for fn in ("bins.csv", "spikes.json", "frames.txt"):
+            if os.path.exists(os.path.join(src, fn)):
+                shutil.move(os.path.join(src, fn), os.path.join(out, "game", fn))
+        if os.path.exists(SERVER_LOG):
+            with open(SERVER_LOG, "rb") as f:
+                f.seek(log_pos if os.path.getsize(SERVER_LOG) >= log_pos else 0)
+                open(os.path.join(out, "server.log"), "wb").write(f.read())
+        m.update(wall_s=round(wall, 1), drive_exit=rc)
+        json.dump(m, open(os.path.join(out, "manifest.json"), "w"), indent=1)
+    summarize(out)
+    print(open(os.path.join(out, "summary.md")).read())
+
+
+# ---------------------------------------------------------------------------------------------- summary
+def q(a, p):
+    if not a:
+        return None
+    s = sorted(a)
+    return s[min(len(s) - 1, int(p * len(s)))]
+
+
+def r1(x):
+    return None if x is None else round(x, 1)
+
+
+def summarize(out):
+    m = json.load(open(os.path.join(out, "manifest.json")))
+    S = {"label": m["label"], "note": m.get("note"), "cache": m.get("cache"), "commit": m["git"]["commit"],
+         "dirty": m["git"]["dirty"], "wall_s": m.get("wall_s")}
+    # frames
+    ft = [float(x) for x in open(os.path.join(out, "game", "frames.txt")).read().split()] \
+        if os.path.exists(os.path.join(out, "game", "frames.txt")) else []
+    mins = max(1e-9, sum(ft) / 60000.0)
+    S["frames"] = {"n": len(ft), "fps": r1(len(ft) / (sum(ft) / 1000.0)) if ft else None,
+                   "p50": r1(q(ft, .5)), "p95": r1(q(ft, .95)), "p99": r1(q(ft, .99)), "p999": r1(q(ft, .999)),
+                   "max": r1(max(ft) if ft else None),
+                   "over33_min": r1(sum(x > 33.4 for x in ft) / mins), "over50_min": r1(sum(x > 50 for x in ft) / mins),
+                   "over100_min": r1(sum(x > 100 for x in ft) / mins)}
+    # bins: engine CPU / GPU wait, Lua heap, the mod's parts per frame
+    bins_p = os.path.join(out, "game", "bins.csv")
+    if os.path.exists(bins_p):
+        rows = [ln.rstrip("\n").split(",") for ln in open(bins_p)]
+        hdr, rows = rows[0], [list(map(float, r)) for r in rows[1:] if len(r) == len(rows[0])]
+        col = {h: i for i, h in enumerate(hdr)}
+        nf = sum(r[col["frames"]] for r in rows) or 1
+        w = [(r[col["frames"]], r) for r in rows if r[col["frames"]] > 0]
+        cpu = [r[col["cpu_ms"]] for _n, r in w if r[col["cpu_ms"]] > 0]
+        gpu = [r[col["gpu_wait_ms"]] for _n, r in w]
+        lua_mb = [r[col["lua_mb"]] for r in rows]
+        S["engine"] = {"cpu_ms_mean": r1(st.mean(cpu)) if cpu else None, "cpu_ms_p95": r1(q(cpu, .95)),
+                       "gpu_wait_ms_mean": r1(st.mean(gpu)) if gpu else None}
+        S["lua"] = {"mb_max": r1(max(lua_mb) if lua_mb else None), "mb_mean": r1(st.mean(lua_mb)) if lua_mb else None}
+        parts = {}
+        for h, i in col.items():
+            if h.startswith("mod_"):
+                k = h[4:]
+                parts[k] = {"ms_per_frame": round(sum(r[i] for r in rows) / nf, 2),
+                            "max": r1(max((r[col["modmax_" + k]] for r in rows), default=0))}
+        S["mod_parts"] = dict(sorted(parts.items(), key=lambda kv: -kv[1]["ms_per_frame"]))
+        sp = [r[col["speed"]] for r in rows]
+        z = [r[col["z"]] for r in rows]
+        S["player"] = {"speed_max": r1(max(sp) if sp else None), "speed_mean": r1(st.mean(sp)) if sp else None,
+                       "z_min": r1(min(z) if z else None), "z_max": r1(max(z) if z else None)}
+    sp_p = os.path.join(out, "game", "spikes.json")
+    if os.path.exists(sp_p):
+        spikes = json.load(open(sp_p)) or []
+        lead = {}
+        for s in spikes:
+            mod = s.get("mod") or {}
+            if isinstance(mod, dict) and mod:
+                k = max(mod, key=mod.get)
+                lead[k] = lead.get(k, 0) + 1
+            else:
+                lead["(none)"] = lead.get("(none)", 0) + 1
+        S["spikes"] = {"n": len(spikes), "led_by_mod_part": dict(sorted(lead.items(), key=lambda kv: -kv[1]))}
+    # processes
+    pp = os.path.join(out, "procs.jsonl")
+    if os.path.exists(pp):
+        samples = [json.loads(ln) for ln in open(pp)]
+        roles, srv_pss, srv_cpu, avail, swap = {}, [], [], [], []
+        for s in samples:
+            avail.append(s.get("availMB") or 0)
+            swap.append(s.get("swapMB") or 0)
+            tp, tc, has_pss = 0, 0.0, False
+            for role, a in s["roles"].items():
+                b = roles.setdefault(role, {"n_max": 0, "cpu": [], "rss": [], "pss": [], "swap_max": 0})
+                b["n_max"] = max(b["n_max"], a["n"])
+                b["cpu"].append(a["cpu"])
+                b["rss"].append(a["rss"])
+                if "pss" in a:
+                    b["pss"].append(a["pss"])
+                    b["swap_max"] = max(b["swap_max"], a.get("swap", 0))
+                if role != "game":
+                    tc += a["cpu"]
+                    if "pss" in a:
+                        tp += a["pss"]
+                        has_pss = True
+            srv_cpu.append(tc)
+            if has_pss:
+                srv_pss.append(tp)
+        S["server"] = {"pss_mb_mean": round(st.mean(srv_pss)) if srv_pss else None,
+                       "pss_mb_max": max(srv_pss) if srv_pss else None,
+                       "cpu_pct_mean": r1(st.mean(srv_cpu[1:])) if len(srv_cpu) > 1 else None,
+                       "cpu_pct_p95": r1(q(srv_cpu[1:], .95))}
+        S["system"] = {"avail_mb_min": min(avail) if avail else None, "swap_mb_max": max(swap) if swap else None}
+        S["roles"] = {role: {"procs": b["n_max"], "pss_mb_mean": round(st.mean(b["pss"])) if b["pss"] else None,
+                             "pss_mb_max": max(b["pss"]) if b["pss"] else None, "rss_mb_max": max(b["rss"]),
+                             "swap_mb_max": b["swap_max"], "cpu_pct_mean": r1(st.mean(b["cpu"][1:])) if len(b["cpu"]) > 1 else None,
+                             "cpu_pct_max": r1(max(b["cpu"]))}
+                      for role, b in sorted(roles.items(), key=lambda kv: -max(kv[1]["pss"] or kv[1]["rss"]))}
+    # server events
+    lp = os.path.join(out, "server.log")
+    if os.path.exists(lp):
+        counts = {k: 0 for k, _ in EVENTS}
+        with open(os.path.join(out, "events.jsonl"), "w") as ev:
+            for ln in open(lp, errors="replace"):
+                for k, rx in EVENTS:
+                    if rx.search(ln):
+                        counts[k] += 1
+                        ev.write(json.dumps({"kind": k, "line": ln.rstrip()[:400]}) + "\n")
+                        break
+        S["events"] = counts
+    dp = os.path.join(out, "drive", "summary.json")
+    if os.path.exists(dp):
+        S["drive"] = json.load(open(dp))
+    json.dump(S, open(os.path.join(out, "summary.json"), "w"), indent=1)
+    open(os.path.join(out, "summary.md"), "w").write(render([S]))
+
+
+# ---------------------------------------------------------------------------------------------- compare
+ROWS = [
+    ("frames", "fps"), ("frames", "p50"), ("frames", "p95"), ("frames", "p99"), ("frames", "p999"), ("frames", "max"),
+    ("frames", "over33_min"), ("frames", "over50_min"), ("frames", "over100_min"),
+    ("engine", "cpu_ms_mean"), ("engine", "cpu_ms_p95"), ("engine", "gpu_wait_ms_mean"),
+    ("lua", "mb_max"), ("spikes", "n"),
+    ("server", "pss_mb_mean"), ("server", "pss_mb_max"), ("server", "cpu_pct_mean"), ("server", "cpu_pct_p95"),
+    ("system", "avail_mb_min"), ("system", "swap_mb_max"),
+    ("player", "speed_mean"), ("player", "z_max"),
+]
+
+
+def render(sums):
+    def cell(v):
+        return "-" if v is None else (f"{v:g}" if isinstance(v, (int, float)) else str(v))
+    hdr = "| | " + " | ".join(f"{s['label']}" for s in sums) + " |"
+    lines = [hdr, "|---" * (len(sums) + 1) + "|"]
+    lines.append("| commit | " + " | ".join(s["commit"] + ("+" if s.get("dirty") else "") for s in sums) + " |")
+    lines.append("| cache | " + " | ".join(cell(s.get("cache")) for s in sums) + " |")
+    for g, k in ROWS:
+        lines.append(f"| {g}.{k} | " + " | ".join(cell((s.get(g) or {}).get(k)) for s in sums) + " |")
+    roles = []
+    for s in sums:
+        for r in (s.get("roles") or {}):
+            if r not in roles:
+                roles.append(r)
+    for r in roles:
+        lines.append(f"| {r} PSS mean / CPU % | " + " | ".join(
+            (lambda x: f"{cell(x.get('pss_mb_mean'))} / {cell(x.get('cpu_pct_mean'))}" if x else "-")(
+                (s.get("roles") or {}).get(r)) for s in sums) + " |")
+    parts = []
+    for s in sums:
+        for p in list(s.get("mod_parts") or {})[:8]:
+            if p not in parts:
+                parts.append(p)
+    for p in parts:
+        lines.append(f"| mod {p} ms/frame (max) | " + " | ".join(
+            (lambda x: f"{x['ms_per_frame']:g} ({cell(x['max'])})" if x else "-")((s.get("mod_parts") or {}).get(p))
+            for s in sums) + " |")
+    for k in ("boost", "memory", "recycle", "anchor", "warning", "error"):
+        lines.append(f"| events.{k} | " + " | ".join(cell((s.get("events") or {}).get(k)) for s in sums) + " |")
+    notes = [f"- {s['label']}: {s['note']}" for s in sums if s.get("note")]
+    return "\n".join(lines) + ("\n\n" + "\n".join(notes) if notes else "") + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("record")
+    r.add_argument("--out", required=True)
+    r.add_argument("--seconds", type=float, default=60.0)
+    r.add_argument("--cache", default="-", help="cold / warm / - (recorded in the manifest)")
+    r.add_argument("--note", default="")
+    r.add_argument("drive", nargs=argparse.REMAINDER, help="-- then tools/drive.py arguments (without --out)")
+    s = sub.add_parser("summary")
+    s.add_argument("run")
+    c = sub.add_parser("compare")
+    c.add_argument("runs", nargs="+")
+    a = ap.parse_args()
+    if a.cmd == "record":
+        a.drive = [x for x in a.drive if x != "--"] if a.drive else []
+        record(a)
+    elif a.cmd == "summary":
+        summarize(a.run)
+        print(open(os.path.join(a.run, "summary.md")).read())
+    else:
+        sums = []
+        for run in a.runs:
+            p = os.path.join(run, "summary.json")
+            if not os.path.exists(p):
+                summarize(run)
+            sums.append(json.load(open(p)))
+        print(render(sums))
+
+
+if __name__ == "__main__":
+    main()
