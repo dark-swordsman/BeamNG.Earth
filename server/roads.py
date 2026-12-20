@@ -995,6 +995,7 @@ def clear_facts_memory():
 FACTS_MEM_KEPT = 640         # entries (~8 a cell: ranges, specs, bridges ...; a city cell ~0.6 MB in all; budget: fewer when small)
 FACTS_SHORT_S = 10.0        # s a cell's facts made short of something (a fault) are used before they are made again
 FACTS_LOG = bool(os.environ.get("BNGE_FACTS_LOG"))
+SPECS_LOG = bool(os.environ.get("BNGE_SPECS_LOG"))    # (fork experiment: a line per road specs making)
 
 
 def _fact_cell(state, *, run_ranges=False):
@@ -2979,9 +2980,14 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
             import revisit
             f0, l0 = revisit.thread_faults(), revisit.thread_lidar_faults()
             towns = [] if widths is None and urban_fn is not None else None
+            t_spec = time.perf_counter()
             with revisit.scope(local=True) as rd:   # (a TTL answer read in it: until, not a fault; tq427 S5)
                 got = (_road_specs(feats, urban_fn, left_hand, towns) if widths is None else
                        _measured_widths(feats, road_specs(feats, urban_fn, None, left_hand), widths))
+            if SPECS_LOG:       # (fork experiment: who makes which cell's specs, how long, and whether they could be kept)
+                log.info("specs made cell=%s urban=%s widths=%s n=%d in %.3f s pid=%d faults=%d lidar=%d until=%s",
+                         cid, urban_fn is not None, widths is not None, len(feats), time.perf_counter() - t_spec,
+                         os.getpid(), revisit.thread_faults() - f0, revisit.thread_lidar_faults() - l0, rd.until)
             if widths is None:
                 _made("specs")          # (a measured one's plain specs counted by its own call above)
             clean = (revisit.thread_faults() == f0 and revisit.thread_lidar_faults() == l0 and rd.until is None
