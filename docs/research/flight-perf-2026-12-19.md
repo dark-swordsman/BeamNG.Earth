@@ -349,6 +349,31 @@ Findings:
   is `perfstats._pss_parts` (the server reading its own processes' memory, ~5 % of its Python samples).
 - Small sample counts for the workers (blocking mode): directional, not precise.
 
+### Feature levers again, as fixed work (drain mode, d-chi-*, 2026-12-19)
+
+Method: the chi-low50 recording's first 90 s replayed, then the connection kept until the server is idle (CPU under
+25 % of a core for 15 s): `perfcap.py replay --drain --seconds 90` (`drain.sh`), fresh `base` copy each, commit
+`b0ee3c406`. Core-seconds are now the cost of a fixed amount of world.
+
+| Run | Server core-s | Drain after the cut (s) | PSS mean / max (MB) | block | far tiles | earthd | road tiles |
+|---|---|---|---|---|---|---|---|
+| base1 / base2 / base3 | 715 / 686 / 726 (mean 709) | 177 / 164 / 173 | ~7060 / 10610-10924 | 244-276 | 184-187 | 140-146 | 65-69 |
+| `--trees off` | **644 (-9 %)** | 162 | 6803 / 10465 | 233 | 180 | 125 | 58 |
+| `--sea off` | 676 (-5 %) | 159 | 7027 / 10497 | 264 | 182 | 117 | 68 |
+| `--buildings off` | 696 (-2 %, noise) | 161 | 6722 / 10302 | 278 | 183 | 138 | 57 |
+| `--road-processes 1` | 676 (noise) | **186 (slower)** | **6457 / 9891** | 270 | 181 | 145 | 43 |
+| `--lod-k 1.5` | 681 (noise) | 172 | 7130 / 10813 | 239 | 185 | 138 | 68 |
+| BNGE_SPECS_LOG=1 | 707 | 166 | 7012 / 10827 | 275 | 183 | 138 | 63 |
+
+Findings:
+- The baselines' spread is ~±3 % in core-seconds and ±7 s in drain: drain mode resolves a ~5 % change.
+- **No feature switch is a big lever**: trees off saves ~9 % of the server's work, sea ~5 %, the rest are in the
+  noise. Where the work is: **terrain blocks ~37 %** (cell plans: road grading), **far tiles ~26 %**, main
+  process ~20 %, road tiles ~9 %. Levers to test next are inside those: the block's plan making and the far field.
+- `--road-processes 1` saves ~0.6 GB of PSS (one fewer ~0.6-1.3 GB process) at a ~12 s longer drain: RAM vs
+  latency, as expected.
+- `--lod-k 1.5` (coarser far field) changed nothing measurable in far-tile cost on this route.
+
 ## State and next steps (2026-12-19 ~20:30, for the next session)
 
 - Running at hand-off: the lever sweep (`~/.claude-workspace/scripts/earth-perf/sweep.sh chi-low50-r1`), 12 replays of

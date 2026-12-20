@@ -996,7 +996,8 @@ def clear_facts_memory():
 FACTS_MEM_KEPT = 640         # entries (~8 a cell: ranges, specs, bridges ...; a city cell ~0.6 MB in all; budget: fewer when small)
 FACTS_SHORT_S = 10.0        # s a cell's facts made short of something (a fault) are used before they are made again
 FACTS_LOG = bool(os.environ.get("BNGE_FACTS_LOG"))
-SPECS_LOG = bool(os.environ.get("BNGE_SPECS_LOG"))    # (fork experiment: a line per road specs making)
+SPECS_LOG = bool(os.environ.get("BNGE_SPECS_LOG"))
+SPECS_KEEP_RULE = bool(os.environ.get("BNGE_SPECS_KEEP_RULE"))    # (fork experiment: specs of a lidar-ruled layer kept on it)
 
 
 def _fact_cell(state, *, run_ranges=False):
@@ -3003,12 +3004,15 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
                          type(feats).__name__, id(feats), why, "<".join(chain))
             if widths is None:
                 _made("specs")          # (a measured one's plain specs counted by its own call above)
-            clean = (revisit.thread_faults() == f0 and revisit.thread_lidar_faults() == l0 and rd.until is None
-                     and not feats.__dict__.get("_lidar_rule"))
+            made_clean = revisit.thread_faults() == f0 and revisit.thread_lidar_faults() == l0 and rd.until is None
+            clean = made_clean and not feats.__dict__.get("_lidar_rule")
             if urban_fn is None and clean and _facts_key(feats, "specs", extra) is not None:
                 # (their stored form only where it is kept)
                 _facts_store(feats, "specs", extra, _specs_json(got))
-            keep = clean
+            # (fork experiment BNGE_SPECS_KEEP_RULE: a layer on the session's lidar rule keeps that rule for its life,
+            # so specs made from it without a fault are kept on that layer object alone, never shared or stored: on
+            # Chicago such layers had their specs made ~15,000 times in 4.5 min, 85 % of all specs time)
+            keep = clean or (SPECS_KEEP_RULE and made_clean)
             if clean:
                 if mk is not None:
                     with _FACTS_LOCK:
