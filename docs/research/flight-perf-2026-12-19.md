@@ -294,3 +294,23 @@ General across both routes (Chicago and Phoenix):
 - Road grading warm-up is a big share of the terrain-block pool on both; railway grading (44 % in Chicago) is
   place-specific, as is airport grading (O'Hare start).
 - `_road_specs` (Rust `RoadRules.road_specs`) is lower in Phoenix (7-8 %) than Chicago (17-20 %).
+
+## State and next steps (2026-12-19 ~20:30, for the next session)
+
+- Running at hand-off: the lever sweep (`~/.claude-workspace/scripts/earth-perf/sweep.sh chi-low50-r1`), 12 replays of
+  180 s on the Chicago recording, results on the living room PC in `~/perf/runs/q-chi-low50-r1-*` (base1-3, trees,
+  bldg, sea, walks, traffic, airports, gas, lodk15, road2). Compare with
+  `tools/perfcap/perfcap.py compare <runs>` (copy them over: `rsync -a living-room-desk:perf/runs/ <dir>`). Expected
+  done ~21:15; then the PC is left stopped (`earth-perf.sh status`).
+- To run next:
+  1. Native profile (Rust vs Python glue per pool): `profile_run.sh chi-prof-native chi-low50-r1 "--native"` (fixed:
+     no `--nonblocking` with `--native`), read with `tools/perfcap/stacks.py`.
+  2. One replay with `BNGE_SPECS_LOG=1` (commit `834c408bf`; sync the PC first: `earth-perf.sh sync
+     origin/perf/flight-investigation`) to count how often a cell's road specs are made again, by process, and why
+     (faults). Hypothesis: on a first visit specs are rarely "clean" (downloads in flight), so they are neither shared
+     on disk nor kept in memory and every pool remakes them.
+  3. Test the Steam offline-mode switch in `earth-perf.sh` (start: offline, stop: back online) with the game, once.
+- Scripts: `~/.claude-workspace/scripts/earth-perf/` (earth-perf.sh: start / serve / stop / snap / buildcold / sync /
+  status; profile_run.sh, record_run.sh, sweep.sh, chi_replay.sh). Recordings on the PC: `~/perf/rec/chi-low50-r1`,
+  `~/perf/rec/phx-low50-r1`. Caches: `~/perf/caches/base` (the clean start).
+- Tracking: fork issues, milestone "Performance improvements" (#1-6, #8, #9). Nothing goes upstream until dark says.
