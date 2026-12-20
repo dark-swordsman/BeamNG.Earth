@@ -265,9 +265,9 @@ def replay(a):
     if os.path.exists(out) and os.listdir(out):
         raise SystemExit(f"{out} exists and is not empty")
     os.makedirs(out, exist_ok=True)
-    a.drive, a.seconds = None, None
+    a.drive = None
     m = manifest(a)
-    m.update(mode="replay", recording=os.path.abspath(a.rec), speed="fast" if a.fast else a.speed)
+    m.update(mode="replay", recording=os.path.abspath(a.rec), speed="fast" if a.fast else a.speed, cut_s=a.seconds)
     json.dump(m, open(os.path.join(out, "manifest.json"), "w"), indent=1)
     log_pos = os.path.getsize(SERVER_LOG) if os.path.exists(SERVER_LOG) else 0
     ps = ProcSampler(os.path.join(out, "procs.jsonl"))
@@ -277,7 +277,13 @@ def replay(a):
            "--linger", str(a.linger)] + (["--fast"] if a.fast else ["--speed", str(a.speed)])
     print("replay:", " ".join(cmd[2:]))
     try:
-        rc = subprocess.run(cmd, cwd=REPO).returncode
+        proc = subprocess.Popen(cmd, cwd=REPO)
+        try:
+            rc = proc.wait(timeout=a.seconds)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            rc = proc.wait(10)
+            print(f"replay cut at {a.seconds:g} s")
     finally:
         ps.stop_ev.set()
         ps.join(5)
@@ -303,6 +309,7 @@ def r1(x):
     return None if x is None else round(x, 1)
 
 
+CHECKPOINTS = (60, 120, 180, 300, 450)     # s: server PSS at these times (short replays compare here)
 SKIP_S = 15.0       # frames_after_start: the first SKIP_S s left out (harness start: the test car spawned, the world arriving)
 
 
@@ -412,6 +419,19 @@ def summarize(out):
                        "pss_mb_max": max(srv_pss) if srv_pss else None,
                        "cpu_pct_mean": r1(st.mean(srv_cpu[1:])) if len(srv_cpu) > 1 else None,
                        "cpu_pct_p95": r1(q(srv_cpu[1:], .95))}
+        pts = {}
+        for T in CHECKPOINTS:
+            near = [p for (t, p) in zip([x["t"] for x in samples if any("pss" in a for a in x["roles"].values())], srv_pss)
+                    if abs(t - T) <= 5]
+            pts[str(T)] = max(near) if near else None
+        S["server"]["pss_mb_at"] = pts
+        dt = [b["t"] - a["t"] for a, b in zip(samples, samples[1:])]
+        cores = {}
+        for d, smp in zip(dt, samples[1:]):
+            for role, a in smp["roles"].items():
+                cores[role] = cores.get(role, 0.0) + a["cpu"] / 100.0 * d
+        S["server"]["cpu_core_s"] = round(sum(v for k, v in cores.items() if k != "game"))
+        S["cpu_core_s"] = {k: round(v) for k, v in sorted(cores.items(), key=lambda kv: -kv[1])}
         S["system"] = {"avail_mb_min": min(avail) if avail else None, "swap_mb_max": max(swap) if swap else None}
         S["roles"] = {role: {"procs": b["n_max"], "pss_mb_mean": round(st.mean(b["pss"])) if b["pss"] else None,
                              "pss_mb_max": max(b["pss"]) if b["pss"] else None, "rss_mb_max": max(b["rss"]),
@@ -446,6 +466,7 @@ ROWS = [
     ("engine", "cpu_ms_mean"), ("engine", "cpu_ms_p95"), ("engine", "gpu_wait_ms_mean"),
     ("lua", "mb_max"), ("spikes", "n"),
     ("server", "pss_mb_mean"), ("server", "pss_mb_max"), ("server", "cpu_pct_mean"), ("server", "cpu_pct_p95"),
+    ("server", "cpu_core_s"),
     ("system", "avail_mb_min"), ("system", "swap_mb_max"),
     ("player", "speed_median"), ("player", "z_max"),
 ]
@@ -460,15 +481,18 @@ def render(sums):
     lines.append("| cache | " + " | ".join(cell(s.get("cache")) for s in sums) + " |")
     for g, k in ROWS:
         lines.append(f"| {g}.{k} | " + " | ".join(cell((s.get(g) or {}).get(k)) for s in sums) + " |")
+    for T in CHECKPOINTS:
+        lines.append(f"| server PSS at {T} s | " + " | ".join(
+            cell(((s.get("server") or {}).get("pss_mb_at") or {}).get(str(T))) for s in sums) + " |")
     roles = []
     for s in sums:
         for r in (s.get("roles") or {}):
             if r not in roles:
                 roles.append(r)
     for r in roles:
-        lines.append(f"| {r} PSS mean / CPU % | " + " | ".join(
-            (lambda x: f"{cell(x.get('pss_mb_mean'))} / {cell(x.get('cpu_pct_mean'))}" if x else "-")(
-                (s.get("roles") or {}).get(r)) for s in sums) + " |")
+        lines.append(f"| {r} PSS mean / CPU % / core-s | " + " | ".join(
+            (lambda x, c: f"{cell(x.get('pss_mb_mean'))} / {cell(x.get('cpu_pct_mean'))} / {cell(c)}" if x else "-")(
+                (s.get("roles") or {}).get(r), (s.get("cpu_core_s") or {}).get(r)) for s in sums) + " |")
     parts = []
     for s in sums:
         for p in list(s.get("mod_parts") or {})[:8]:
@@ -508,6 +532,7 @@ def main():
     rp.add_argument("--port", type=int, default=47613)
     rp.add_argument("--speed", type=float, default=1.0)
     rp.add_argument("--fast", action="store_true")
+    rp.add_argument("--seconds", type=float, default=None, help="cut the replay after this many seconds (a short test)")
     rp.add_argument("--linger", type=float, default=30.0, help="seconds after the last frame (the server finishing)")
     rp.add_argument("--cache", default="-")
     rp.add_argument("--note", default="")
