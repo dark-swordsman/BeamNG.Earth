@@ -380,10 +380,12 @@ Changes so far ([flight-perf-changes.md](flight-perf-changes.md)), Chicago drain
 709 -> 404 core-s (-43 %), drain after the cut 171 -> 51 s (-70 %), terrain ready 31 -> 13 s, no plan waits.
 - 01 road specs kept on lidar-ruled layers (-13 %, general);
 - 02 runway smoother's D2'D2 memo (small, exact, airports);
-- 03 lidar decks off (-33 % on top, a flight trade-off: dark to decide).
+- 03 lidar decks off (-33 % on top): a flight trade-off, parked (dark, 2026-12-20: general car performance first).
 
-Next:
-1. Profile again with 01 + 02 + 03 on (`EARTH_ENV="BNGE_SPECS_KEEP_RULE=1 BNGE_RUNWAY_DTD_MEMO=1 BNE_LIDAR_DECKS=off"
+Priority (dark, 2026-12-20): general car performance first; flight-only ideas parked. Next:
+0. A car-speed route (a drive through a dense city at road speed, recorded once, replayed in drain mode) as a
+   baseline beside the flight ones; 01 and 02 measured on it.
+1. Profile again with 01 + 02 on (03 left off: parked) (`EARTH_ENV="BNGE_SPECS_KEEP_RULE=1 BNGE_RUNWAY_DTD_MEMO=1 BNE_LIDAR_DECKS=off"
    profile_run.sh ...`): the next hotspot. Known candidates: `FarPhoto.write` (22 % of far tiles), `SeaDem.sample`
    (~30 % of far tiles, inland too), `WorldFrame.enu_to_geodetic` / `_rust3` in blocks, airport plans made in every
    process (22x O'Hare).
