@@ -374,22 +374,24 @@ Findings:
   latency, as expected.
 - `--lod-k 1.5` (coarser far field) changed nothing measurable in far-tile cost on this route.
 
-## State and next steps (2026-12-19 ~20:30, for the next session)
+## State and next steps (2026-12-19 ~23:30, for the next session)
 
-- Running at hand-off: the lever sweep (`~/.claude-workspace/scripts/earth-perf/sweep.sh chi-low50-r1`), 12 replays of
-  180 s on the Chicago recording, results on the living room PC in `~/perf/runs/q-chi-low50-r1-*` (base1-3, trees,
-  bldg, sea, walks, traffic, airports, gas, lodk15, road2). Compare with
-  `tools/perfcap/perfcap.py compare <runs>` (copy them over: `rsync -a living-room-desk:perf/runs/ <dir>`). Expected
-  done ~21:15; then the PC is left stopped (`earth-perf.sh status`).
-- To run next:
-  1. Native profile (Rust vs Python glue per pool): `profile_run.sh chi-prof-native chi-low50-r1 "--native"` (fixed:
-     no `--nonblocking` with `--native`), read with `tools/perfcap/stacks.py`.
-  2. One replay with `BNGE_SPECS_LOG=1` (commit `834c408bf`; sync the PC first: `earth-perf.sh sync
-     origin/perf/flight-investigation`) to count how often a cell's road specs are made again, by process, and why
-     (faults). Hypothesis: on a first visit specs are rarely "clean" (downloads in flight), so they are neither shared
-     on disk nor kept in memory and every pool remakes them.
-  3. Test the Steam offline-mode switch in `earth-perf.sh` (start: offline, stop: back online) with the game, once.
-- Scripts: `~/.claude-workspace/scripts/earth-perf/` (earth-perf.sh: start / serve / stop / snap / buildcold / sync /
-  status; profile_run.sh, record_run.sh, sweep.sh, chi_replay.sh). Recordings on the PC: `~/perf/rec/chi-low50-r1`,
-  `~/perf/rec/phx-low50-r1`. Caches: `~/perf/caches/base` (the clean start).
-- Tracking: fork issues, milestone "Performance improvements" (#1-6, #8, #9). Nothing goes upstream until dark says.
+Changes so far ([flight-perf-changes.md](flight-perf-changes.md)), Chicago drain mode, cumulative: server work
+709 -> 404 core-s (-43 %), drain after the cut 171 -> 51 s (-70 %), terrain ready 31 -> 13 s, no plan waits.
+- 01 road specs kept on lidar-ruled layers (-13 %, general);
+- 02 runway smoother's D2'D2 memo (small, exact, airports);
+- 03 lidar decks off (-33 % on top, a flight trade-off: dark to decide).
+
+Next:
+1. Profile again with 01 + 02 + 03 on (`EARTH_ENV="BNGE_SPECS_KEEP_RULE=1 BNGE_RUNWAY_DTD_MEMO=1 BNE_LIDAR_DECKS=off"
+   profile_run.sh ...`): the next hotspot. Known candidates: `FarPhoto.write` (22 % of far tiles), `SeaDem.sample`
+   (~30 % of far tiles, inland too), `WorldFrame.enu_to_geodetic` / `_rust3` in blocks, airport plans made in every
+   process (22x O'Hare).
+2. Memory: the RAM levers are pool count and per-process caches (features do not move PSS). Try `--workers`, the
+   memory limit tiers, `BNGE_TASKS_PER_CHILD` in drain mode.
+3. Game-side check of 01 + 03 (a real flight with the game; frames, spikes), and a look at a lidar bridge with 03.
+4. Steam offline switch in `earth-perf.sh` still untested with the game.
+
+Tools: `perfcap.py replay --drain --seconds 90` (fixed work), `drain.sh REC CUT RUN "ARGS" "ENV" NOTE`,
+`profile_run.sh` (now `EARTH_ENV` passes through), `BNGE_SPECS_LOG=1` (callers and why). Scripts in
+`~/.claude-workspace/scripts/earth-perf/`. Fork issues #1-6, #8-10; nothing upstream until dark says.
