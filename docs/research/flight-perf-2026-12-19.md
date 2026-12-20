@@ -257,7 +257,7 @@ process names). 62,391 samples. Not a timing run (py-spy's overhead).
 
 | Pool (share of all samples) | Inclusive: what the time is spent in | Self: hottest functions |
 |---|---|---|
-| earthd main (31.6 %) | revisit `task.run` 65 %; `RoadZ._read` (lidar road heights) 24 %; vegetation build 10 %; sea carving 9 %; `make_tile` 6 % | `RoadZ._read.fetch` 20.5 %, `FarPhoto.write` 3.7 %, `SSLSocket.read` 3.7 %, `SeaCarver._build_cell` 2.3 % |
+| earthd main (31.6 %) | background helper tasks (`revisit.task`'s wrapper, which tracks download faults: it contains the next ones) 65 %: `RoadZ._read` (lidar road heights) 24 %, vegetation build 10 %, sea carving 9 %; `make_tile` 6 % | `RoadZ._read.fetch` 20.5 %, `FarPhoto.write` 3.7 %, `SSLSocket.read` 3.7 %, `SeaCarver._build_cell` 2.3 % |
 | terrain blocks (26.8 %) | grading warm-up (`Grader.warm` -> cell plans -> road stage) 53 %; **railway grading** (`railways.grade_plans` -> `railprofile.beds`) 44 % | `_road_specs` 16.8 %, `WorldFrame.enu_to_geodetic` 8.4 %, `Dem.sample` 3.9 %, `_rust3` 3.7 % |
 | far tiles (22.3 %) | `far_global_tile` 70 %; `FarPhoto.write` 34 %; far geometry 31 % (sea DEM sampling 26 %, **airport grading** 24 %) | `FarPhoto.write` 34.1 %, `dnp.matmul` 22.6 % |
 | road tiles (12.5 %) | vegetation tiles (`veg_geo`) 35 %; road geometry 36 %; bridge profiles 20 % | `dnp.matmul` 14.8 %, `_road_specs` 5.6 % |
@@ -270,7 +270,27 @@ Leads (not yet verified):
   slow-but-exact path.
 - **Railway grading is 44 % of the terrain-block pool** on this route (Chicago is rail-dense) and airport grading 24 %
   of far tiles (the route starts at O'Hare): place-dependent, so check other routes before generalizing.
-- **The main process** spends most of its CPU in the revisit cache's tasks and the lidar road-height reads: work the
-  event loop's process does beside serving the game.
+- **The main process** spends most of its CPU in background helper tasks (lidar road heights first): work the event
+  loop's process does beside serving the game. (Corrected: `revisit.task` is a wrapper for such tasks, not cache
+  saving.)
 - For flight specifically: railway beds, road grading and close vegetation are near-ground detail a plane at 150 m
   barely sees.
+
+**Second route: Phoenix** (`phx-low50-r1` recorded game flight, cold: server PSS mean 14.1 / max 17.2 GB, CPU 387 %,
+2,035 core-s; `phx-prof1` py-spy over a 180 s replay of it). Rail-light, inland, no airport at the start.
+
+| Pool (share) | Inclusive | Self |
+|---|---|---|
+| earthd main (30.8 %) | helper tasks 65 %: `RoadZ._read` 22 % (+ its prefetch loop 6.5 %), map data decode 7.5 %, vegetation 7.4 % | `RoadZ._read.fetch` 19.1 %, `SSLSocket.read` 3.9 % |
+| far tiles (28.2 %) | far global tiles 47 %, far tiles 37 %, global geometry 33 %, **`SeaDem.sample` 28 %** | `dnp.matmul` 25 %, `genground.generate` 9.4 %, `FarPhoto.write` 9.2 % |
+| terrain blocks (21.4 %) | block build 26 %, grading warm-up (cell plans) 27 % | `_road_specs` 7.7 %, `dnp.matmul` 6 %, `genground.generate` 5.4 % |
+| road tiles (12.5 %) | | `dnp.matmul` 14 %, `_road_specs` 7 % |
+
+General across both routes (Chicago and Phoenix):
+- **Lidar road heights (`RoadZ`, LAZ decode in Rust) take ~20-24 % of the main process**, plus its prefetch loop.
+- **`SeaDem.sample` takes ~26-28 % of far tiles even inland** (Phoenix has no sea): the far field samples the sea
+  floor model everywhere.
+- **`dnp.matmul` (Rust, fixed order) is 14-25 % of far and road tiles** on both routes.
+- Road grading warm-up is a big share of the terrain-block pool on both; railway grading (44 % in Chicago) is
+  place-specific, as is airport grading (O'Hare start).
+- `_road_specs` (Rust `RoadRules.road_specs`) is lower in Phoenix (7-8 %) than Chicago (17-20 %).
