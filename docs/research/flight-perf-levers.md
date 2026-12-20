@@ -10,6 +10,8 @@ it isolates and whether we have **tried** it here yet. Changes and their results
 | `tools/perfcap/perfcap.py record / summary / compare` | One run folder: game frames (100 ms bins, every frame, spikes with engine phases and mod parts), per-pool CPU / RSS every 200 ms, PSS / swap every 1 s, the run's server log, world loading times (session_report) | **tried** (idle, Chicago cold and warm) |
 | `tools/session_report.py --log <run>/server.log` | Load times: terrain blocks (queue / work), road tiles, plans waited for, late tiles, stack dumps | **tried** (inside perfcap) |
 | `BNGE_JOBTRACE=<dir>` + `tools/jobtrace_report.py` | Every pool job: dispatch -> start -> finish, per slot and process: where queue time goes | not yet |
+| `perfcap.py replay --drain --seconds CUT` | Fixed work: frames stop at the cut, the connection stays until the server is idle. Core-seconds and drain time compare between levers (a fixed-length run cannot: the server is CPU bound) | **tried** (90 s cut: 177 s drain, 715 core-s) |
+| py-spy `--native` (`profile_run.sh RUN REC --native`) | Rust vs numpy vs Python per pool (earthfast stripped: no Rust names) | **tried** |
 | `tools/profile_build.py --at LAT,LON --tiles N` | One road tile / far-building tile / terrain block in one process under cProfile, cached map data, no downloads: which functions cost the time | not yet |
 | The mod's profiler (`docs/RUNTIME_PROFILER.md`) | Engine phases, Earth's Lua scopes, server worker timeline in game. Its window costs ~30 ms a frame: collapse it | used in BeamNG.Flight only |
 | memwatch log lines (`earthd.memwatch: memory: ...`) | The server's own memory split per pool, sheds and replacements | seen in run logs |
@@ -30,8 +32,8 @@ Start with `earth-perf.sh start <cache>` (passes `start.py -- ...`; extra option
 
 | Lever | What it tells us | Status |
 |---|---|---|
-| `--trees off`, `--buildings off`, `--sea off`, `--sidewalks off`, `--traffic off`, `--gas-stations off`, `--airports off` | Each feature's share of server CPU / RAM and of the game's frame cost | not yet |
-| `--road-processes N` (desktop 3-6, lean 1) | Road tile throughput vs RAM (each process ~1-2.3 GB here) | not yet |
+| `--trees off`, `--buildings off`, `--sea off`, `--sidewalks off`, `--traffic off`, `--gas-stations off`, `--airports off` | Each feature's share of server CPU / RAM and of the game's frame cost | **tried** (180 s sweep): total CPU unchanged (server saturated, queued work fills it); trees / sea off take ~20 % off the main process; RAM unchanged. Drain-mode retest running |
+| `--road-processes N` (desktop 3-6, lean 1) | Road tile throughput vs RAM (each process ~1-2.3 GB here) | **tried** 2 (no change in 180 s); 1 in drain mode running |
 | `--workers N` (far-tile workers) | Far field throughput vs RAM / CPU | not yet |
 | `--block-process`, `--near-visual`, `--detail-ring`, `--near-radii` | The near block's cost | not yet |
 | `--lod-k`, `--far-radius`, `--global-far`, `--tex-far`, `BNGE_FAR_*` | Far field density and texture size: the "wider, coarser view" for flight | not yet |

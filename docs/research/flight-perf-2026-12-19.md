@@ -295,6 +295,60 @@ General across both routes (Chicago and Phoenix):
   place-specific, as is airport grading (O'Hare start).
 - `_road_specs` (Rust `RoadRules.road_specs`) is lower in Phoenix (7-8 %) than Chicago (17-20 %).
 
+### Feature levers on a 180 s replay: a CPU-bound server spends its time whatever is off (sweep q-chi-*, 2026-12-19)
+
+Method: the chi-low50 recording replayed for 180 s to a server alone, a fresh `base` copy each, one earthd option
+each (`sweep.sh chi-low50-r1`, commit `357e1e879`). Three baselines give the noise.
+
+| Run | Server PSS mean / max (MB) | Server core-s | earthd core-s | block | far tiles | road tiles | far bldg | terrain ready median (s) |
+|---|---|---|---|---|---|---|---|---|
+| base1 / base2 / base3 | 5280 / 9707, 5247 / 9235, 5372 / 9299 | 524, 531, 531 | 164, 163, 159 | 180-192 | 86-91 | 59-65 | 22-24 | 56, 62, 62 |
+| `--trees off` | 5238 / 9268 | 531 | **130** | 219 | 94 | 59 | 23 | 56 |
+| `--buildings off` | 5141 / 8786 | 530 | 162 | 202 | 100 | 60 | **0** | 60 |
+| `--sea off` | 5389 / 9465 | 531 | **132** | 210 | 102 | 59 | 21 | **52** |
+| `--sidewalks off` | 5277 / 9315 | 531 | 161 | 188 | 82 | 73 | 21 | 63 |
+| `--traffic off` | 5484 / 10097 | 524 | 163 | 165 | 90 | 77 | 23 | 61 |
+| `--airports off` | 5857 / 9296 | 558 | 184 | 201 | 93 | 51 | 23 | **39** |
+| `--gas-stations off` | 5315 / 9292 | 531 | 155 | 200 | 79 | 71 | 20 | 66 |
+| `--lod-k 1.5` | 5435 / 9523 | 530 | 157 | 185 | 81 | 80 | 21 | 63 |
+| `--road-processes 2` | 5248 / 9228 | 531 | 156 | 193 | 91 | 61 | 24 | 60 |
+
+Findings:
+- **Total server CPU does not move (524-558 core-s, 291-310 %)**: the server is saturated on its 4 pinned threads,
+  so whatever a lever saves, queued work fills. A fixed-length run cannot show a lever's saving in core-seconds;
+  only where the time goes moves. Method fixed: `perfcap.py replay --drain` (frames stop at the cut, the connection
+  stays until the server is idle: fixed work, so core-seconds and the drain time compare).
+- What did move, beyond the baselines' spread: trees off and sea off each take ~30 core-s (~20 %) off the main
+  process (the vegetation and sea-carving helper tasks seen in the profile), which the block pool then uses. Sea off
+  readies terrain sooner (52 s vs 56-62). Buildings off removes the far-buildings pool (~23 core-s).
+- `--airports off` readied terrain much sooner (39 s vs 56-62) on this O'Hare start: airport grading is on the
+  terrain's path there. Place-specific.
+- **Memory hardly moves with any feature**: PSS mean 5.1-5.9 GB, max 8.8-10.1 GB in 180 s. What grows is not one
+  feature's output: per-process caches and the pools themselves (see the memory section). The levers to test for
+  RAM are the pools' count and their caches, not features.
+
+### Rust or Python? py-spy --native over the same replay (chi-prof-native, 2026-12-19)
+
+Method: as chi-prof1 with `--native` (blocking mode: py-spy stops each process to read it, fell 274 s behind,
+30,175 samples, mostly from the main process; few from the workers: block 714, road tiles 194, a late pool 771).
+Each sample put where its innermost frame runs: earthfast (Rust), numpy, a Python frame, or a wait/lock (thread
+idle). earthfast is stripped, so the Rust side has no function names. Shares of busy samples (waits left out):
+
+| Process | Rust (earthfast) | numpy | Python |
+|---|---|---|---|
+| earthd main (busy part) | ~80 % | ~10 % | ~11 % |
+| terrain blocks | 73 % | 18 % | 7 % |
+| road tiles | 54 % | 31 % | 14 % |
+| late pool | 44 % | 34 % | 21 % |
+
+Findings:
+- **The server's CPU is mostly Rust already**: in the worker pools Python glue is 7-21 % of busy time; numpy (array
+  marshalling and the remaining array maths) is 18-34 %. Rewriting the Python in C++ or Rust would win at most that
+  share; doing **less work** (what a plane does not need, made once instead of per process) is the bigger lever.
+- Of the main process's Python-frame samples, 85 % are `Condition.wait` (idle threads); the largest real Python cost
+  is `perfstats._pss_parts` (the server reading its own processes' memory, ~5 % of its Python samples).
+- Small sample counts for the workers (blocking mode): directional, not precise.
+
 ## State and next steps (2026-12-19 ~20:30, for the next session)
 
 - Running at hand-off: the lever sweep (`~/.claude-workspace/scripts/earth-perf/sweep.sh chi-low50-r1`), 12 replays of
