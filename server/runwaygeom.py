@@ -41,6 +41,7 @@ each over the previous field, except inside the earlier runways' paved areas (an
 PROTECT_M around them), so an intersection takes the main runway's surface.
 """
 import math
+import os
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -196,6 +197,31 @@ def footprint_polygon(rw, frame, margin_m=None):
 
 
 # --- the longitudinal profile -------------------------------------------------------------------
+_DTD_MEMO = {}
+_DTD_ON = bool(os.environ.get("BNGE_RUNWAY_DTD_MEMO"))     # (fork experiment: D2'D2 made once per (n, ds))
+
+
+def _dtd(n, ds):
+    """D2' D2 of _smooth (the second difference / ds^2 over the interior), the same for every lam: fit()'s bisection
+    asks it ~7-14 times per runway. BNGE_RUNWAY_DTD_MEMO (fork): kept per (n, ds), read-only; the same products in
+    the same order, so the same bits."""
+    key = (n, float(ds))
+    got = _DTD_MEMO.get(key) if _DTD_ON else None
+    if got is None:
+        d2 = np.zeros((n - 2, n))
+        i = np.arange(n - 2)
+        d2[i, i], d2[i, i + 1], d2[i, i + 2] = 1.0, -2.0, 1.0
+        d2 /= ds * ds
+        di = d2[:, 1:-1]                    # x_0 = x_{n-1} = 0
+        got = dnp.matmul(di.T, di)
+        if _DTD_ON:
+            got.flags.writeable = False
+            if len(_DTD_MEMO) > 256:
+                _DTD_MEMO.clear()
+            _DTD_MEMO[key] = got
+    return got
+
+
 def _smooth(r, ds, lam):
     """Whittaker smoother of r with both ends pinned to 0: argmin |x - r|^2 + lam |D2 x|^2 over the
     interior, D2 the second difference / ds^2 (curvature, 1/m)."""
@@ -203,12 +229,7 @@ def _smooth(r, ds, lam):
     if n < 3:
         return np.zeros(n)
     k = n - 2
-    d2 = np.zeros((n - 2, n))
-    i = np.arange(n - 2)
-    d2[i, i], d2[i, i + 1], d2[i, i + 2] = 1.0, -2.0, 1.0
-    d2 /= ds * ds
-    di = d2[:, 1:-1]                    # x_0 = x_{n-1} = 0
-    a = np.eye(k) + lam * (dnp.matmul(di.T, di))
+    a = np.eye(k) + lam * _dtd(n, ds)
     x = np.zeros(n)
     x[1:-1] = dnp.solve(a, r[1:-1])
     return x
