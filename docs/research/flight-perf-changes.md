@@ -24,7 +24,7 @@ Background, the system map and the baseline runs: [flight-perf-2026-12-19.md](fl
 
 | # | Date | Change | Targets | Result | Branch / commit | Write-up |
 |---|---|---|---|---|---|---|
-| | | (none yet: baselines first) | | | | |
+| 1 | 2026-12-19 | Road specs kept on their layer object when the layer is on the lidar rule (`BNGE_SPECS_KEEP_RULE=1`) | server CPU, how soon terrain and road tiles are ready | **helped**: -13 % server core-s, drain -33 %, terrain / road tiles ready -29 % (Chicago, drain mode, 3 runs each side) | perf/flight-investigation | [01](flight-perf-01-specs-on-ruled-layers.md) |
 
 ## Baselines
 
@@ -32,6 +32,7 @@ Background, the system map and the baseline runs: [flight-perf-2026-12-19.md](fl
 |---|---|---|---|---|---|
 | chi-low50 game | 2026-12-19 | Chicago O'Hare -> Loop, 150 m, 50 m/s (`profiles/chicago_low50.json`), with the game | cold (base copy) | 5377f6054, 6c9296931 | chi-low50-c1, chi-low50-r1 |
 | chi-low50 replay | 2026-12-19 | the recording of chi-low50-r1 played to the server alone | cold (base copy) | 95a450ec4 | chi-replay1..3 (server PSS / CPU spread 1-3 %) |
+| chi-low50 drain | 2026-12-19 | that recording's first 90 s, then the server drained to idle (`replay --drain --seconds 90`): fixed work | cold (base copy) | b0ee3c406 | d-chi-base1..3 (core-s ±3 %, drain ±7 s) |
 
 ## Write-up template (`flight-perf-NN-short-name.md`)
 
