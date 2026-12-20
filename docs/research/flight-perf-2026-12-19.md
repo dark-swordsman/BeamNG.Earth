@@ -247,3 +247,30 @@ Consequences:
 - On a machine with less RAM the limit comes sooner and the sheds start earlier and repeat: a candidate for "falls
   apart when RAM is tight" (issue 5).
 - Terrain blocks take the most CPU, in flight at 150 m too (the collidable ground block around the player).
+
+### Where the server's CPU goes: py-spy over a short replay (chi-prof1, 2026-12-19)
+
+Method: the chi-low50 recording replayed for 180 s to a server alone (fresh `base` copy), `sudo py-spy record --pid
+<earthd> --subprocesses --rate 50 --nonblocking --format raw --duration 170` (on-CPU samples only; a Rust kernel's
+time counts in the Python function that called it), read with `tools/perfcap/stacks.py` (roles from the pools'
+process names). 62,391 samples. Not a timing run (py-spy's overhead).
+
+| Pool (share of all samples) | Inclusive: what the time is spent in | Self: hottest functions |
+|---|---|---|
+| earthd main (31.6 %) | revisit `task.run` 65 %; `RoadZ._read` (lidar road heights) 24 %; vegetation build 10 %; sea carving 9 %; `make_tile` 6 % | `RoadZ._read.fetch` 20.5 %, `FarPhoto.write` 3.7 %, `SSLSocket.read` 3.7 %, `SeaCarver._build_cell` 2.3 % |
+| terrain blocks (26.8 %) | grading warm-up (`Grader.warm` -> cell plans -> road stage) 53 %; **railway grading** (`railways.grade_plans` -> `railprofile.beds`) 44 % | `_road_specs` 16.8 %, `WorldFrame.enu_to_geodetic` 8.4 %, `Dem.sample` 3.9 %, `_rust3` 3.7 % |
+| far tiles (22.3 %) | `far_global_tile` 70 %; `FarPhoto.write` 34 %; far geometry 31 % (sea DEM sampling 26 %, **airport grading** 24 %) | `FarPhoto.write` 34.1 %, `dnp.matmul` 22.6 % |
+| road tiles (12.5 %) | vegetation tiles (`veg_geo`) 35 %; road geometry 36 %; bridge profiles 20 % | `dnp.matmul` 14.8 %, `_road_specs` 5.6 % |
+| far buildings (6.8 %) | `far_items` 71 %; road specs 35 %; buildings 27 % | `_road_specs` 20.2 %, `dnp.matmul` 9 % |
+
+Leads (not yet verified):
+- **`roads._road_specs` is hot in every pool** (blocks 16.8 %, far buildings 20 %, road tiles 5.6 %, main and far
+  tiles too): one function, many callers. Memoization or a Rust port could pay everywhere.
+- **`dnp.matmul`** (the deterministic numpy helper) is 23 % of far tiles, 15 % of road tiles: maths through a
+  slow-but-exact path.
+- **Railway grading is 44 % of the terrain-block pool** on this route (Chicago is rail-dense) and airport grading 24 %
+  of far tiles (the route starts at O'Hare): place-dependent, so check other routes before generalizing.
+- **The main process** spends most of its CPU in the revisit cache's tasks and the lidar road-height reads: work the
+  event loop's process does beside serving the game.
+- For flight specifically: railway beds, road grading and close vegetation are near-ground detail a plane at 150 m
+  barely sees.
