@@ -3,7 +3,8 @@
 after a change compare line by line (perfcap.py compare). Runs on the machine with the game and the server (Linux:
 reads /proc).
 
-    perfcap.py record --out RUNS/<label> [--seconds N] [--cache cold|warm|-] [--note TEXT] [-- DRIVE.PY ARGS...]
+    perfcap.py record --out RUNS/<label> [--seconds N] [--cache cold|warm|-] [--note TEXT] [--teleport LAT,LON
+                      [--settle S]] [-- DRIVE.PY ARGS...]
     perfcap.py summary RUNS/<label>           (re)write summary.json / summary.md from the raw files
     perfcap.py compare RUNS/a RUNS/b ...      the summaries side by side
 
@@ -203,6 +204,19 @@ def record(a):
     m = manifest(a)
     json.dump(m, open(os.path.join(out, "manifest.json"), "w"), indent=1)
     log_pos = os.path.getsize(SERVER_LOG) if os.path.exists(SERVER_LOG) else 0
+    if a.teleport:
+        lat, lon = (float(x) for x in a.teleport.split(","))
+        print("teleport:", lua(f"local api = rawget(_G, 'beamngEarth_api') return tostring(api.teleport({lat}, {lon}))"))
+        t_tp = time.time()
+        time.sleep(5)
+        while time.time() - t_tp < 600:
+            if lua("local a = rawget(_G, 'beamngEarth_api') return tostring(a.ready())").strip() == "true":
+                break
+            time.sleep(2)
+        m["teleport"] = {"to": [lat, lon], "ready_s": round(time.time() - t_tp, 1), "settle_s": a.settle}
+        print(f"ready {m['teleport']['ready_s']} s after the teleport; settling {a.settle:g} s")
+        time.sleep(a.settle)
+        log_pos = os.path.getsize(SERVER_LOG) if os.path.exists(SERVER_LOG) else 0
     rec = open(os.path.join(HERE, "perfcap.lua")).read()
     print(lua(rec))
     ps = ProcSampler(os.path.join(out, "procs.jsonl"))
@@ -409,6 +423,8 @@ def main():
     r.add_argument("--seconds", type=float, default=60.0)
     r.add_argument("--cache", default="-", help="cold / warm / - (recorded in the manifest)")
     r.add_argument("--note", default="")
+    r.add_argument("--teleport", help="lat,lon: teleport there first, wait for the world (api.ready), then --settle")
+    r.add_argument("--settle", type=float, default=10.0, help="seconds after ready before the capture starts")
     r.add_argument("drive", nargs=argparse.REMAINDER, help="-- then tools/drive.py arguments (without --out)")
     s = sub.add_parser("summary")
     s.add_argument("run")

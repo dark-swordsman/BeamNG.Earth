@@ -1,0 +1,10 @@
+{
+  "_doc": "Low and fast over a dense city: from O'Hare (start 41.9786, -87.9048) toward the Loop, 150 m over the start ground, 50 m/s (112 mph), 25 km (~9 min). Climb and speed-up over the first 1.5 km.",
+  "start": [41.9786, -87.9048],
+  "km": 25,
+  "points": [
+    {"s": 0, "speed": 20, "heading": 115.4, "alt": 5},
+    {"s": 1500, "speed": 50, "heading": 115.4, "alt": 150},
+    {"s": 25000, "speed": 50, "heading": 115.4, "alt": 150}
+  ]
+}
