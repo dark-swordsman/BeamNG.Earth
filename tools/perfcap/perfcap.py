@@ -75,6 +75,7 @@ class ProcSampler(threading.Thread):
     def __init__(self, path):
         super().__init__(daemon=True)
         self.path, self.stop_ev, self.roles, self.last = path, threading.Event(), {}, {}
+        self.server_cpu = []        # (t, server CPU %): the replay's --drain watches it for idle
 
     def role(self, pid, comm, ppid, table):
         if comm.startswith("bnge:"):        # (named by the pool after it starts: read every sample, never cached)
@@ -141,6 +142,7 @@ class ProcSampler(threading.Thread):
                                 a[k.lower()] = a.get(k.lower(), 0) + int(v.split()[0]) // 1024
                 for a in roles.values():
                     a["cpu"] = round(a["cpu"], 1)
+                self.server_cpu.append((now - t0, sum(v["cpu"] for k, v in roles.items() if k != "game")))
                 mi = {}
                 for line in (_read("/proc/meminfo") or "").splitlines():
                     k, _, v = line.partition(":")
@@ -258,6 +260,35 @@ def record(a):
     print(open(os.path.join(out, "summary.md")).read())
 
 
+DRAIN_IDLE_PCT = 25.0     # --drain: the server counts as idle when its CPU stays under this (% of one core) ...
+DRAIN_WINDOW_S = 15.0     # ... over this many seconds
+
+
+def drain_wait(proc, ps, t0, a):
+    """--drain: the frames stop at the cut but the connection stays; wait until the server is idle (all it was asked
+    for built), then stop the replay. Returns when it went idle (s since the start) or that it hit --drain-max."""
+    cut_t = a.seconds / (1.0 if a.fast else a.speed) if not a.fast else 0.0
+    while proc.poll() is None:
+        time.sleep(1.0)
+        t = time.time() - t0
+        if t < cut_t + DRAIN_WINDOW_S:
+            continue
+        win = [c for (ts, c) in ps.server_cpu if ts >= t - DRAIN_WINDOW_S]
+        if win and max(win) < DRAIN_IDLE_PCT * 2 and sum(win) / len(win) < DRAIN_IDLE_PCT:
+            idle = round(t - DRAIN_WINDOW_S, 1)
+            print(f"server idle from {idle:g} s (cut at {cut_t:g} s): drained in {idle - cut_t:.1f} s")
+            proc.terminate()
+            proc.wait(10)
+            return {"idle_at_s": idle, "drain_s": round(idle - cut_t, 1), "hit_max": False}
+        if t > cut_t + a.drain_max:
+            break
+    if proc.poll() is None:
+        proc.terminate()
+        proc.wait(10)
+    print("drain: never idle (hit --drain-max)")
+    return {"idle_at_s": None, "drain_s": None, "hit_max": True}
+
+
 def replay(a):
     """A recorded session (BNGE_HOST_RECORD) played again against the running server, no game: the processes sampled,
     the server log kept, the same summary (no game/ files: those rows stay empty)."""
@@ -275,15 +306,25 @@ def replay(a):
     t0 = time.time()
     cmd = [sys.executable, os.path.join(REPO, "tools", "hostreplay.py"), a.rec, str(a.port), os.path.join(out, "replay.jsonl"),
            "--linger", str(a.linger)] + (["--fast"] if a.fast else ["--speed", str(a.speed)])
+    if a.drain:
+        if a.seconds is None:
+            raise SystemExit("--drain needs --seconds (the cut)")
+        cmd[cmd.index("--linger") + 1] = str(a.drain_max)
+        cmd += ["--cut", str(a.seconds)]
     print("replay:", " ".join(cmd[2:]))
     try:
         proc = subprocess.Popen(cmd, cwd=REPO)
-        try:
-            rc = proc.wait(timeout=a.seconds)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
-            rc = proc.wait(10)
-            print(f"replay cut at {a.seconds:g} s")
+        if a.drain:
+            rc = drain_wait(proc, ps, t0, a)
+            m.update(drain=dict(cut_s=a.seconds, idle_pct=DRAIN_IDLE_PCT, window_s=DRAIN_WINDOW_S, **rc))
+            rc = proc.returncode
+        else:
+            try:
+                rc = proc.wait(timeout=a.seconds)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                rc = proc.wait(10)
+                print(f"replay cut at {a.seconds:g} s")
     finally:
         ps.stop_ev.set()
         ps.join(5)
@@ -325,7 +366,7 @@ def frame_stats(ft):
 def summarize(out):
     m = json.load(open(os.path.join(out, "manifest.json")))
     S = {"label": m["label"], "note": m.get("note"), "cache": m.get("cache"), "commit": m["git"]["commit"],
-         "dirty": m["git"]["dirty"], "wall_s": m.get("wall_s")}
+         "dirty": m["git"]["dirty"], "wall_s": m.get("wall_s"), "drain": m.get("drain")}
     # frames
     ft = [float(x) for x in open(os.path.join(out, "game", "frames.txt")).read().split()] \
         if os.path.exists(os.path.join(out, "game", "frames.txt")) else []
@@ -466,7 +507,7 @@ ROWS = [
     ("engine", "cpu_ms_mean"), ("engine", "cpu_ms_p95"), ("engine", "gpu_wait_ms_mean"),
     ("lua", "mb_max"), ("spikes", "n"),
     ("server", "pss_mb_mean"), ("server", "pss_mb_max"), ("server", "cpu_pct_mean"), ("server", "cpu_pct_p95"),
-    ("server", "cpu_core_s"),
+    ("server", "cpu_core_s"), ("drain", "cut_s"), ("drain", "drain_s"), ("drain", "idle_at_s"),
     ("system", "avail_mb_min"), ("system", "swap_mb_max"),
     ("player", "speed_median"), ("player", "z_max"),
 ]
@@ -534,6 +575,10 @@ def main():
     rp.add_argument("--fast", action="store_true")
     rp.add_argument("--seconds", type=float, default=None, help="cut the replay after this many seconds (a short test)")
     rp.add_argument("--linger", type=float, default=30.0, help="seconds after the last frame (the server finishing)")
+    rp.add_argument("--drain", action="store_true",
+                    help="fixed work: frames stop at --seconds, the connection stays until the server is idle; "
+                         "compare core-seconds and drain time (a CPU-bound server spends a fixed-length run whatever it does)")
+    rp.add_argument("--drain-max", type=float, default=900.0, help="--drain gives up this many seconds after the cut")
     rp.add_argument("--cache", default="-")
     rp.add_argument("--note", default="")
     s = sub.add_parser("summary")

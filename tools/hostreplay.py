@@ -2,7 +2,7 @@
 """hostreplay.py: the game's side of a recorded session played again against a world server (the Rust port's 1c: a
 server run with BNGE_HOST=on BNGE_HOST_RECORD=DIR writes DIR/<start>-<connection>.in.zst, every frame the game sent).
 
-    python3 tools/hostreplay.py RECORDING.in.zst PORT OUT.jsonl [--speed 1.0 | --fast] [--linger 5]
+    python3 tools/hostreplay.py RECORDING.in.zst PORT OUT.jsonl [--speed 1.0 | --fast] [--linger 5] [--cut S]
 
 Connects to 127.0.0.1:PORT, sends each recorded frame at its recorded time (--speed 2: twice as fast; --fast: as fast
 as the socket takes them), reads everything the server sends meanwhile and writes it to OUT.jsonl, one line per
@@ -40,6 +40,9 @@ def main(argv=None):
     ap.add_argument("--speed", type=float, default=1.0)
     ap.add_argument("--fast", action="store_true")
     ap.add_argument("--linger", type=float, default=5.0)
+    ap.add_argument("--cut", type=float, default=None,
+                    help="send only the frames recorded in the first CUT seconds, then linger connected (the server "
+                         "finishes what it was asked for instead of abandoning it)")
     ap.add_argument("--dump", action="store_true")
     a = ap.parse_args(argv)
     recs = records(a.recording)
@@ -71,6 +74,8 @@ def main(argv=None):
                 got.append((time.monotonic() - t0, m))
     rd = threading.Thread(target=read, daemon=True)
     rd.start()
+    if a.cut is not None:
+        recs = [(ns, data) for ns, data in recs if ns / 1e9 <= a.cut]
     for ns, data in recs:
         if not a.fast:
             wait = ns / 1e9 / a.speed - (time.monotonic() - t0)
