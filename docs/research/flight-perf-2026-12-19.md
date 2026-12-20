@@ -163,3 +163,25 @@ So on this 4-core PC at 112 mph the game's frame rate holds (~97 fps) and the pr
 its share of the cores, the world arriving minutes late. dark's desktop showed the opposite (15-30 fps, GE Lua heavy):
 likely because a faster server delivers far more to the game, whose per-arrival cost then shows. To check on the same
 route on the desktop later (cpucap noted).
+
+**chi-low50-w1** ("warm": the same cache again right after c1, same profile, commit `e4651132a`). It was not really
+warm: c1 had fallen so far behind that it built only 12 road tiles over the route; w1 built **154** (road tile median
+6.8 s, terrain median 7.0 s), so the server still ran at 350 % CPU and the game got far more to draw:
+
+| | c1 cold | w1 "warm" |
+|---|---|---|
+| fps (after start) | 98.8 | 87.6 |
+| frame p99 | 18.3 ms | 25.7 ms |
+| frames > 50 ms a minute | 1.9 | 6.9 |
+| engine CPU mean / p95 | 11.3 / 16.3 ms | 12.8 / 21.5 ms |
+| mod maxima: world / net / roads / sea+trees | 43 / 46 / 42 / 16 ms | 135 / 107 / 54 / 25 ms |
+| server PSS max | 15.6 GB | 16.6 GB |
+| swap used max | 2.2 GB | 4.1 GB |
+| MemAvailable min | 7.2 GB | 5.7 GB |
+
+- **The game's frame cost grows with how much of the world arrives.** A slow server makes the game look smooth; a
+  faster one (or a filled cache) shows the mod's arrival cost (world, net, roads, sea+trees maxima). This is likely why
+  dark's faster desktop showed 15-30 fps over Chicago while the 4-core PC holds ~90.
+- 2 terrain requests timed out (`terrain request N failed`, `TERRAIN_STUCK_S` in `prepare_terrain`).
+- A real warm cache needs the route built completely first (fly it slowly, or replay until done); one fast cold pass
+  is not enough.
