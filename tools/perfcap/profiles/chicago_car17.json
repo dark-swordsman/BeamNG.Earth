@@ -1,0 +1,14 @@
+{
+  "_doc": "Car speed through dense Chicago at ground level: a loop of downtown streets from State & Roosevelt (start 41.8675, -87.6278): north on State St across the river to Chicago Ave, west to Clark, south on Clark through the Loop to Roosevelt, west to Halsted, north on Halsted to Grand, east on Grand to Michigan, south on Michigan to Roosevelt. 17 m/s (38 mph) after a 150 m start from 5 m/s, ~15 km (~15 min). Kinematic: the speed is held through corners, no traffic.",
+  "start": [41.8675, -87.6278],
+  "km": 15,
+  "path": [
+    [41.8675, -87.6278], [41.8966, -87.6278], [41.8966, -87.6311], [41.8675, -87.6311],
+    [41.8675, -87.6466], [41.8912, -87.6466], [41.8912, -87.6244], [41.8675, -87.6244]
+  ],
+  "points": [
+    {"s": 0, "speed": 5},
+    {"s": 150, "speed": 17},
+    {"s": 15000, "speed": 17}
+  ]
+}
