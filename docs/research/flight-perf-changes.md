@@ -52,7 +52,7 @@ memory per pack), range reads PR 1914, late road scheduling PR 1881.
 | Area | Their PRs | Our status |
 |---|---|---|
 | In-game mod (Lua: per-frame cost, GC, roads / sea / trees built while a block loads) | none | **free to work on** |
-| `FarPhoto.write`, `SeaDem.sample`, airport plans made in every process, `runwaygeom.py` (our 02) | none | **free to work on** |
+| `FarPhoto.write`, `SeaDem.sample`, airport plans made in every process, `runwaygeom.py` (our 02) | none | **free to work on**; studied 2026-12-21 ([hotspots](flight-perf-hotspots-farphoto-seadem-airports.md)): `SeaDem.sample` was airport planning, and after 02 each hotspot has ~1-5 % left. Bound them in drain mode (`--season off`, `--airports off`) before building anything |
 | `roads.py` | 1884, 1895, 1903, 1913 change ring / range mapping, part keys, bridge chains, tunnel portals | our 01 (`_road_specs_kept`) doesn't overlap; check again before rebasing |
 | `blockcache.py` | 1866 | our 01 touches one line; check before rebasing |
 | Worker pools, watchdog, memory gates, worker sizing | 1856, 1886, 1889, 1897 | measure with existing switches (`--workers`, `BNGE_TASKS_PER_CHILD`); **no code changes** until merged |
