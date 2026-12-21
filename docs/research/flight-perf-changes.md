@@ -36,6 +36,33 @@ until general (car) performance is exhausted (dark, 2026-12-20). Numbers are kep
 |---|---|---|---|---|
 | 2026-12-19 | Lidar bridge decks off (`BNE_LIDAR_DECKS=off`, existing switch), e.g. above some height or speed | -33 % server core-s on Chicago, -19 % on Phoenix, no plan waits (drain mode, on top of 01 + 02) | US bridge deck heights inferred, not measured | [03](flight-perf-03-lidar-decks-off.md) |
 
+## Upstream changes to watch (checked 2026-12-21)
+
+Upstream's owner opened about 108 PRs against `dev` in December, about 60 of them on 2026-12-21 alone. They move
+server and launcher Python into `earthfast` Rust with byte-identical output. 1.11.5-beta came out on 2026-12-20, and
+dev builds are numbered 1.11.6. Our baselines are older code (see Baselines). Rule: **don't build experiments on code
+that a PR is rewriting.** Work beside it, and measure again once the batch is merged. (Upstream PRs are named here by
+number only, with no links: see the no-mentions rule in the hand-off notes.)
+
+Their numbers are small benchmarks of single functions. Every PR says "no whole-world / gameplay claim, no in-game
+test". Expect faster loading and less memory per worker, not fewer frame spikes. The biggest ones: far cover PR 1912
+(23.9 -> 4.5 ms CPU per block, about 17 MiB less peak memory), terrain texture packing PR 1898 (50-65 MB less peak
+memory per pack), range reads PR 1914, late road scheduling PR 1881.
+
+| Area | Their PRs | Our status |
+|---|---|---|
+| In-game mod (Lua: per-frame cost, GC, roads / sea / trees built while a block loads) | none | **free to work on** |
+| `FarPhoto.write`, `SeaDem.sample`, airport plans made in every process, `runwaygeom.py` (our 02) | none | **free to work on** |
+| `roads.py` | 1884, 1895, 1903, 1913 change ring / range mapping, part keys, bridge chains, tunnel portals | our 01 (`_road_specs_kept`) doesn't overlap; check again before rebasing |
+| `blockcache.py` | 1866 | our 01 touches one line; check before rebasing |
+| Worker pools, watchdog, memory gates, worker sizing | 1856, 1886, 1889, 1897 | measure with existing switches (`--workers`, `BNGE_TASKS_PER_CHILD`); **no code changes** until merged |
+| CPU split and loading boost (the affinity bug, our fork issue 9) | 1892 ports the policy and keeps the same decisions, so the bug stays | **hold**; check again after merge |
+| Far terrain horizon, visibility, cover | 1896, 1905, 1912 | hold |
+| Road warm-ahead / late road scheduling | 1871, 1881, 1911 | hold |
+
+When the batch is merged (likely 1.11.6): update `dev`, rebase this branch, run the baselines again (chi-low50 drain,
+plus the car route once it exists), and check 01 and 02 still apply and still help.
+
 ## Baselines
 
 | Name | Date | Route / profile | Cache | Commit | Runs |
