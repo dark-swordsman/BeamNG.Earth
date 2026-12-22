@@ -273,5 +273,6 @@ are *waiting* on (claim waits), which is pool scheduling code upstream is rewrit
   wait only for cells the server's prefetch is already reading or has queued near the player, and let the provisional
   (rough) block not wait at all, only the graded plans. Either keeps the Manhattan first-terrain time and still removes
   the Chicago stall; neither was built or measured here.
+  **Built and measured since: [05](flight-perf-05-lidar-plan-wait.md)**, which keeps both gains.
 - Unverified: other PCs and connections (one 4-core PC, one home connection), a blackholed lidar host, Hong Kong and
   German cells (same code path, other sources), whole-world byte identity (plan files compared only).
