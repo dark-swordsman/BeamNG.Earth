@@ -1358,6 +1358,7 @@ class RoadZ:
             import revisit
             t0, r0, b0 = time.monotonic(), self.stats["requests"], self.stats["bytes"]
             f0 = (revisit.thread_faults(), revisit.thread_lidar_faults())
+            revisit._tl.site_log = {}
         try:
             la, lo = k.center()
             for src in sources_at(la, lo, self.lidar):
@@ -1380,6 +1381,9 @@ class RoadZ:
                 diag.append(f"raised {type(e).__name__}: {e}")
         if diag is not None:
             f1 = (revisit.thread_faults(), revisit.thread_lidar_faults())
+            sites, revisit._tl.site_log = revisit._tl.site_log, None
+            if sites:
+                diag.append("fault sites: " + ", ".join(f"{n}x {s_}" for s_, n in sorted(sites.items())))
             log.info("lidar pf read %s: %s in %.1f s (%d requests, %.1f MB; faults %d, lidar faults %d)%s", k,
                      "ok" if ok else "FAILED", time.monotonic() - t0, self.stats["requests"] - r0,
                      (self.stats["bytes"] - b0) / 1e6, f1[0] - f0[0], f1[1] - f0[1],

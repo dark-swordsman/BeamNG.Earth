@@ -270,6 +270,15 @@ def fault(lidar=False, here=False):
     thing is read, in the reader's thread (the lidar rule in level_ranges, plans made short of something), so nothing
     else read it."""
     _faults[0] += 1
+    rec = getattr(_tl, "site_log", None)    # (fork diagnostic: roadz BNGE_LIDAR_PF_LOG, the prefetch's faults' callers)
+    if rec is not None:
+        import sys
+        f, out = sys._getframe(1), []
+        while f is not None and len(out) < 6:
+            out.append(f"{os.path.splitext(os.path.basename(f.f_code.co_filename))[0]}.{f.f_code.co_name}")
+            f = f.f_back
+        k = ("L " if lidar else "F ") + "<".join(out)
+        rec[k] = rec.get(k, 0) + 1
     if not lidar:
         _tl.n = getattr(_tl, "n", 0) + 1
     else:
