@@ -385,6 +385,9 @@ Changes so far ([flight-perf-changes.md](flight-perf-changes.md)), Chicago drain
 Priority (dark, 2026-12-20): general car performance first; flight-only ideas parked. Next:
 0. A car-speed route (a drive through a dense city at road speed, recorded once, replayed in drain mode) as a
    baseline beside the flight ones; 01 and 02 measured on it.
+   **Done 2026-12-21**: [flight-perf-car-baseline.md](flight-perf-car-baseline.md). Cold downtown start: car held ~20 min,
+   9,482 core-s for 120 s of recording (13x the flight's 90 s); 01+02 no effect there; leads: plan making, specs on
+   fault-marked layers, road tile worker restarts, warm-cache recompute.
 1. Profile again with 01 + 02 on (03 left off: parked) (`EARTH_ENV="BNGE_SPECS_KEEP_RULE=1 BNGE_RUNWAY_DTD_MEMO=1 BNE_LIDAR_DECKS=off"
    profile_run.sh ...`): the next hotspot. Known candidates: `FarPhoto.write` (22 % of far tiles), `SeaDem.sample`
    (~30 % of far tiles, inland too), `WorldFrame.enu_to_geodetic` / `_rust3` in blocks, airport plans made in every

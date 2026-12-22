@@ -24,7 +24,7 @@ Background, the system map and the baseline runs: [flight-perf-2026-12-19.md](fl
 
 | # | Date | Change | Targets | Result | Branch / commit | Write-up |
 |---|---|---|---|---|---|---|
-| 1 | 2026-12-19 | Road specs kept on their layer object when the layer is on the lidar rule (`BNGE_SPECS_KEEP_RULE=1`) | server CPU, how soon terrain and road tiles are ready | **helped**: -13 % server core-s, drain -33 %, terrain / road tiles ready -29 % (Chicago, drain mode, 3 runs each side) | perf/flight-investigation | [01](flight-perf-01-specs-on-ruled-layers.md) |
+| 1 | 2026-12-19 | Road specs kept on their layer object when the layer is on the lidar rule (`BNGE_SPECS_KEEP_RULE=1`) | server CPU, how soon terrain and road tiles are ready | **helped**: -13 % server core-s, drain -33 %, terrain / road tiles ready -29 % (Chicago, drain mode, 3 runs each side); **no effect on the car route** (car17 cold / warm, with 02: total +4 % / -2 %, main process -15 %, far tiles take up the freed time, [car baseline](flight-perf-car-baseline.md)) | perf/flight-investigation | [01](flight-perf-01-specs-on-ruled-layers.md) |
 | 2 | 2026-12-19 | Runway smoother's D2'D2 made once per shape, not per lambda (`BNGE_RUNWAY_DTD_MEMO=1`), exact | far-tile CPU (airport grading) | **helped (small)**: far tiles -6 % core-s, terrain ready -15 %; total within noise (Chicago O'Hare start, 3 runs each, on top of 01) | perf/flight-investigation | [02](flight-perf-02-runway-dtd-memo.md) |
 
 ## Flight ideas, parked
@@ -61,7 +61,7 @@ memory per pack), range reads PR 1914, late road scheduling PR 1881.
 | Road warm-ahead / late road scheduling | 1871, 1881, 1911 | hold |
 
 When the batch is merged (likely 1.11.6): update `dev`, rebase this branch, run the baselines again (chi-low50 drain,
-plus the car route once it exists), and check 01 and 02 still apply and still help.
+plus the car route car17, cold and warm), and check 01 and 02 still apply and still help.
 
 ## Baselines
 
@@ -70,6 +70,9 @@ plus the car route once it exists), and check 01 and 02 still apply and still he
 | chi-low50 game | 2026-12-19 | Chicago O'Hare -> Loop, 150 m, 50 m/s (`profiles/chicago_low50.json`), with the game | cold (base copy) | 5377f6054, 6c9296931 | chi-low50-c1, chi-low50-r1 |
 | chi-low50 replay | 2026-12-19 | the recording of chi-low50-r1 played to the server alone | cold (base copy) | 95a450ec4 | chi-replay1..3 (server PSS / CPU spread 1-3 %) |
 | chi-low50 drain | 2026-12-19 | that recording's first 90 s, then the server drained to idle (`replay --drain --seconds 90`): fixed work | cold (base copy) | b0ee3c406 | d-chi-base1..3 (core-s ±3 %, drain ±7 s) |
+| car17 game | 2026-12-21 | Chicago downtown street loop at ground level, 17 m/s (`profiles/chicago_car17.json`), with the game: held by the edge guard after 506 m for ~19 min | cold (base copy) | 35cd5b850 | car17-r1 ([write-up](flight-perf-car-baseline.md)) |
+| car17 drain cold | 2026-12-21 | that recording's first 120 s, then drained (`replay --drain --seconds 120 --drain-max 2400`) | cold (base copy) | 35cd5b850 | c-car-base1..3: 9482 core-s mean (-2 / +3 %), drain 1528 s (±1 %), terrain ready 1199 s |
+| car17 drain warm | 2026-12-21 | the same, on each cold run's cache again | warm | 35cd5b850 | w-car-base1..3: 613 core-s (±1 %), drain 46 s, terrain ready 57 s, road tiles 66 s |
 
 ## Write-up template (`flight-perf-NN-short-name.md`)
 
