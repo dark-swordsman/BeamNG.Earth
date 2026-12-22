@@ -182,3 +182,34 @@ downloads' work too; not looked into.)
   very slow line), every first ask of a cell pays the full wait and then takes the rule anyway, so the start is later by
   up to the wait per call and the stall stays. A refused or failing host fails fast and costs little. Not measured: a
   blackholed lidar host (no safe per-server way to do it without changing the code or the system's network).
+
+## 7. A second dense US city: Midtown Manhattan
+
+New profile `tools/perfcap/profiles/manhattan_car17.json` (5th Ave & 34th St -> 59th St -> Columbus Circle -> 8th Ave ->
+34th St, twice, 17 m/s, ~10 km) and recording `man17-r1`: one cold game run with base code at `f130642b4`, starting at
+the same spawn place as `car17-r1` (the mod's last-position file set to it first; the first try started in Chicago,
+where the previous game run had left the car, and was thrown away).
+
+**In the game the car was not held in Manhattan**: it drove the whole route (~15 min), terrain ready median 16.6 s, road
+tiles median 25 s, no edge-guard hold, 76 fps after the start, p99 28 ms, 8.5 frames over 50 ms a minute (one game run).
+The rule decisions happen there too (70 of 72 cells in the recording), but Manhattan's plans on the rule are cheap
+compared with Chicago's rail-heavy Loop, so no herd builds up.
+
+Replays of `man17-r1` (cold drain, 120 s cut, interleaved, 3 runs each side, commit `f130642b4`):
+
+| | base 1 / 2 / 3 | base mean | wait 30 s 1 / 2 / 3 | wait mean | change |
+|---|---|---|---|---|---|
+| server core-s | 1,226 / 1,168 / 1,192 | 1,195 | 819 / 800 / 804 | 808 | **-32 %** |
+| drain after the cut (s) | 222 / 178 / 224 | 208 | 78 / 76 / 76 | 77 | **-63 %** |
+| first usable terrain, `terrain_ready` median (s) | 44.5 / 44.5 / 45.8 | 44.9 | 72.7 / 71.7 / 70.7 | 71.7 | **+27 s (worse)** |
+| graded terrain blocks, `terrain_s` median (s) | 99.5 / 96.5 / 98.1 | 98.0 | 79.6 / 79.0 / 77.9 | 78.8 | -19 s |
+| road tiles median (s) | 108.6 / 104.2 / 107.8 | 106.9 | 87.7 / 88.5 / 87.0 | 87.7 | -19 s |
+| provisional blocks median (s) | 39.3 / 40.2 / 42.0 | 40.5 | 43.3 / 42.3 / 41.3 | 42.3 | +2 s |
+| block / far tile / road tile / main core-s | 438 / 210 / 163 / 306 | | 279 / 181 / 83 / 231 | | |
+| server PSS mean / max (MB) | 12,005 / 17,449 | | 10,370 / 17,220 | | |
+| plans waited (worst s) | 10-11 (85-120) | | 6-7 (58-62) | | |
+| Manhattan rule decisions (main run) | 63 | | 0 | | |
+
+**Result in Manhattan: mixed.** A third less server work, graded blocks and road tiles ~19 s sooner, but the first usable
+terrain ~27 s later: the first planners now wait for the lidar instead of answering at once on the rule. A car player
+starting there sees the ground come in later and the finished roads sooner.
