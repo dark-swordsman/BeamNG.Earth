@@ -6035,7 +6035,7 @@ class Server:
         asked for queued behind them."""
         import roadz
         prov = roadz.PROVIDER
-        if roadz.PLAN_WAIT_S <= 0 or not anchor.teleported or not hasattr(prov, "await_prefetch"):
+        if roadz.PLAN_WAIT_S <= 0 or not getattr(anchor, "teleported", False) or not hasattr(prov, "await_prefetch"):
             return
         until = anchor.__dict__.setdefault("lidar_until", time.monotonic() + roadz.PLAN_WAIT_S)
 
