@@ -670,17 +670,28 @@ end
 -- Detail mode: every layer's base colour = the aerial photo `path` (PNG, row 0 = north, `size` m over the
 -- block from its SW corner, converted to samples); nil = the level's flat base. Also gives the level's own material its look (once). The engine
 -- re-reads a material on updateMaterial (index = the block's material slot); ~6 ms for a 2048² PNG.
+-- ONE_REBIND (fork experiment, default off): every layer's fields first, then one updateMaterial. Any slot's call takes
+-- every layer's new fields (0.41.0, in game: the ground after one call and after ten looks the same), and each call
+-- costs ~7.5 ms on a 4-core PC, so a 10-layer city block's photo took ~76 ms in one frame instead of ~8.
+M.ONE_REBIND = false
 function M.setBase(path, size)
   require('beamngEarth/texdbg').log('setBase', path, size)
   local tb = M.get()
   if not tb then return false end
   local tex, sz = baseFields(path, size)
   local names = M.slots or { M.MATERIAL }
+  local one = nil
   for i, name in ipairs(names) do
     local m = scenetree.findObject(name)
     if m then
       setMaterialBase(m, name, path, tex, sz)
-      pcall(function() tb:updateMaterial(i - 1, name) end)
+      if M.ONE_REBIND then one = i
+      else pcall(function() tb:updateMaterial(i - 1, name) end) end
+    end
+  end
+  if one and not pcall(function() tb:updateMaterial(one - 1, names[one]) end) then
+    for i, name in ipairs(names) do          -- (refused: each slot by itself, as without the switch)
+      if scenetree.findObject(name) then pcall(function() tb:updateMaterial(i - 1, name) end) end
     end
   end
   baseNow = path

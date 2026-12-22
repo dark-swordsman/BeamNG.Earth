@@ -122,6 +122,31 @@ T.check(terrain.base() == '/temp/beamngEarth/s/hm_1_0_0_base.png', 'terrain.base
 terrain.load('/temp/hm.png', 2, 64, -512, -512, 0, { masks = { 'a.png', 'b.png', 'c.png' }, materials = mats }, false)
 T.check(asphalt.fields.baseColorBaseTex == '/levels/beamng_earth/art/terrains/bngEarth_base_b.png'
   and asphalt.fields.baseColorBaseTexSize == '256', "false: back to the level's flat base")
+-- ONE_REBIND (fork experiment, off by default): every layer's photo set first, then one updateMaterial for all of them
+do
+  local grass = scenetree.findObject('bngEarthGroundGrass')
+  T.check(terrain.ONE_REBIND == false, 'one rebind: off by default')
+  terrain.ONE_REBIND = true
+  local photo, before = '/temp/beamngEarth/s/one.png', #tb.updated
+  local update, atCall = tb.updateMaterial, nil
+  function tb:updateMaterial(i, nm)
+    atCall = asphalt.fields.baseColorBaseTex == photo and grass.fields.baseColorBaseTex == photo
+      and dirt.fields.baseColorBaseTex == photo and dirt.fields.baseColorBaseTexSize == '512'
+    return update(self, i, nm)
+  end
+  T.check(terrain.setBase(photo, 1024) and #tb.updated == before + 1, 'one rebind: one updateMaterial for three layers')
+  T.check(atCall, 'one rebind: every layer has the photo before that call')
+  T.check(terrain.slots[tb.updated[#tb.updated][1] + 1] == tb.updated[#tb.updated][2], 'one rebind: the slot has its own name')
+  T.check(terrain.base() == photo, 'one rebind: terrain.base()')
+  local calls = 0
+  function tb:updateMaterial(i, nm) calls = calls + 1; if calls == 1 then error('refused') end; return update(self, i, nm) end
+  before = #tb.updated
+  terrain.setBase(photo, 1024)
+  T.check(#tb.updated == before + 3, 'one rebind: refused, every slot by itself')
+  tb.updateMaterial = update
+  terrain.ONE_REBIND = false
+  terrain.setBase(nil)
+end
 local n = #tb.updated
 terrain.load('/temp/hm.png', 2, 64, -512, -512, 0, { masks = { 'a.png', 'b.png', 'c.png' }, materials = mats })
 T.check(#tb.updated == n, 'nil (other modes): the base is not touched')
