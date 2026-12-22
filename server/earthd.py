@@ -1158,6 +1158,7 @@ class Anchor:
     stale_held: bool = False                       # a swap was given up: the older version stays for this anchor
     swap_gate: object = None                       # an asyncio.Event while a swap runs: block requests wait for it
     ramp: bool = False                             # a teleport's: its far field coarse first (FIRST_RAMP)
+    teleported: bool = False                       # made by a teleport, not a rebase while driving (Server.await_lidar)
 
 
 PIECE_PARTS = 24            # nodes whose geometry and texture the server keeps for their other pieces (Server.piece_parts)
@@ -5080,6 +5081,8 @@ class Server:
                 self.quick_futs[(anchor.id, cx, cy)] = self.quick_early.submit(self._stand_in, anchor, cx, cy)
         key = (anchor.id, cx, cy)
         pool = Server.block_pool(self, key, lane, progress)
+        if lane == LANE_PREFETCH and pool is not None and not kept:
+            Server.await_lidar(self, anchor, cx, cy, "block built ahead")
         try:
             while pool is not None:
                 self.hm_stage[key] = "the block process"
@@ -5989,7 +5992,7 @@ class Server:
             tex["fin"] = fin
         Server._record_pack(self, name)        # (the block process writes its pack, or this one: pack_here)
         pack_here = bc7.gpu_ok()        # (this process's GPU, the server's one device: the block process has none)
-        Server.await_lidar(self, anchor, cx, cy)
+        Server.await_lidar(self, anchor, cx, cy, "base photo")
         try:
             got = pool.submit(blockworker.base_photo, anchor.lat, anchor.lon, cx - size / 2 - BASE_SHIFT_M,
                               cy - size / 2 - BASE_SHIFT_M, size,
@@ -6023,15 +6026,16 @@ class Server:
         self.base_worker += 1
         return name
 
-    def await_lidar(self, anchor, cx, cy):
-        """(fork experiment BNGE_LIDAR_PLAN_WAIT, roadz.PLAN_WAIT_S; off: returns at once.) A block's full photo is
-        about to go to a block process: wait here, in this process's thread, while the lidar prefetch still reads cells
-        round the block, at most PLAN_WAIT_S from the anchor's first photo on, so a drive's later photos never wait. In
-        the block process the photo waited for that lidar itself (54 s, 21 of them for the lidar, in Midtown Manhattan)
-        and the stand-in blocks the game had asked for queued behind it."""
+    def await_lidar(self, anchor, cx, cy, what):
+        """(fork experiment BNGE_LIDAR_PLAN_WAIT, roadz.PLAN_WAIT_S; off: returns at once.) A block's full photo, or the
+        graded block built ahead (what), is about to go to a block process after a teleport: wait here, in this
+        process's thread, while the lidar prefetch still reads cells round the block, at most PLAN_WAIT_S from the
+        place's first such job on, so a drive's later ones never wait. In the block process they waited for that lidar
+        themselves (a photo 54 s, 21 of them for the lidar, in Midtown Manhattan) and the stand-in blocks the game had
+        asked for queued behind them."""
         import roadz
         prov = roadz.PROVIDER
-        if roadz.PLAN_WAIT_S <= 0 or not roadz.PREFETCH_ON or prov is None or not hasattr(prov, "await_prefetch"):
+        if roadz.PLAN_WAIT_S <= 0 or not anchor.teleported or not hasattr(prov, "await_prefetch"):
             return
         until = anchor.__dict__.setdefault("lidar_until", time.monotonic() + roadz.PLAN_WAIT_S)
 
@@ -6040,7 +6044,7 @@ class Server:
             return math.hypot(float(e) - cx, float(n) - cy)
         took = prov.await_prefetch(cell_m, roadz.PREFETCH_FAR_M, until, lambda: Server.is_abandoned(self, anchor.id))
         if took > 0.5:
-            log.info("base photo of %s held %.1f s for the lidar prefetch", (anchor.id, cx, cy), took)
+            log.info("%s of %s held %.1f s for the lidar prefetch", what, (anchor.id, cx, cy), took)
 
     def _base_kept(self, anchor, cx, cy, pending):
         """A base photo was rendered with these (imagery.render pending) still to come: base_refresh renders it
@@ -12123,7 +12127,7 @@ class Connection:
             self.abandon_old(prev, progress.get("seq"))
         anchor = self.s.new_anchor(lat, lon)
         self._pin_anchor(anchor.id, progress)
-        anchor.ramp = teleport
+        anchor.ramp = anchor.teleported = teleport
         if teleport:
             # (a log line only, on a thread: it may read the start's file list from disk; the mode is the start's)
             pool = getattr(self.s, "ui_pool", None)

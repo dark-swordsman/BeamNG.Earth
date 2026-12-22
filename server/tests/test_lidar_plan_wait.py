@@ -42,8 +42,10 @@ class StandInAsksNoLidar(Base):
         lon1, lat1 = ll.max(0)
         la, lo = np.meshgrid(np.linspace(lat0, lat1, 32), np.linspace(lon0, lon1, 32), indexing="ij")
         frame = earthd.geodesy.EnuFrame(float(la.mean()), float(lo.mean()))
+        real, self.placed = roads.placement_context, []
         with mock.patch.object(roadz, "PROVIDER", prov), mock.patch.object(roadz, "PLAN_WAIT_S", wait_s), \
                 mock.patch.object(roads, "lidar_gap_candidates", lambda f: cands), \
+                mock.patch.object(roads, "placement_context", lambda *a, **k: self.placed.append(1) or real(*a, **k)), \
                 mock.patch.object(roads, "_lidar_cell", lambda cid: True), revisit.scope() as b:
             cor = l0roads.corridors(frame, [lay], None, la, lo)
             surface.paint_roads(np.full(la.shape, surface.GRASS, np.uint8), la, lo, [lay], 4.0, quick=True)
@@ -53,6 +55,7 @@ class StandInAsksNoLidar(Base):
     def test_on_asks_nothing(self):
         prov, lay, b = self.build(30.0)
         self.assertEqual(prov.calls, 0, "a stand-in block asked for the lidar")
+        self.assertEqual(self.placed, [], "the paint placed the roads: their joints ask for the lidar")
         st = lay.__dict__
         self.assertNotIn("_lidar_rule", st, "a stand-in block put the layer on the lidar rule")
         self.assertNotIn("_lidar_answers", st)
@@ -62,6 +65,7 @@ class StandInAsksNoLidar(Base):
     def test_off_asks_as_before(self):
         prov, lay, _ = self.build(0.0)
         self.assertGreater(prov.calls, 0)
+        self.assertTrue(self.placed)
         self.assertTrue(lay.__dict__.get("_lidar_rule"), "the default: the stand-in's ask is the run's decision")
 
 
@@ -123,16 +127,18 @@ class AwaitPrefetch(Case):
         calls = []
         prov = types.SimpleNamespace(await_prefetch=lambda where, reach, until, stop: calls.append(until) or 0.0)
         s = types.SimpleNamespace(abandoned=())
-        a = types.SimpleNamespace(id=1, frame=None)
+        a = types.SimpleNamespace(id=1, frame=None, teleported=True)
+        moved = types.SimpleNamespace(id=2, frame=None, teleported=False)
         with mock.patch.object(roadz, "PROVIDER", prov):
             with mock.patch.object(roadz, "PLAN_WAIT_S", 0.0):
-                earthd.Server.await_lidar(s, a, 0.0, 0.0)
+                earthd.Server.await_lidar(s, a, 0.0, 0.0, "x")
             self.assertEqual(calls, [])
             with mock.patch.object(roadz, "PLAN_WAIT_S", 30.0):
-                earthd.Server.await_lidar(s, a, 0.0, 0.0)
+                earthd.Server.await_lidar(s, a, 0.0, 0.0, "x")
                 time.sleep(0.05)
-                earthd.Server.await_lidar(s, a, 0.0, 0.0)
-        self.assertEqual(len(calls), 2)
+                earthd.Server.await_lidar(s, a, 0.0, 0.0, "x")
+                earthd.Server.await_lidar(s, moved, 0.0, 0.0, "x")
+        self.assertEqual(len(calls), 2, "a rebase while driving holds nothing")
         self.assertEqual(calls[0], calls[1], "one deadline a place, not one a photo")
 
 

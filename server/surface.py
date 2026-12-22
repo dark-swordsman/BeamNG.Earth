@@ -348,8 +348,8 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
 
     copies = roadsmod.copies_of(feats_list)     # (each joint's taper from its own cell: roads.joint_desc)
     import geodesy
-    placement = roadsmod.placement_context(feats_list, urban_fn, widths)   # (where the road tiles draw them)
-    pfr = geodesy.EnuFrame(la_c, lo_c) if placement.on else None
+    placement = _placement(quick, feats_list, urban_fn, widths)     # (where the road tiles draw them)
+    pfr = geodesy.EnuFrame(la_c, lo_c) if placement is not None and placement.on else None
 
     def taper_of(f):
         return roadsmod.road_tapers(f, urban_fn, widths)
@@ -585,7 +585,7 @@ def _gore_fills(frame, feats_list, box, urban_fn=None, widths=None, quick=False,
     import roadsurf3
     import markings
     near, seen = [], set()
-    placement = roadsmod.placement_context(feats_list, urban_fn, widths)   # (where the road tiles draw them)
+    placement = _placement(quick, feats_list, urban_fn, widths)     # (where the road tiles draw them)
     for feats in feats_list:
         if feats is None or len(feats) == 0:
             continue
@@ -600,7 +600,8 @@ def _gore_fills(frame, feats_list, box, urban_fn=None, widths=None, quick=False,
                 continue
             seen.add(fid)
             for k, ring in enumerate(_ground_parts(quick)(feats, i)):
-                ring = placement.ring(frame, feats, i, ring, sp, fid)
+                if placement is not None:
+                    ring = placement.ring(frame, feats, i, ring, sp, fid)
                 e, n = mapgeom.enu_xy(feats, frame, ring)
                 if e.max() < box[0] or e.min() > box[2] or n.max() < box[1] or n.min() > box[3]:
                     continue
@@ -704,6 +705,14 @@ ISLAND_REACH_M = 150.0
 def _ground_parts(quick):
     """roads.ground_parts, or for a stand-in block's paint roads.quick_ground_parts (no waits on the lidar)."""
     return roadsmod.quick_ground_parts if quick else roadsmod.ground_parts
+
+
+def _placement(quick, feats_list, urban_fn, widths):
+    """roads.placement_context; None (the map's own lines) for a stand-in block's paint under the fork experiment
+    BNGE_LIDAR_PLAN_WAIT: a placed road's joints ask which ends are decks or tunnels, so for the lidar (4 s of a Chicago
+    stand-in block's paint, and up to 18 s beside other plans)."""
+    import roadz
+    return None if quick and roadz.PLAN_WAIT_S > 0 else roadsmod.placement_context(feats_list, urban_fn, widths)
 
 
 def _roads_list_enu(frame, feats_list, urban_fn=None, widths=None, bounds=None, quick=False):
