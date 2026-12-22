@@ -536,6 +536,30 @@ def limit_near(limits, pt):
     return any(len(xy) >= 2 and float(roads._seg_dist(p, xy[:-1], xy[1:]).min()) <= LIMIT_NEAR_M for xy, _h in limits)
 
 
+# (fork experiment BNGE_RAIL_LIMIT_VEC: limit_near's segments of every limit stacked once per level_bridges call and
+# measured in one _seg_dist call, not one call per limit line per crossing: the same per-segment distances (the
+# formula is elementwise), so the same answer. Car17 builds-cold profile: limit_near was 29 % of rail node making,
+# ~22 % of the block workers' CPU, in downtown Chicago's many height limits.)
+RAIL_LIMIT_VEC = bool(os.environ.get("BNGE_RAIL_LIMIT_VEC"))
+
+
+def limit_segs(limits):
+    """(a (M, 2), b (M, 2)): every segment of the height limits [(xy, m)] with 2 points or more, for limit_near_segs."""
+    a = [np.asarray(xy, np.float64)[:-1, :2] for xy, _h in limits if len(xy) >= 2]
+    b = [np.asarray(xy, np.float64)[1:, :2] for xy, _h in limits if len(xy) >= 2]
+    if not a:
+        return None
+    return np.concatenate(a), np.concatenate(b)
+
+
+def limit_near_segs(segs, pt):
+    """limit_near(limits, pt) with segs = limit_segs(limits)."""
+    if segs is None:
+        return False
+    p = np.asarray(pt, np.float64)[None, :2]
+    return float(roads._seg_dist(p, segs[0], segs[1]).min()) <= LIMIT_NEAR_M
+
+
 def level_bridges(frame, cells, rails, reach_box):
     """rails with each short bridge part over a road on level ground (level_bridge) made a ground part: the road then
     crosses it at grade (a level crossing) instead of being dug under it."""
@@ -545,6 +569,8 @@ def level_bridges(frame, cells, rails, reach_box):
     if not ways:
         return rails
     limits = height_limits(frame, cells)        # (a road with a height limit under it is under a bridge: never a crossing)
+    near_limit = (lambda pt, _s=limit_segs(limits): limit_near_segs(_s, pt)) if RAIL_LIMIT_VEC else \
+        (lambda pt: limit_near(limits, pt))
     short = [k for k, (_fid, c, kind, xy) in enumerate(rails)
              if kind == "bridge" and c != "tram" and float(_arc(xy)[-1]) <= LEVEL_BRIDGE_MAX_M]
     # (every short bridge's crossings with every way in ONE kernel call: per way, each bridge's hits in the order a call
@@ -562,7 +588,7 @@ def level_bridges(frame, cells, rails, reach_box):
             for g in sorted(hits_of[k]):
                 line, hits = ways[g], hits_of[k][g]
                 if hits and level_bridge(frame, xy, line, float(np.clip(_seg_arc(line, hits[0][2]), 0.0, 1e9))) \
-                        and not limit_near(limits, hits[0][2]):
+                        and not near_limit(hits[0][2]):
                     kind = "ground"
                     break
         out.append((fid, c, kind, xy))

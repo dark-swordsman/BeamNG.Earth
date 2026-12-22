@@ -12,10 +12,12 @@ continuous across every seam by construction (the weights are). The elevation is
 in its own frame (the ENU heights, railways.point_ground), the grader as the DEM's heights, each with its own lattice (a
 frame's), so the mesh's bed is the bed the ground is graded to to within the nodes' blending. Pure given its inputs; BNE_RAIL_PROFILE=off keeps the per-window beds."""
 import hashlib
+import logging
 import math
 import os
 import struct
 import threading
+import time
 from collections import OrderedDict
 
 import numpy as np
@@ -37,6 +39,7 @@ JOIN_ON = os.environ.get("BNE_RAIL_SWITCH_FIX", "on") not in ("off", "0", "false
 JOIN_M = 2.0                        # m: a ground part's end this near another part's line (not near its ends) is a switch
 JOIN_INTERIOR_M = 3.0               # m: ... farther than this from the other part's own ends (that is a joint: profile's)
 JOIN_REACH_M = 60.0                 # m along the part the bed is brought to the other's (to nothing, smoothly)
+NODE_LOG = bool(os.environ.get("BNGE_RAIL_NODE_LOG"))   # (fork experiment: log each node made)
 NODE_MEMO_POINTS = 3_000_000        # points kept in the nodes (~16 bytes a point: _node's arrays), least recently used
                                     # let go. A node is pure in (anchor, node) since its ground is the DEM's (the deck
                                     # ground order-free: grading._deck_ground), so the number kept no longer changes a
@@ -191,8 +194,13 @@ def _node(frame, akey, load, ground, ix, iy):
         if got is not None:
             _NODES.move_to_end(ck)
             return got
+    t_node = time.perf_counter()
     with revisit.scope() as b:      # (its own reads' faults: this thread's, its pool tasks', the process's)
         out = _make_node(frame, load, ground, ix, iy)
+    if NODE_LOG:                    # (fork experiment: every node made, kept or not, and its time)
+        logging.getLogger("earthd.railprofile").info(
+            "rail node made %s %d %d complete=%s n=%d lidar=%d in %.3f s pid=%d", akey, ix, iy, b.complete, b.n,
+            b.lidar, time.perf_counter() - t_node, os.getpid())
     if not b.complete:              # read short (a lidar sheet not there yet, the lidar rule): not kept, so the build
         return out                  # made again on the full DEM makes the node again too, and reads (and faults) anew
     with _NODES_LOCK:
