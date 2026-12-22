@@ -403,6 +403,10 @@ def hitch_stats(H, skip_s=SKIP_S):
     return {"moving_s": r1(mins * 60), "paused_s": r1((H.get("pausedMs") or 0) / 1000.0),
             "self_ms_per_frame": round((H.get("selfMs") or 0) / max(1, H.get("frames") or 1), 3),
             "per_min": r1(sum(map(len, by.values())) / mins),
+            # whole frames (update to update: a frame's Lua and its own drawing). frames_moving is timed from one
+            # onPreRender to the next, which cuts such a spike in two: judge spikes by these
+            "over100_min": r1(sum(x > 100 for v in by.values() for x in v) / mins),
+            "lost_ms_min": r1(sum(x - 50 for v in by.values() for x in v) / mins),
             "causes": {k: {"n": len(v), "per_min": round(len(v) / mins, 2), "mean_ms": r1(st.mean(v)), "max_ms": max(v),
                            "lost_ms_min": r1(sum(x - 50 for x in v) / mins)}
                        for k, v in sorted(by.items(), key=lambda kv: -sum(x - 50 for x in kv[1]))},
@@ -561,7 +565,8 @@ ROWS = [
     ("frames_after_start", "over50_min"), ("frames_after_start", "over100_min"),
     ("frames_moving", "fps"), ("frames_moving", "p50"), ("frames_moving", "p99"), ("frames_moving", "max"),
     ("frames_moving", "over33_min"), ("frames_moving", "over50_min"), ("frames_moving", "over100_min"),
-    ("frames_moving", "lost_ms_min"), ("hitches", "moving_s"), ("hitches", "paused_s"), ("hitches", "self_ms_per_frame"),
+    ("frames_moving", "lost_ms_min"), ("hitches", "per_min"), ("hitches", "over100_min"), ("hitches", "lost_ms_min"),
+    ("hitches", "moving_s"), ("hitches", "paused_s"), ("hitches", "self_ms_per_frame"),
     ("engine", "cpu_ms_mean"), ("engine", "cpu_ms_p95"), ("engine", "gpu_wait_ms_mean"),
     ("lua", "mb_max"), ("spikes", "n"),
     ("server", "pss_mb_mean"), ("server", "pss_mb_max"), ("server", "cpu_pct_mean"), ("server", "cpu_pct_p95"),
