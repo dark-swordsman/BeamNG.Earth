@@ -631,6 +631,7 @@ def _level_memo(feats, idx):
             made.update(_level_many_owned(feats, miss) if RANGE_OWNERS else _level_many(feats, miss))
     if feats.__dict__.get("_lidar_rule"):
         import revisit                      # (the rule for want of the lidar: nothing built on it is kept)
+        _replayed(st, True)
         revisit.fault(lidar=True)
     return {i: made[i] if i in made else memo[i] for i in idx}
 
@@ -671,12 +672,33 @@ def _marked(st):
     return h is not None and h[0] is not None
 
 
-def _replay(reason):
+def _replay(reason, st=None):
     import revisit
     if reason == "lidar-rule":
+        _replayed(st, True)
         revisit.fault(lidar=True)
     else:
+        _replayed(st, False)
         revisit.fault(here=True)
+
+
+# (fork experiment BNGE_SPECS_KEEP_SHORT: a road specs making whose every fault was the replay of a value already kept
+# on the SAME layer object (its short side, the marked layer's own making, a cell memo made on its lidar rule, its
+# level rows on the rule) read the same inputs the next time, so its specs are kept on that layer's side table
+# (_specs_short) and handed back with the fault replayed, not made again. A fault from anything else (a download, a
+# neighbour layer, a TTL answer) and they are made again as before. On the car route 3,370 makings in 300 s were on
+# marked layers, 81 s of thread time, one layer made 518 times.)
+SPECS_KEEP_SHORT = bool(os.environ.get("BNGE_SPECS_KEEP_SHORT"))
+_RPL = threading.local()            # (.target: the layer dict a specs making is watching; .n, .lidar: its replays)
+
+
+def _replayed(st, lidar):
+    """Count a fault replayed from layer st's own kept values, when st is the layer a specs making watches."""
+    if st is not None and st is getattr(_RPL, "target", None):
+        if lidar:
+            _RPL.lidar = getattr(_RPL, "lidar", 0) + 1
+        else:
+            _RPL.n = getattr(_RPL, "n", 0) + 1
 
 
 def _short_put(st, name, value, reason, key=None):
@@ -700,7 +722,7 @@ def _short_get(st, name, key=None):
     ent = fa.get(name if key is None else (name, key)) if fa else None
     if ent is None:
         return _MISS
-    _replay(ent[1])
+    _replay(ent[1], st)
     return ent[0]
 
 
@@ -725,7 +747,7 @@ def _short_rows_get(st, part, idx):
     d = getattr(ent[0], part)
     got = {i: d[i] for i in idx if i in d}
     if got:
-        _replay(ent[1])
+        _replay(ent[1], st)
     return got
 
 
@@ -755,6 +777,7 @@ class _making:
             self.reason = "ordinary"
         elif _marked(self.st):
             self.reason = "layer"
+            _replayed(self.st, False)
             revisit.fault(here=True)
         elif revisit.thread_lidar_faults() != self.l0:
             self.reason = "lidar-rule" if self.st.get("_lidar_rule") else "lidar-transient"
@@ -2957,6 +2980,20 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
     import franceroads
     k = _street_spec_key(urban_fn, widths, left_hand)     # (franceroads / europewalks on: their own; off: as before)
     got = memo.get(k)
+    if got is None and SPECS_KEEP_SHORT:    # (fork experiment: made before on this layer from its kept values alone)
+        ent = feats.__dict__.get("_specs_short", {}).get(k)
+        if ent is not None:
+            import revisit
+            if ent[1]:
+                _replayed(feats.__dict__, False)
+                revisit.fault(here=True)
+            if ent[2]:
+                _replayed(feats.__dict__, True)
+                revisit.fault(lidar=True)
+            if SPECS_LOG:
+                log.info("specs kept short cell=None urban=%s widths=%s n=%d pid=%d id=%x", urban_fn is not None,
+                         widths is not None, len(feats), os.getpid(), id(feats))
+            return ent[0]
     if got is None:             # (the measured widths on the specs without them: those are asked for too, _bridge_reach)
         keep = True             # (specs made while a download failed are not remembered: asked again, PR #634)
         import germanroads
@@ -2983,9 +3020,17 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
             f0, l0 = revisit.thread_faults(), revisit.thread_lidar_faults()
             towns = [] if widths is None and urban_fn is not None else None
             t_spec = time.perf_counter()
-            with revisit.scope(local=True) as rd:   # (a TTL answer read in it: until, not a fault; tq427 S5)
-                got = (_road_specs(feats, urban_fn, left_hand, towns) if widths is None else
-                       _measured_widths(feats, road_specs(feats, urban_fn, None, left_hand), widths))
+            if SPECS_KEEP_SHORT:    # (fork experiment: this layer's replays counted while it is made)
+                was = (getattr(_RPL, "target", None), getattr(_RPL, "n", 0), getattr(_RPL, "lidar", 0))
+                _RPL.target, _RPL.n, _RPL.lidar = feats.__dict__, 0, 0
+            try:
+                with revisit.scope(local=True) as rd:   # (a TTL answer read in it: until, not a fault; tq427 S5)
+                    got = (_road_specs(feats, urban_fn, left_hand, towns) if widths is None else
+                           _measured_widths(feats, road_specs(feats, urban_fn, None, left_hand), widths))
+            finally:
+                if SPECS_KEEP_SHORT:
+                    rp = (_RPL.n, _RPL.lidar)
+                    _RPL.target, _RPL.n, _RPL.lidar = was[0], was[1] + rp[0], was[2] + rp[1]
             if SPECS_LOG:       # (fork experiment: who makes which cell's specs, how long, and whether they could be kept)
                 st = feats.__dict__
                 why = "cell" if cid is not None else ",".join(
@@ -2998,10 +3043,11 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
                         chain.append(nm)
                     fr = fr.f_back
                 log.info("specs made cell=%s urban=%s widths=%s n=%d in %.3f s pid=%d faults=%d lidar=%d until=%s "
-                         "type=%s id=%x why=%s by=%s",
+                         "type=%s id=%x why=%s by=%s%s",
                          cid, urban_fn is not None, widths is not None, len(feats), time.perf_counter() - t_spec,
                          os.getpid(), revisit.thread_faults() - f0, revisit.thread_lidar_faults() - l0, rd.until,
-                         type(feats).__name__, id(feats), why, "<".join(chain))
+                         type(feats).__name__, id(feats), why, "<".join(chain),
+                         " replays=%d/%d" % rp if SPECS_KEEP_SHORT else "")
             if widths is None:
                 _made("specs")          # (a measured one's plain specs counted by its own call above)
             made_clean = revisit.thread_faults() == f0 and revisit.thread_lidar_faults() == l0 and rd.until is None
@@ -3013,6 +3059,10 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
             # so specs made from it without a fault are kept on that layer object alone, never shared or stored: on
             # Chicago such layers had their specs made ~15,000 times in 4.5 min, 85 % of all specs time)
             keep = clean or (SPECS_KEEP_RULE and made_clean)
+            if SPECS_KEEP_SHORT and not keep and rd.until is None:
+                df, dl = revisit.thread_faults() - f0, revisit.thread_lidar_faults() - l0
+                if df == rp[0] and dl == rp[1]:     # (every fault a replay of this layer's own kept values)
+                    got = feats.__dict__.setdefault("_specs_short", {}).setdefault(k, (got, df > 0, dl > 0))[0]
             if clean:
                 if mk is not None:
                     with _FACTS_LOCK:
@@ -5009,6 +5059,7 @@ def _cell_memo(feats, name, make):
         got, rule = kept
         if rule:
             import revisit              # (made on the lidar rule: whatever reads it is not kept either)
+            _replayed(st, True)
             revisit.fault(lidar=True)
         return got
     mk = _ranges_mem_key(st, name)
