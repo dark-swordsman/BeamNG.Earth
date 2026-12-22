@@ -61,6 +61,7 @@ D.CLIMB_COUNT_M = 4.5
 D.RAY_LEN = 3000         -- m of ray (a miss: castRayStatic returns >= the length)
 D.MAX_VZ = 30            -- m/s; |vz| clamp of a ground profile (slope changes, rebase frames)
 D.JUMP_M = 500           -- m between the placed and the actual position that is not a rebase: stop
+D.PATH_JUMP_M = 15       -- ... on a path: this far off, the mod's guards set the car back (a deck or a block not there yet)
 D.REBASE_GRACE = 5       -- frames after a rebase in which the actual position may still be the old one
 D.RESYNC_DEG = 5         -- the measured heading this far from the commanded one (collision): resync
 D.RESYNC_EVERY = 30      -- frames between heading checks
@@ -324,8 +325,9 @@ function D.tick(dtReal, dtSim)
 
   -- a jump that is not a rebase: stop (the profile's frame is lost)
   local p = veh:getPosition()
+  local jumpM = s.path and s.placed > 8 and D.PATH_JUMP_M or D.JUMP_M
   if place and s.frame - (s.rebaseFrame or -1e9) > D.REBASE_GRACE
-    and (p.x - s.x) ^ 2 + (p.y - s.y) ^ 2 > D.JUMP_M * D.JUMP_M then
+    and (p.x - s.x) ^ 2 + (p.y - s.y) ^ 2 > jumpM * jumpM then
     -- on a path: back onto it where the car was set down (the edge guard's rescue at a late block), on from there
     local back = s.path and D.nearestS(s.path, p.x, p.y, s.s)
     if not back then
@@ -334,6 +336,7 @@ function D.tick(dtReal, dtSim)
       return
     end
     s.s, s.x, s.y, s.jumps = back, p.x, p.y, s.jumps + 1
+    s.placed = 0              -- (the jump reads as a velocity of hundreds of m/s for a frame or two: not a blow-up)
   end
 
   -- advance along the profile (also in a rebase frame: the car keeps moving at its velocity)

@@ -306,6 +306,27 @@ for _ = 1, 10 do frame() end
 veh.pos = vec3(veh.pos.x + 3000, veh.pos.y, veh.pos.z)
 frame()
 T.check(D.state.done and D.state.reason == 'jump', 'a 3 km jump outside a rebase stops the run')
+-- ... but on a path, set back by the mod's guards (a bridge whose tile is late): on from there, at no false blow-up
+do
+  local oldCore = rawget(_G, 'beamngEarth_core')
+  local anchor = { geodeticToEnu = function(_, la, lo) return (lo + 74) * 85000, (la - 40) * 111000, 0 end }
+  local D2 = load()
+  beamngEarth_core = setmetatable({ _state = function() return { anchor = anchor } end }, { __index = oldCore })
+  veh.pos, veh.vel = vec3(0, 0, veh.pos.z), vec3(0, 0, 0)
+  D2.install({ path = { { 40, -74 }, { 40.05, -74 } }, km = 4, points = { { s = 0, speed = 20 }, { s = 5000, speed = 20 } } })
+  for _ = 1, 120 do frame() end
+  local s0 = D2.state.s
+  T.check(not D2.state.done and s0 > 30, 'driving along the path')
+  veh.pos = vec3(veh.pos.x, veh.pos.y - 25, veh.pos.z)
+  veh.vel = vec3(14, -533, 0)
+  frame()
+  T.check(not D2.state.done and D2.state.jumps == 1 and D2.state.s < s0 - 15,
+    'a set-back on a path is followed, not a blow-up: ' .. tostring(D2.state.reason))
+  D2.uninstall()
+  beamngEarth_core = oldCore
+end
+D = load()
+D.install({ points = { { t = 0, speed = 30, heading = 0 }, { t = 100, speed = 30 } } })
 -- loading the chunk again uninstalls the driver a dead harness left
 local p2 = proxies[#proxies]
 D = load()
