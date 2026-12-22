@@ -217,6 +217,7 @@ class AirportGrader:
         rw0 = min(group, key=lambda r: r.id)
         zoom = demmod.zoom_for(rw0.center[0], PLAN_ZOOM_M)
         raw = lambda la, lo: self.dem.sample(la, lo, zoom)
+        t0, c0 = time.perf_counter(), time.thread_time()
         # a memo's own scope (review F4): its faults still reach the caller's build; in a thread none covers, the
         # process's (revisit._uncovered). Kept whole only when nothing it read was short.
         with revisit.scope(local=True) as b:
@@ -225,8 +226,11 @@ class AirportGrader:
             except airportsmooth.GridTooLarge as e:     # (a pure function of the rows: the same in every process)
                 log.warning("airports: no smoothing for %s: %s", ", ".join(sorted({r.airport_ident for r in group})), e)
                 surf = None
+            t1, c1 = time.perf_counter(), time.thread_time()
             ground = raw if surf is None else (lambda la, lo: surf.apply(la, lo, raw(la, lo)))
             p = runwaygeom.plan_group(group, ground)                    # (fitted on the smoothed ground)
+        log.debug("airports: plan times: surface %.2f s (cpu %.2f), profiles %.2f s (cpu %.2f)",
+                  t1 - t0, c1 - c0, time.perf_counter() - t1, time.thread_time() - c1)
         short = None if b.inputs_complete else _clock()
         with self._lock:
             self._plans[key] = (p, surf, short)

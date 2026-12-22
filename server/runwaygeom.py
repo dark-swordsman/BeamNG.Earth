@@ -199,6 +199,25 @@ def footprint_polygon(rw, frame, margin_m=None):
 # --- the longitudinal profile -------------------------------------------------------------------
 _DTD_MEMO = {}
 _DTD_ON = bool(os.environ.get("BNGE_RUNWAY_DTD_MEMO"))     # (fork experiment: D2'D2 made once per (n, ds))
+_DTD_BAND = bool(os.environ.get("BNGE_RUNWAY_DTD_BAND"))    # (fork experiment: D2'D2's five diagonals, no matmul)
+
+
+def _dtd_band(n, ds):
+    """_dtd's matrix from its five diagonals (all the rest is zero): the same bits as the matmul, whose sum over the
+    rows takes each diagonal element's three products top row first (tests/test_runway_dtd.py checks every size)."""
+    k = n - 2
+    c, m = 1.0 / (ds * ds), 2.0 / (ds * ds)
+    p, q = c * c, m * m
+    i = np.arange(k)
+    g = np.zeros((k, k))
+    g[i, i] = (p + q) + p
+    if k == 1:
+        g[0, 0] = q
+    else:
+        g[0, 0] = g[-1, -1] = p + q
+        g[i[1:], i[:-1]] = g[i[:-1], i[1:]] = -(c * m + c * m)
+        g[i[2:], i[:-2]] = g[i[:-2], i[2:]] = p
+    return g
 
 
 def _dtd(n, ds):
@@ -208,12 +227,15 @@ def _dtd(n, ds):
     key = (n, float(ds))
     got = _DTD_MEMO.get(key) if _DTD_ON else None
     if got is None:
-        d2 = np.zeros((n - 2, n))
-        i = np.arange(n - 2)
-        d2[i, i], d2[i, i + 1], d2[i, i + 2] = 1.0, -2.0, 1.0
-        d2 /= ds * ds
-        di = d2[:, 1:-1]                    # x_0 = x_{n-1} = 0
-        got = dnp.matmul(di.T, di)
+        if _DTD_BAND:
+            got = _dtd_band(n, float(ds))
+        else:
+            d2 = np.zeros((n - 2, n))
+            i = np.arange(n - 2)
+            d2[i, i], d2[i, i + 1], d2[i, i + 2] = 1.0, -2.0, 1.0
+            d2 /= ds * ds
+            di = d2[:, 1:-1]                    # x_0 = x_{n-1} = 0
+            got = dnp.matmul(di.T, di)
         if _DTD_ON:
             got.flags.writeable = False
             if len(_DTD_MEMO) > 256:
