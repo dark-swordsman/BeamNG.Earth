@@ -20,6 +20,8 @@ Files in a run folder:
                   engine CPU ms, GPU wait, Lua heap MB, speed, z, each mod part's ms (sum in the bin) and max
   game/frames.txt each frame's wall ms (harness frames left out)
   game/spikes.json frames over SPIKE_MS with the mod's parts and the engine's phases
+  game/moving.txt the frames of frames.txt in which the game wasn't paused (the mod's holds): summary frames_moving
+  game/hitches.json the mod's own hitch records (frames over 50 ms), the ground operations, the engine's phases a frame
   procs.jsonl     every PROC_S: per role (game, earthd, bnge:<pool>, py:<comm>) processes, CPU % of one core, RSS MB;
                   every PSS_S also PSS and swap MB (smaps_rollup); MemAvailable, swap used
   server.log      the server log's lines written during the run
@@ -247,7 +249,7 @@ def record(a):
         vfs = f"/temp/perfcap/{m['label']}"
         print(lua(f"return PCAP.dump('{vfs}')"))
         src = os.path.join(user_dir(), vfs.lstrip("/"))
-        for fn in ("bins.csv", "spikes.json", "frames.txt"):
+        for fn in ("bins.csv", "spikes.json", "frames.txt", "moving.txt", "hitches.json"):
             if os.path.exists(os.path.join(src, fn)):
                 shutil.move(os.path.join(src, fn), os.path.join(out, "game", fn))
         if os.path.exists(SERVER_LOG):
@@ -363,6 +365,52 @@ def frame_stats(ft):
             "over100_min": r1(sum(x > 100 for x in ft) / mins)}
 
 
+# The mod's hitch parts and engine phases -> one cause a hitch. A block swap or a photo change also redraws the shadows
+# and rebuilds the materials in the same frame, so an operation of the frame names it before the phases do.
+OP_CAUSE = {"setBase": "ground photo", "swap": "block swap", "load": "block swap", "reswap": "block swap"}
+
+
+def hitch_cause(h, ops):
+    near = [o["op"] for o in ops if h["f"] - 2 <= o["f"] <= h["f"]]
+    for op, name in OP_CAUSE.items():
+        if op in near:
+            return name
+    eng, mod = h.get("engine") or {}, h.get("mod") or {}
+    k = max(eng, key=eng.get) if isinstance(eng, dict) and eng else None
+    if k is None or eng[k] < 0.35 * h["ms"]:
+        return "unmeasured"
+    if k != "Lua":
+        return "engine " + k
+    if isinstance(mod, dict) and mod and max(mod.values()) >= 0.4 * eng["Lua"]:
+        return "mod " + max(mod, key=mod.get)
+    return "Lua outside the mod"
+
+
+def hitch_stats(H, skip_s=SKIP_S):
+    """Hitches while driving (not paused, not a harness frame, after the start), by cause."""
+    ops = [o for o in (H.get("ops") or [])]
+    mins = max(1e-9, (H.get("movingMs") or 0) / 60000.0)
+    by = {}
+    for h in H.get("hitches") or []:
+        if h.get("paused") or h.get("harness") or h["t"] < skip_s:
+            continue
+        by.setdefault(hitch_cause(h, ops), []).append(h["ms"])
+    n = max(1, H.get("phaseFrames") or 0)
+    opn = {}
+    for o in ops:
+        opn.setdefault(o["op"], []).append(o.get("ms"))
+    return {"moving_s": r1(mins * 60), "paused_s": r1((H.get("pausedMs") or 0) / 1000.0),
+            "self_ms_per_frame": round((H.get("selfMs") or 0) / max(1, H.get("frames") or 1), 3),
+            "per_min": r1(sum(map(len, by.values())) / mins),
+            "causes": {k: {"n": len(v), "per_min": round(len(v) / mins, 2), "mean_ms": r1(st.mean(v)), "max_ms": max(v),
+                           "lost_ms_min": r1(sum(x - 50 for x in v) / mins)}
+                       for k, v in sorted(by.items(), key=lambda kv: -sum(x - 50 for x in kv[1]))},
+            "ops": {k: {"n": len(v), "median_ms": r1(st.median([x for x in v if x is not None]))
+                        if any(x is not None for x in v) else None} for k, v in sorted(opn.items())},
+            "phase_ms_per_frame": {k: round(v / n, 2) for k, v in sorted((H.get("phases") or {}).items(),
+                                                                         key=lambda kv: -kv[1]) if v / n >= 0.02}}
+
+
 def summarize(out):
     m = json.load(open(os.path.join(out, "manifest.json")))
     S = {"label": m["label"], "note": m.get("note"), "cache": m.get("cache"), "commit": m["git"]["commit"],
@@ -376,6 +424,12 @@ def summarize(out):
         acc += ft[k]
         k += 1
     S["frames_after_start"] = frame_stats(ft[k:])
+    mv_p, hi_p = (os.path.join(out, "game", f) for f in ("moving.txt", "hitches.json"))
+    if os.path.exists(mv_p) and os.path.exists(hi_p):
+        mv = [float(x) for x in open(mv_p).read().split()]
+        S["frames_moving"] = frame_stats(mv)
+        S["frames_moving"]["lost_ms_min"] = r1(sum(x - 50 for x in mv if x > 50) / max(1e-9, sum(mv) / 60000.0))
+        S["hitches"] = hitch_stats(json.load(open(hi_p)))
     # the world: how well the server kept up (tools/session_report.py on this run's log)
     lp0 = os.path.join(out, "server.log")
     if os.path.exists(lp0):
@@ -504,6 +558,9 @@ ROWS = [
     ("frames", "over33_min"), ("frames", "over50_min"), ("frames", "over100_min"),
     ("frames_after_start", "fps"), ("frames_after_start", "p99"), ("frames_after_start", "max"),
     ("frames_after_start", "over50_min"), ("frames_after_start", "over100_min"),
+    ("frames_moving", "fps"), ("frames_moving", "p50"), ("frames_moving", "p99"), ("frames_moving", "max"),
+    ("frames_moving", "over33_min"), ("frames_moving", "over50_min"), ("frames_moving", "over100_min"),
+    ("frames_moving", "lost_ms_min"), ("hitches", "moving_s"), ("hitches", "paused_s"), ("hitches", "self_ms_per_frame"),
     ("engine", "cpu_ms_mean"), ("engine", "cpu_ms_p95"), ("engine", "gpu_wait_ms_mean"),
     ("lua", "mb_max"), ("spikes", "n"),
     ("server", "pss_mb_mean"), ("server", "pss_mb_max"), ("server", "cpu_pct_mean"), ("server", "cpu_pct_p95"),
@@ -543,6 +600,18 @@ def render(sums):
         lines.append(f"| mod {p} ms/frame (max) | " + " | ".join(
             (lambda x: f"{x['ms_per_frame']:g} ({cell(x['max'])})" if x else "-")((s.get("mod_parts") or {}).get(p))
             for s in sums) + " |")
+    causes, phases = [], []
+    for s in sums:
+        h = s.get("hitches") or {}
+        causes += [c for c in h.get("causes") or {} if c not in causes]
+        phases += [c for c in list(h.get("phase_ms_per_frame") or {})[:9] if c not in phases]
+    for c in causes:
+        lines.append(f"| hitches: {c}, a minute (mean / max ms) | " + " | ".join(
+            (lambda x: f"{x['per_min']:g} ({cell(x['mean_ms'])} / {cell(x['max_ms'])})" if x else "0")(
+                ((s.get("hitches") or {}).get("causes") or {}).get(c)) for s in sums) + " |")
+    for c in phases:
+        lines.append(f"| engine {c} ms/frame, not paused | " + " | ".join(
+            cell(((s.get("hitches") or {}).get("phase_ms_per_frame") or {}).get(c)) for s in sums) + " |")
     for k in ("terrain_s", "terrain_ready_s", "provisional_s", "road_tile_s", "road_queue_s"):
         lines.append(f"| world.{k} median / p95 (n) | " + " | ".join(
             (lambda x: f"{cell(x.get('median'))} / {cell(x.get('p95'))} ({cell(x.get('n'))})" if x else "-")(

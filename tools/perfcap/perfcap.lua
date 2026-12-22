@@ -4,10 +4,15 @@
 -- and the Lua heap. Frames are folded into BIN_MS bins (count, sum, max, the parts' sums and maxima, Lua MB at the
 -- end, the player's speed and height); frames over SPIKE_MS are kept whole with the engine's phases. Frames that
 -- held harness MCP work (tools/drive.py's BNGE_DRIVE.harnessTag, perfmon's tag) are counted apart.
+-- Also: the mod's own hitch list (core.hitches: each frame over 50 ms with the parts and engine phases of that same
+-- frame; spikes.json's intervals run from draw to draw, so theirs can name the frame before), taken here every frame so
+-- none is lost, with the ground operations of the frame (OPS: wrapped while capturing, timed); whether the game was
+-- paused (the mod's holds) in each frame; the engine's phases summed over the unpaused frames. selfMs: what this costs.
 --   PCAP.start({ bin = 100, spike = 50 })   -> 'started'
 --   PCAP.stop()                             -> JSON { frames, bins }
---   PCAP.dump(dir)                          -> bins.csv, spikes.json and frames.txt (each non-harness frame's ms)
---                                              written to dir ('/temp/perfcap/...')
+--   PCAP.dump(dir)                          -> bins.csv, spikes.json, frames.txt (each non-harness frame's ms),
+--                                              moving.txt (those of them not paused) and hitches.json, written to dir
+--                                              ('/temp/perfcap/...')
 local R = rawget(_G, 'PCAP') or {}
 PCAP = R
 
@@ -42,6 +47,39 @@ local function newBin(t0)
            marks = {}, mmax = {} }
 end
 
+-- The ground operations timed: module -> functions called through its table.
+local OPS = { ['beamngEarth/terrain'] = { 'load', 'swap', 'setBase', 'reswap' } }
+local function unwrapOps()
+  for _, w in ipairs(R.wrapped or {}) do if w.mod[w.fn] == w.new then w.mod[w.fn] = w.old end end
+  R.wrapped = {}
+end
+local function wrapOps()
+  unwrapOps()
+  for name, fns in pairs(OPS) do
+    local mod = package.loaded[name]
+    for _, fn in ipairs(mod and fns or {}) do
+      local old = mod[fn]
+      if type(old) == 'function' then
+        local t = hptimer()
+        local new = function(...)
+          t:stopAndReset()
+          local a, b, c = old(...)
+          R.ops[#R.ops + 1] = { op = fn, ms = math.floor(t:stopAndReset() * 10 + 0.5) / 10, f = R.fno,
+            arg = tostring((...)):match('[^/]*$'), mats = type(mod.slots) == 'table' and #mod.slots or nil }
+          return a, b, c
+        end
+        mod[fn] = new
+        R.wrapped[#R.wrapped + 1] = { mod = mod, fn = fn, old = old, new = new }
+      end
+    end
+  end
+end
+
+local function paused()
+  local a = rawget(_G, 'simTimeAuthority')
+  return a and a.getPause and a.getPause() and true or false
+end
+
 function R.start(cfg)
   if R.proxy then pcall(function() R.proxy:destroy() end) end
   cfg = cfg or {}
@@ -52,6 +90,13 @@ function R.start(cfg)
   R.bin = newBin(0)
   R.last = nil
   R.prevHarness = false
+  R.fno, R.ops, R.hitches, R.moving, R.movingMs, R.pausedMs = 0, {}, {}, {}, 0, 0
+  R.phase, R.phaseN, R.selfMs = {}, 0, 0
+  R.t0 = os.time()
+  pcall(wrapOps)
+  do local c = rawget(_G, 'beamngEarth_core'); if c and c.hitches then c.hitches() end end
+  local scratch, selfT = {}, hptimer()
+  local roads = package.loaded['beamngEarth/roads']
   local sink = {}
   function sink:onPreRender(dtReal, dtSim)
     local now = R.clock()
@@ -64,6 +109,34 @@ function R.start(cfg)
     R.prevHarness = (d and d.harnessTag) and true or false
     local core = rawget(_G, 'beamngEarth_core')
     local fm = core and core.frameMarks and core.frameMarks()
+    selfT:stopAndReset()
+    R.fno = R.fno + 1
+    local isPaused = paused()
+    if core and core.hitches then
+      for _, h in ipairs(core.hitches()) do       -- (noted in this frame's onUpdate: the frame before)
+        h.t, h.f, h.paused = math.floor(now) / 1000, R.fno, isPaused or nil
+        h.harness = (harness or R.prevHarness) or nil
+        R.hitches[#R.hitches + 1] = h
+      end
+    end
+    if roads and roads.reloads then
+      local n = roads.reloads()
+      if R.reloadN and n ~= R.reloadN then R.ops[#R.ops + 1] = { op = 'reloadCollision', f = R.fno } end
+      R.reloadN = n
+    end
+    if not isPaused and not harness then
+      R.moving[#R.moving + 1] = math.floor(ms * 10 + 0.5) / 10
+      R.movingMs = R.movingMs + ms
+      if pcall(Engine.Debug.getLastPerformanceMetrics, scratch) then
+        for k, v in pairs(scratch) do
+          if type(v) == 'number' and v > 0 and not k:find('^phys') and not k:find('^virt') then
+            R.phase[k] = (R.phase[k] or 0) + v
+          end
+        end
+        R.phaseN = R.phaseN + 1
+      end
+    elseif isPaused then R.pausedMs = R.pausedMs + ms end
+    R.selfMs = R.selfMs + selfT:stopAndReset()
     local b = R.bin
     if now - b.t0 >= R.binMs then
       local veh = getPlayerVehicle(0)
@@ -109,6 +182,7 @@ end
 function R.stop()
   if R.proxy then pcall(function() R.proxy:destroy() end) end
   R.proxy = nil
+  unwrapOps()
   return jsonEncode({ frames = R.frames or 0, bins = #(R.bins or {}), spikes = #(R.spikes or {}) })
 end
 
@@ -132,7 +206,10 @@ function R.dump(dir)
   writeFile(dir .. '/bins.csv', table.concat(out, '\n') .. '\n')
   writeFile(dir .. '/spikes.json', jsonEncode(R.spikes or {}))
   writeFile(dir .. '/frames.txt', table.concat(R.ms or {}, '\n') .. '\n')
-  return jsonEncode({ bins = #(R.bins or {}), spikes = #(R.spikes or {}), dir = dir })
+  writeFile(dir .. '/moving.txt', table.concat(R.moving or {}, '\n') .. '\n')
+  writeFile(dir .. '/hitches.json', jsonEncode({ hitches = R.hitches or {}, ops = R.ops or {}, phases = R.phase or {},
+    phaseFrames = R.phaseN, movingMs = R.movingMs, pausedMs = R.pausedMs, frames = R.fno, selfMs = R.selfMs }))
+  return jsonEncode({ bins = #(R.bins or {}), spikes = #(R.spikes or {}), hitches = #(R.hitches or {}), dir = dir })
 end
 
 return 'loaded'
