@@ -213,3 +213,28 @@ Replays of `man17-r1` (cold drain, 120 s cut, interleaved, 3 runs each side, com
 **Result in Manhattan: mixed.** A third less server work, graded blocks and road tiles ~19 s sooner, but the first usable
 terrain ~27 s later: the first planners now wait for the lidar instead of answering at once on the rule. A car player
 starting there sees the ground come in later and the finished roads sooner.
+
+## 8. A real game run on car17 with the wait
+
+`car17-pw-r1`: one cold game run, `BNGE_LIDAR_PREFETCH_WAIT=30`, commit `f130642b4`, same start as `car17-r1` (spawn
+place, then the teleport to State & Roosevelt), same profile, recorded too.
+
+| | car17-r1 (base, 2026-12-21) | car17-pw-r1 (wait 30 s) |
+|---|---|---|
+| distance driven | 0.51 km in 1,200 s | **2.19 km in 270 s** (then the run ended, below) |
+| edge guard (1 s samples) | hold 1,164, clear 29, warn 7 | hold 118, clear 117, warn 23, off 12 |
+| road tiles delivered | none in 20 min | 33, median 17.3 s (p95 119 s) |
+| terrain ready median (s) | (none after the first blocks) | 19.1 |
+| server core-s (whole run) | 6,854 in 1,200 s | 1,177 in 270 s |
+| plans waited (worst s) / restarts | 40 (240) / 3 | 14 (93) / 0 |
+| fps after start / frame p50 / p99 (ms) | 72.6 / 12.4 / 32.5 | 82.5 / 11.1 / 28.9 |
+| frames over 50 ms / over 100 ms a minute | 5.0 / 0.3 | 13.6 / 5.5 (max 1,473 ms) |
+
+- **The car gets past where it was held** (506 m) and drives on through the Loop; it is still held at times (about 40 %
+  of the samples) while the next block or a bridge tile comes in at 17 m/s.
+- **How the run ended**: at 2.19 km the mod's deck guard braked and held the car 9 m before a bridge whose road tile was
+  not loaded, the hold ended after 12 s, the car then drove into the bridge's gap anyway and the guard set it back; the
+  test driver took that jump for an unstable vehicle and stopped (`reason: unstable`). So the world still can't keep up
+  with 17 m/s at every bridge on this PC, but it is minutes, not 20 minutes, behind.
+- **Frames**: more spikes than the base run, but the base run was a paused, held game for 97 % of its time, so the
+  numbers are not comparable; these are frames of driving while blocks and road tiles load. One run each.
