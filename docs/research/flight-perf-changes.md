@@ -39,6 +39,9 @@ decision policy, not failed reads ([car lidar](flight-perf-car-lidar.md)); chang
 `BNGE_LATE_EARLY=1` (late pool beside the live work, 2026-12-21): **no effect** on the car17 stall (1 run, stopped at ~7 min).
 `BNGE_LIDARZ=on` (upstream's lidar answer CDN): no effect today, the CDN has no product for this version (1 run).
 
+Measured, no change made: server memory limits and process counts on a car drive ([car memory](flight-perf-car-memory.md), 2026-12-22).
+Max RAM 8 GB peaks at 13.7 GB, 6 GB at 8.1 GB with 22 % less CPU than Auto (3 runs each).
+
 ## Flight ideas, parked
 
 Ideas that help only, or mainly, at flight speed or altitude, and cost detail a car player would see. These wait
