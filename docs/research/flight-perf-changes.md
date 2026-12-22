@@ -62,7 +62,7 @@ memory per pack), range reads PR 1914, late road scheduling PR 1881.
 
 | Area | Their PRs | Our status |
 |---|---|---|
-| In-game mod (Lua: per-frame cost, GC, roads / sea / trees built while a block loads) | checked again 2026-12-22: 92 of 396 open PRs touch `mod/` (`core.lua` 38, `settings.lua` 15, `roads.lua` 14, `trees.lua` 11) | **check per file**: none touches `terrain.setBase` (06; two others change `terrain.lua`) or `waterguard.lua` (07) |
+| In-game mod (Lua: per-frame cost, GC, roads / sea / trees built while a block loads) | checked again 2026-12-22: 92 of 396 open PRs touch `mod/` (`core.lua` 38, `settings.lua` 15, `roads.lua` 14, `trees.lua` 11) | **check per file**: none touches `terrain.setBase` (06; two change other parts of `terrain.lua`). **1765, 1778, 1779 and 1780 carry the same rewrite of `waterguard.lua`** (07): water under bridges too, still every tunnel piece tested on a tunnel change. 07's idea still fits, its patch wouldn't apply |
 | `FarPhoto.write`, `SeaDem.sample`, airport plans made in every process, `runwaygeom.py` (our 02) | none | **free to work on**; studied 2026-12-21 ([hotspots](flight-perf-hotspots-farphoto-seadem-airports.md)): `SeaDem.sample` was airport planning, and after 02 each hotspot has ~1-5 % left. Bound them in drain mode (`--season off`, `--airports off`) before building anything |
 | `roads.py` | 1884, 1895, 1903, 1913 change ring / range mapping, part keys, bridge chains, tunnel portals | our 01 (`_road_specs_kept`) doesn't overlap; check again before rebasing |
 | `blockcache.py` | 1866 | our 01 touches one line; check before rebasing |

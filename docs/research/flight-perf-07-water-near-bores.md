@@ -50,5 +50,10 @@ Not verified: cold runs with 07 (its share was ~12 of 301 ms a minute, so little
 
 ## For upstream
 
-General and exact: no format, protocol or server change, one file. Rebuilding only the water the changed tunnel touches would
+General and exact: no format, protocol or server change, one file.
+
+Four open PRs (1765, 1778, 1779, 1780) carry the same rewrite of `waterguard.lua`, to keep water below bridge decks. It has a grid
+for the decks, but on a tunnel change it still tests every river piece against every tunnel piece (`borePieces`, `M.cap`; read
+2026-12-22, not run). So the cost would stay, and the same pre-selection fits there; this patch itself would need redoing.
+ Rebuilding only the water the changed tunnel touches would
 save the rest (~3 ms), but needs care with the block budget, and isn't worth it now.
