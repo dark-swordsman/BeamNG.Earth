@@ -152,3 +152,33 @@ decision in the base runs).
 3DEP box, Hong Kong, German states with `dedom` shards) that hold a deck end of a road's candidates. Elsewhere there is no
 decision and no wait. Inside the US, a cell with no bridges or no 3DEP dataset answers at once from the map
 (`lidar_inputs` returns no datasets: no network).
+
+**A slow connection** (one run each, commit `4c2ab7663`; `BNGE_NET_MBPS=0.25`, the server's own test throttle: every
+response of this server takes at least its size at 0.25 MB/s per connection slot, so the lidar host's 16 slots give at
+most ~4 MB/s; it slows every download, not only the lidar, and only this server; no system-wide network change):
+
+| slow connection, cold car17 | base (`c-car-slow-base`) | wait 10 s (`c-car-slow-w10`) | wait 30 s (`c-car-slow-w30`) |
+|---|---|---|---|
+| Chicago cells on the rule | 27 of 35 decided when stopped | 11 of 46 | **0 of 54** |
+| server core-s | (stopped at ~5 min, stalling as cold base) | 9,713 | **490** |
+| drain after the cut (s) | (stopped) | 1,627 (the full stall) | **164** |
+| first Chicago provisional block, build time in the worker (s) | 34.6 | 70.8 | 78.8 |
+| plans waited (worst s) / workers restarted | | 48 (240) / 3 | 9 (84) / 0 |
+
+(The slow base run was stopped after ~5 min to save its ~28 min: it had already decided 27 Chicago cells on the rule,
+the stall's signature. Neither slow run logged a `terrain_ready` line for Chicago, so the provisional block and the drain
+are the comparable numbers. The slow wait-30 run's 490 core-s is below the fast runs' ~760; the throttle cuts other
+downloads' work too; not looked into.)
+
+- **10 s is not enough on a slower line**: 11 cells still went to the rule and the whole stall came back.
+- **30 s held** on this throttle: no rule cells, drained in 164 s.
+- **The cost**: the wait sits on the first block's critical path. The first Chicago provisional block took 15-15.5 s
+  to build in the base runs and 17-36 s with the wait (3 fast runs: 35.8 / 18.2 / 17.0 s; 16.6 s with 10 s); on the slow
+  line 34.6 s base vs 78.8 s with 30 s (one run each). So the first rough block comes up to ~20 s later on a fast line and
+  ~45 s later on this slow one, against a graded world ~20 min sooner.
+- **Worst case by construction**: each `gap_answers` call that meets undecided cells blocks its planning thread for at
+  most the wait; a thread whose plan needs several calls in turn can wait that long more than once (not seen as a problem
+  here: plan waits fell). When a cell's lidar can't arrive in time at all (blackholed host: requests time out after 30 s;
+  very slow line), every first ask of a cell pays the full wait and then takes the rule anyway, so the start is later by
+  up to the wait per call and the stall stays. A refused or failing host fails fast and costs little. Not measured: a
+  blackholed lidar host (no safe per-server way to do it without changing the code or the system's network).
