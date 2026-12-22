@@ -1421,6 +1421,12 @@ class _SentLog(deque):
         super().append(key)
 
 
+# Fork experiment (default off): the late pool (latework.py) runs whenever it has an item, not only when the live work
+# leaves room (Server.late_idle). A cold dense start whose first block waits on plans made on the lidar rule kept the
+# late pool, which plans those cells with the lidar in and keeps them, waiting until the foreground was done.
+LATE_EARLY = os.environ.get("BNGE_LATE_EARLY", "") == "1"
+
+
 class Server:
     FAR_LEASE_ABI = farowner.FAR_LEASE_ABI      # (native restore / renewal check it: the far lease interface)
     host = None                 # the game connection's protocol.HostServer (BNGE_HOST=on, main_async), else None
@@ -3650,6 +3656,8 @@ class Server:
     def late_idle(self):
         """Room for the late work: no anchor's first block building, the road processes not all busy (a cold visit's
         36 road tiles round the car took 129 -> 171 s with the late builds beside them, Manhattan 2026-11-13)."""
+        if LATE_EARLY:      # (fork experiment BNGE_LATE_EARLY=1, default off: the late pool runs beside the live work)
+            return True
         if self.anchors_preparing:
             return False
         rp = self.road_pool
