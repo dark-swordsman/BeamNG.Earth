@@ -26,6 +26,14 @@ and nothing made on the rule is kept. That write-up guessed that 3-4 lidar cells
 - **`BNGE_LIDARZ=on` (upstream's lidar answer CDN) does nothing today:** the CDN has no product for this server
   version (manifest 404, "none built for version ..."), so the run was the same as cold (1 run).
 - The flight drains show the same pattern (chi-low50: 56 of 58 cells on the rule; Phoenix: 65 of 76), from their caches.
+- **Downsides** (sections 6-7): with 10 s instead of 30 s the stall came back on a slowed connection (1 run each); the
+  wait delays the first rough block (fast line +2-20 s, slowed line ~+45 s, single runs) and, in Midtown Manhattan where
+  base has no stall, the first usable terrain by ~27 s, while roads and graded blocks come ~19 s sooner and server work
+  drops 32 % (3 runs each).
+- **Game** (section 8, 1 run): with the wait the car drove 2.19 km in 270 s through the Loop (base: 0.51 km in 20 min),
+  33 road tiles; it was still held at times and the run ended at a bridge tile not yet loaded.
+- **`BNGE_LATE_EARLY=1`** (fork experiment) does not remove the stall (1 run, stopped at ~7 min). Recommendation at the
+  end: a non-zero default, ideally a smarter wait.
 
 ## 1. The failing lidar reads are not Chicago's
 
@@ -238,3 +246,32 @@ place, then the teleport to State & Roosevelt), same profile, recorded too.
   with 17 m/s at every bridge on this PC, but it is minutes, not 20 minutes, behind.
 - **Frames**: more spikes than the base run, but the base run was a paused, held game for 97 % of its time, so the
   numbers are not comparable; these are frames of driving while blocks and road tiles load. One run each.
+
+## 9. `BNGE_LATE_EARLY=1` (late pool beside the live work)
+
+Committed on 2026-12-21 (`2e3c89140`) and never timed until now. Timed here because the wait has a real cost where
+there is no stall (Manhattan's first terrain +27 s, the slow line's first block ~45 s later).
+
+`c-car-le1`: one cold car17 drain with `BNGE_LATE_EARLY=1` (no wait), commit `f130642b4`, **stopped by me after ~7 min**
+(the drain numbers perfcap printed after the stop are not valid: it took the stopped server for an idle one). By then it
+showed the base run's stall: 34 Chicago cells on the rule, no road tile delivered, road tiles running 435 s "busy, not
+hung", 14 claim give-ups ("made here after all"), 29 plan waits (worst 240 s). The late pool built only 3 cells' plans
+(4205/6088-6090, 1-6 s each). **No effect on the stall** (one run, stopped early).
+
+Why: the late pool learns of a cell only from its `.short` marker, written when a foreground plan of it is stored. The
+downtown cells' first plans take 10+ minutes on the rule, so they are not queued until they are done; letting the late
+pool run earlier changes nothing for them. Making it work would need the late pool to take the cells planning processes
+are *waiting* on (claim waits), which is pool scheduling code upstream is rewriting: not pursued.
+
+## Recommendation for the default
+
+- **Car start in a rail-heavy downtown (Chicago Loop): a non-zero wait is a large win**: ~20 minutes held -> drives on,
+  -92 % server work, plans identical to what the server keeps anyway. 30 s held on a slowed connection; 10 s did not.
+- **Elsewhere it costs the first rough terrain some seconds** (Manhattan +27 s for the first usable terrain, with the
+  roads and graded blocks ~19 s sooner and a third less work).
+- So I would hand upstream: **make the default non-zero (30 s on this evidence), or better, make the wait smarter**:
+  wait only for cells the server's prefetch is already reading or has queued near the player, and let the provisional
+  (rough) block not wait at all, only the graded plans. Either keeps the Manhattan first-terrain time and still removes
+  the Chicago stall; neither was built or measured here.
+- Unverified: other PCs and connections (one 4-core PC, one home connection), a blackholed lidar host, Hong Kong and
+  German cells (same code path, other sources), whole-world byte identity (plan files compared only).
