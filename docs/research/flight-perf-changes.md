@@ -27,6 +27,11 @@ Background, the system map and the baseline runs: [flight-perf-2026-12-19.md](fl
 | 1 | 2026-12-19 | Road specs kept on their layer object when the layer is on the lidar rule (`BNGE_SPECS_KEEP_RULE=1`) | server CPU, how soon terrain and road tiles are ready | **helped**: -13 % server core-s, drain -33 %, terrain / road tiles ready -29 % (Chicago, drain mode, 3 runs each side); **no effect on the car route** (car17 cold / warm, with 02: total +4 % / -2 %, main process -15 %, far tiles take up the freed time, [car baseline](flight-perf-car-baseline.md)) | perf/flight-investigation | [01](flight-perf-01-specs-on-ruled-layers.md) |
 | 2 | 2026-12-19 | Runway smoother's D2'D2 made once per shape, not per lambda (`BNGE_RUNWAY_DTD_MEMO=1`), exact | far-tile CPU (airport grading) | **helped (small)**: far tiles -6 % core-s, terrain ready -15 %; total within noise (Chicago O'Hare start, 3 runs each, on top of 01) | perf/flight-investigation | [02](flight-perf-02-runway-dtd-memo.md) |
 
+Not numbered (no timing runs yet): `BNGE_SPECS_KEEP_SHORT`, `BNGE_RAIL_LIMIT_VEC`, `BNGE_PLAN_LIVE_WAIT_S` /
+`BNGE_PLAN_THREADS` (2026-12-21, exact or schedule-only fork experiments, diagnostic counts in
+[road stall](flight-perf-car-roadstall.md)). The car start stall turned out to be the lidar rule; see that write-up's
+"What to try next".
+
 ## Flight ideas, parked
 
 Ideas that help only, or mainly, at flight speed or altitude, and cost detail a car player would see. These wait
@@ -73,6 +78,8 @@ plus the car route car17, cold and warm), and check 01 and 02 still apply and st
 | car17 game | 2026-12-21 | Chicago downtown street loop at ground level, 17 m/s (`profiles/chicago_car17.json`), with the game: held by the edge guard after 506 m for ~19 min | cold (base copy) | 35cd5b850 | car17-r1 ([write-up](flight-perf-car-baseline.md)) |
 | car17 drain cold | 2026-12-21 | that recording's first 120 s, then drained (`replay --drain --seconds 120 --drain-max 2400`) | cold (base copy) | 35cd5b850 | c-car-base1..3: 9482 core-s mean (-2 / +3 %), drain 1528 s (±1 %), terrain ready 1199 s |
 | car17 drain warm | 2026-12-21 | the same, on each cold run's cache again | warm | 35cd5b850 | w-car-base1..3: 613 core-s (±1 %), drain 46 s, terrain ready 57 s, road tiles 66 s |
+| car17 builds-cold | 2026-12-21 | car17 drain on c-car-base1's cache, built outputs removed, downloads kept (lidar points re-read: never kept on disk) | builds-cold | 35cd5b850 | bc-car1: 9803 core-s, drain 1569 s, terrain ready 1184 s: same as cold ([road stall](flight-perf-car-roadstall.md)) |
+| car17 builds-cold, lidar kept | 2026-12-21 | the same with the lidar answers (`roadz/`) kept too | builds-cold, no lidar download | 35cd5b850 | bcl-car1: 647 core-s, drain 57 s, terrain ready 59 s, road tiles 74 s: the stall is the lidar rule ([road stall](flight-perf-car-roadstall.md)) |
 
 ## Write-up template (`flight-perf-NN-short-name.md`)
 
