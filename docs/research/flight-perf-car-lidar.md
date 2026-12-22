@@ -9,7 +9,23 @@ and nothing made on the rule is kept. That write-up guessed that 3-4 lidar cells
 
 ## Summary
 
-(filled in below as the runs come)
+- **The failing lidar reads were a red herring.** Every downtown Chicago cell's lidar was read without an error within
+  seconds. The 2-4 "failed" cells in the prefetch summaries are at the recording's spawn place in Arizona, before the
+  teleport (short fits, no network error). No HTTP errors, timeouts, size or rate limits on the lidar host.
+- **What holds Chicago on the rule is the server's own decision policy.** When a road plan needs a cell's lidar answers
+  and the file is not on disk yet, the planning process decides "rule" for that cell **for the whole run** at once
+  (upstream's `PREFETCHED_WAIT_S`, env `BNGE_LIDAR_PREFETCH_WAIT`, default 0 s). In every cold car17 run 40 of the 53
+  Chicago cells were decided that way, and the prefetch had each of them on disk 2-22 s later. Nothing planned on them is
+  kept, and the late pool that would plan them properly only runs once the foreground is idle, ~25 min in.
+- **Upstream's own switch `BNGE_LIDAR_PREFETCH_WAIT=30` removes the stall** (cold car17 drain, 3 runs each side):
+  server work 9,482 -> 762 core-s (-92 %), drain after the cut 1,528 -> 91 s, terrain ready (median) ~1,199 -> ~50 s,
+  first road tiles in 62-93 s (none in 20 min before), plan waits worst 240 -> 71-75 s, no worker restarts, no rule
+  decisions left. That is about what a fully warm cache costs (613 core-s, ready 57 s).
+- **Same output as the late pool's:** the plans made with the wait are byte-identical to the complete plans the late
+  pool kept in the base run, in all 14 Chicago cells compared (2 runs).
+- **`BNGE_LIDARZ=on` (upstream's lidar answer CDN) does nothing today:** the CDN has no product for this server
+  version (manifest 404, "none built for version ..."), so the run was the same as cold (1 run).
+- The flight drains show the same pattern (chi-low50: 56 of 58 cells on the rule; Phoenix: 65 of 76), from their caches.
 
 ## 1. The failing lidar reads are not Chicago's
 
@@ -58,3 +74,69 @@ The same in every earlier cold run (their caches keep the decision folders):
 did: 65, 1.1, 20 and 3.7 s for the four downtown cells in c-car-base1), but it runs only when the server has room
 (`Server.late_idle`: no anchor's first block building, the road processes not all busy). The first block is held up by
 the very plans the late pool would fix, so it waits until the foreground is done, ~25 min in.
+
+## 3. The fix: let the first planner wait for the cell (upstream's existing switch)
+
+`BNGE_LIDAR_PREFETCH_WAIT` (`roadz.PREFETCHED_WAIT_S`) is upstream's own switch, default 0. No code change.
+
+**What the wait does.** In `gap_answers`, when a planning thread asks for cells that are neither decided for the run nor
+on disk, it starts one reader thread per cell (`build`: `RoadZ.lines`, which reads the 3DEP points in that process,
+sharing node reads with the prefetch through the part claims) and joins them for at most the wait, all cells of the
+call in parallel. A cell read in time gets its real answers as the run's decision; one not read in time gets the rule
+for the run as today, and its read in that process is stopped (`_dropped`). So the wait blocks **the calling planning
+thread** (a block, road tile or far tile process's plan thread), **once per gap_answers call that meets undecided cells,
+at most the wait each time**, and each cell is decided only once per run (the decision file); other processes that ask
+while it is undecided may wait at the same time. It does not touch the game or the server's main loop.
+
+**Why the default is 0** (upstream commit `51cef7f07`, 2026-11-13, "Lidar off planning's critical path"): before it,
+planning waited `LIDAR_GAPS_WAIT_S` (8 s; 1 s after a first miss) and read the points inside planning; a cold Manhattan
+visit read 541 MB of EPT nodes from inside planning before its graded first block and still left 53 of 95 cells on the
+rule; a cold Denver road tile spent 43 of 132 s in these waits on a slow connection. The commit moved the reads to a
+prefetch in the server's own process, made planning take the rule at once, and added the late pool to rebuild what was
+planned on the rule. The design assumed the late pool catches up; in a dense downtown start it doesn't, because it
+waits for the foreground to go idle and the foreground is busy re-planning on the rule.
+
+**Runs** (living room test PC, cold car17 drain: 120 s of `car17-r1`, then until idle, max 2400 s; commit `2e3c89140`;
+baseline `c-car-base1..3` at `35cd5b850`: the code differs only by fork switches that default off and diagnostics, same
+machine, method and environment otherwise):
+
+| | base mean (3) | c-car-pw1 | c-car-pw2 | c-car-pw3 | wait mean (3) | warm base mean (3) |
+|---|---|---|---|---|---|---|
+| server core-s | 9,482 | 781 | 755 | 750 | **762 (-92 %)** | 613 |
+| drain after the cut (s) | 1,528 | 114 | 84 | 75 | **91** | 46 |
+| terrain ready median (s) | 1,199 | 52 | 50 | 48 | **50** | 57 |
+| provisional block median (s) | 603 | 23 | 21 | 20 | 21 | |
+| road tile median (s) | none in 20 min | 63 | 93 | 91 | 82 | 66 |
+| block / far tile / road tile / main core-s | 3,205 / 2,939 / 1,968 / 1,253 | 267 / 180 / 117 / 182 | 295 / 175 / 88 / 164 | 295 / 171 / 87 / 164 | 286 / 175 / 97 / 170 | 254 / 162 / 96 / - |
+| server PSS mean / max (MB) | 13,068 / 16,032 | 9,788 / 16,229 | 9,919 / 16,941 | 9,538 / 16,924 | 9,748 / 16,698 | 7,991 / 14,837 |
+| plans waited (worst s) | 42-50 (240) | 16 (71) | 17 (73) | 17 (75) | | 11-12 (54) |
+| "made here after all" / workers restarted | 24 / 4-6 | 0 / 0 | 0 / 0 | 0 / 0 | | |
+| Chicago cells on the rule | 40 of 53 | 0 of 53 | 0 of 53 | 0 of 53 | | 0 of 30 |
+| lidar read (prefetch summary) | 294 MB | 280 MB | 253 MB | 259 MB | | |
+
+**Result: helped**, far beyond run-to-run noise on every number it targets; peak memory unchanged within noise (mean PSS
+lower, because the herd is gone). Road tiles in pw2/pw3 queue a little longer than warm (median 91-93 s vs 66 s).
+
+## 4. Does the wait change the output?
+
+It changes which plans are made on the rule, not what a complete plan is. The run-local plan files (`plans/<run>/r10/.../
+<cell>.npz`) compared by hash, Chicago cells:
+
+- `c-car-pw1` and `c-car-pw2` (wait): all complete (no `.short` marker), **byte-identical to each other and to the late
+  pool's complete plans of `c-car-base1`** (its `-late` run, own decision run with the lidar in) in all 14 cells both
+  have. That late-pool copy is what the base run keeps and what a warm run then reads.
+- `c-car-base1` foreground: all 23 plans short (made on the rule, never kept); 6 of the 14 differ from the complete ones.
+- `bcl-car1` (the cache surgery run, lidar answers kept): its complete plans differ from the late pool's / the wait's in
+  4 downtown cells (arrays `c`, `z` and the meta's `plans`). Not explained; that run started from a hand-edited cache, so
+  I take the late pool's copy as the reference.
+
+So with the wait, the first plans are the kept, warm-equivalent ones instead of rule plans that are thrown away.
+
+## 5. `BNGE_LIDARZ=on`: upstream's lidar answer CDN
+
+One cold car17 drain (`c-car-lz1`, `BNGE_LIDARZ=on`, lidarz logger at debug): 9,718 core-s, drain 1,577 s, terrain ready
+1,239 s, 49 plan waits (worst 240 s), 4 restarts: the same as the cold base. The server asked the project's existing CDN
+host (`tiles.tgforever.net`, path `/lz/lz2/<lkey>/manifest.bnlm`) for the manifest of its lidarz version key; the answer
+was a 404 ("lidarz: none built for version fc7ba291f260bdd92ce3f747271c5a6e"), so it downloaded nothing more and read the
+lidar as usual. The product is off by default (the CDN switch file doesn't enable it) and, for this server version, not
+built. It would only help where upstream builds it.
