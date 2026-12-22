@@ -5989,6 +5989,7 @@ class Server:
             tex["fin"] = fin
         Server._record_pack(self, name)        # (the block process writes its pack, or this one: pack_here)
         pack_here = bc7.gpu_ok()        # (this process's GPU, the server's one device: the block process has none)
+        Server.await_lidar(self, anchor, cx, cy)
         try:
             got = pool.submit(blockworker.base_photo, anchor.lat, anchor.lon, cx - size / 2 - BASE_SHIFT_M,
                               cy - size / 2 - BASE_SHIFT_M, size,
@@ -6021,6 +6022,25 @@ class Server:
         photo.append(rgb)
         self.base_worker += 1
         return name
+
+    def await_lidar(self, anchor, cx, cy):
+        """(fork experiment BNGE_LIDAR_PLAN_WAIT, roadz.PLAN_WAIT_S; off: returns at once.) A block's full photo is
+        about to go to a block process: wait here, in this process's thread, while the lidar prefetch still reads cells
+        round the block, at most PLAN_WAIT_S from the anchor's first photo on, so a drive's later photos never wait. In
+        the block process the photo waited for that lidar itself (54 s, 21 of them for the lidar, in Midtown Manhattan)
+        and the stand-in blocks the game had asked for queued behind it."""
+        import roadz
+        prov = roadz.PROVIDER
+        if roadz.PLAN_WAIT_S <= 0 or not roadz.PREFETCH_ON or prov is None or not hasattr(prov, "await_prefetch"):
+            return
+        until = anchor.__dict__.setdefault("lidar_until", time.monotonic() + roadz.PLAN_WAIT_S)
+
+        def cell_m(k):
+            e, n, _ = anchor.frame.geodetic_to_enu(*k.center(), 0.0)
+            return math.hypot(float(e) - cx, float(n) - cy)
+        took = prov.await_prefetch(cell_m, roadz.PREFETCH_FAR_M, until, lambda: Server.is_abandoned(self, anchor.id))
+        if took > 0.5:
+            log.info("base photo of %s held %.1f s for the lidar prefetch", (anchor.id, cx, cy), took)
 
     def _base_kept(self, anchor, cx, cy, pending):
         """A base photo was rendered with these (imagery.render pending) still to come: base_refresh renders it

@@ -56,7 +56,10 @@ def corridors(frame, feats_list, urban_fn, lat, lon):
     them) near the block's points (lat, lon): (pts (m, 2) ENU of frame, starts (k + 1,), core, sigma, median, rank (k,)),
     or None when there are none."""
     import roads as roadsmod
+    import roadz
     import surface as surfacemod
+    # (BNGE_LIDAR_PLAN_WAIT: the map's own tags, as the stand-in block's paint: ground_parts waits for the lidar)
+    ground_parts = roadsmod.quick_ground_parts if roadz.PLAN_WAIT_S > 0 else roadsmod.ground_parts
     la0, la1 = float(np.min(lat)), float(np.max(lat))
     lo0, lo1 = float(np.min(lon)), float(np.max(lon))
     m_lat = MARGIN_M / 111320.0
@@ -80,7 +83,7 @@ def corridors(frame, feats_list, urban_fn, lat, lon):
                 continue
             seen.add(fid)
             prm = None
-            for ring in roadsmod.ground_parts(feats, i):     # (not bridges / tunnels)
+            for ring in ground_parts(feats, i):     # (not bridges / tunnels)
                 ring = np.asarray(ring, np.float64)
                 if len(ring) < 2:
                     continue

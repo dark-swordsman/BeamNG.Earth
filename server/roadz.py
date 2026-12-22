@@ -214,7 +214,14 @@ def precache_gaps_wait(seconds=None):
 # again once the lidar is in, in the background (earthd.LateWork). BNE_LIDAR_PREFETCH=off: the waits as before.
 PREFETCH_ENV = "BNGE_LIDAR_PREFETCH"
 PREFETCH_ON = os.environ.get("BNE_LIDAR_PREFETCH", "on") != "off"
-PREFETCHED_WAIT_S = float(os.environ.get("BNGE_LIDAR_PREFETCH_WAIT", "0"))
+# (fork experiment BNGE_LIDAR_PLAN_WAIT=<s>, default 0: off. The wait above for that long, for the road plans, but not in
+# front of a stand-in block: 1. a stand-in block's flattened roads read the map's own bridge / tunnel tags, as its road
+# paint does (l0roads.corridors): it asks no cell's lidar, so it waits for none and decides none for the run; 2. a block's
+# full photo, whose painted roads ask for the lidar, is handed to its block process only once the prefetch has read the
+# cells round the block (await_prefetch, in a thread of the server's own process; PLAN_WAIT_S at most from the place's
+# first photo on): it waited inside that process, and the stand-in blocks queue for the same one.)
+PLAN_WAIT_S = float(os.environ.get("BNGE_LIDAR_PLAN_WAIT", "0"))
+PREFETCHED_WAIT_S = float(os.environ.get("BNGE_LIDAR_PREFETCH_WAIT", "0")) or PLAN_WAIT_S
 PREFETCH_CELLS = int(os.environ.get("BNGE_LIDAR_PREFETCH_CELLS", "4"))     # cells read at once (each: the node pool)
 PREFETCH_POLL_S = 1.0       # s between the prefetch's looks at the cells the run's processes asked for
 PREFETCH_FAR_M = 8000.0     # m: a queued cell this far from the player when its turn comes is dropped (teleported away)
@@ -1253,6 +1260,21 @@ class RoadZ:
             if k in st["queue"]:
                 return "queued"
         return None
+
+    def await_prefetch(self, where, reach_m, until, stop=None):
+        """Wait (the server's own process) until the prefetch has no cell within reach_m of where(key) -> m left to
+        read: queued, or being read; one whose read failed waits for its next try and is not waited for. At most until
+        `until` (time.monotonic()), or until stop() is true. Returns the seconds waited. Decides nothing (gap_answers
+        does): only when the work after it starts depends on it."""
+        t0 = time.monotonic()
+        st = self._pf()
+        with st["cv"]:
+            while time.monotonic() < until and not (stop is not None and stop()):
+                left = [k for k in (*st["queue"], *st["busy"]) if k not in st["failed"]]
+                if not any(where(k) <= reach_m for k in left):
+                    break
+                st["cv"].wait(max(0.0, min(0.5, until - time.monotonic())))
+        return time.monotonic() - t0
 
     def _pf_wants(self, st):
         """The cells the run's processes asked for (want files: gap_answers), queued (under st's lock)."""
