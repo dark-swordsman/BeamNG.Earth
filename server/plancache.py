@@ -35,6 +35,7 @@ LIVE_WAIT_S = 240.0         # s: past WAIT_S a holder still at work is waited fo
                             # (xproc.once live_s): central London's cells took 2-4 minutes on a busy PC's four server
                             # threads, and each process that stopped waiting at WAIT_S planned them again beside their
                             # planner, slower still for all (a road tile past 300 s, its road processes restarted, 2026-11-13)
+LIVE_WAIT_S = float(os.environ.get("BNGE_PLAN_LIVE_WAIT_S") or LIVE_WAIT_S)   # (fork experiment: the live wait)
 LONG_WAIT_S = 20.0          # s: a wait for another process's plans this long is logged (claim)
 KEEP_S = 6 * 3600.0         # run folders untouched this long are removed (prune)
 VERSIONS_RECHECK_S = 2.0    # s between reads of the map data's versions for the revisit keys (PlanCache.persist)
