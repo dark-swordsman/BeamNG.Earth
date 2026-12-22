@@ -65,7 +65,7 @@ memory per pack), range reads PR 1914, late road scheduling PR 1881.
 | Far terrain horizon, visibility, cover | 1896, 1905, 1912 | hold |
 | Road warm-ahead / late road scheduling | 1871, 1881, 1911 | hold |
 
-When the batch is merged (likely 1.11.6): update `dev`, rebase this branch, run the baselines again (chi-low50 drain,
+When the batch is merged (not in 1.11.6-beta, released 2026-12-22: that release equals our base 7c283f56b apart from a test file, so all runs so far measure the released code): update `dev`, rebase this branch, run the baselines again (chi-low50 drain,
 plus the car route car17, cold and warm), and check 01 and 02 still apply and still help.
 
 ## Baselines
