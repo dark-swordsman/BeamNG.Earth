@@ -4,7 +4,29 @@ Follow-up of [flight-perf-car-baseline.md](flight-perf-car-baseline.md): a cold 
 (profile `chicago_car17`, recording `car17-r1`) held the car ~20 min on the test PC (i7-7700K, 4C/8T). Method, machine
 and route as there. Change list: [flight-perf-changes.md](flight-perf-changes.md).
 
-Work in progress; sections are filled as runs finish.
+## Summary
+
+- **Players get this**: the measured server and mod code equals the latest release, 1.11.6-beta (only a test file differs).
+- **It is the lidar, not road grading as such, and not download bandwidth.** The same cold start with every download
+  and build output removed *except the lidar answers* (`bcl-car1`) had terrain ready in 59 s instead of ~1,190 s,
+  road tiles in 74 s (none in 20 min before), 647 server core-s instead of ~9,500, no plan herd, no restarts: about
+  what a fully warm cache costs (613 core-s). Removing the map-data and imagery downloads too but making the lidar be
+  read again (`bc-car1`) changed nothing against cold.
+- **Mechanism**: while a downtown cell's lidar (USGS 3DEP point clouds) is not read, its roads are planned on the
+  *lidar rule*, and nothing made on the rule is kept: railway profile nodes, rail ground heights, road specs, the
+  plans themselves. In 300 s of cold replay 4,997 of 5,000 rail node makings were not kept (4,947 for lidar faults):
+  188 distinct nodes made ~27 times each, one 170 times. Downtown Chicago is rail-heavy (the L), so each cell plan
+  makes hundreds of nodes, each again and again. A block worker holds the four downtown cells' claims for 10+ min; after
+  the 240 s claim wait, up to five processes plan the same cell at once on a 4-core PC; the road-tile watchdog kills
+  waiting or long-running road tiles (4-6 restarts). Most lidar bytes arrive in the first 1.5 min (208 MB by 92 s),
+  but 3-4 cells fail to read and are retried with back-off (60, 120, 240 s ...); the last lidar read landed at
+  1,524 s, close to when terrain finally came. Why those reads fail is logged only at debug level: not found yet.
+- **Road specs re-made on fault-marked layers** (C): a marked layer faults every making, so specs are never kept. Fork
+  experiment `BNGE_SPECS_KEEP_SHORT` keeps them when every fault was a replay of the same layer's kept values: spec
+  makings 7,980 -> 2,702 in 300 s, spec thread time 298 -> 170 s. Exact by construction; timing effect not measured
+  (see D).
+- **Not done**: the timing runs for the fork experiments (D), stopped here because the cause moved from CPU hot spots
+  to the lidar rule. Next steps are at the end.
 
 ## A. Players get this too: the measured code is the release
 
@@ -141,3 +163,94 @@ underpasses. `level_bridges` tests every short rail bridge against every road cr
 `limit_near` loops in Python over every height-limit line in the window (`roads._seg_dist` once per line). Nodes are
 memoised (`railprofile._NODES`) only when made complete: a node made while anything it read was short (the lidar rule
 while lidar points are still downloading, a fault-marked layer) is made again by the next reader.
+
+## A (cont.). Builds-cold with the lidar answers kept: the stall is gone
+
+`bcl-car1`: the same drain on a copy of `c-car-base1`'s cache with the same built outputs removed **except `roadz/`**
+(the per-cell lidar answers, which stand for the point clouds the server never keeps on disk). One run, commit
+`35cd5b850`.
+
+| | cold base mean (3) | builds-cold (bc-car1) | builds-cold, lidar answers kept (bcl-car1) | warm base mean (3) |
+|---|---|---|---|---|
+| server core-s | 9482 | 9803 | **647** | 613 |
+| drain after the cut (s) | 1528 | 1569 | **57** | 46 |
+| terrain ready median (s) | 1199 | 1184 | **59** | 57 |
+| road tile median (s) | none in 20 min | 1371 (1 tile) | **74** | 66 |
+| block / far tile / road tile / main core-s | 3205 / 2939 / 1968 / 1253 | 3273 / 3372 / 1850 / 1171 | 269 / 183 / 102 / 74 | 254 / 162 / 96 / - |
+| plans waited (worst s) | 42-50 (240) | 57 (240) | 14 (56) | 11-12 (54) |
+| "made here after all" | 24 | 26 | 0 | |
+| workers restarted | 4-6 | 4 | 0 | |
+| lidar downloaded | 293 MB | 291 MB | 4 MB (71 requests) | |
+
+So nearly all of the 20-minute stall and of the ~9,000 extra core-s comes from building while the lidar answers are
+missing; with them present, building everything else from scratch costs about what a warm cache costs. (Caveat: one
+run each; the downloads of map data and imagery were present in both builds-cold runs.)
+
+Lidar read timeline in c-car-base1 (`lidar prefetch` lines): 16 cells and 110 MB at 16 s, 50 cells and 208 MB at 92 s,
+61 cells (4 failed) and 284 MB at 497 s, the last cells at 1,524-1,527 s (72 cells, 1 failed, 294 MB). A failed cell is
+queued again after `PREFETCH_RETRY_S` x 1, 2, 4 ... (`roadz.py`); the failure reason goes to `log.debug` only.
+
+### Rail nodes on the lidar rule are made again and again (diagnostic)
+
+`d-car-logs`: a 300 s cold car17 replay (no drain, not a timing run, commit `e483d6037`) with `BNGE_RAIL_NODE_LOG=1`
+(fork log: every `railprofile._node` making, kept or not) and `BNGE_SPECS_LOG=1`.
+
+- 5,000 rail node makings, **3 kept**. 4,947 of the 4,997 not kept had lidar faults (the lidar rule), 50 other faults.
+- 188 distinct nodes: each made ~27 times on average; the worst (node 24,-7) 170 times.
+- 928 s of thread time in node making (wall time in the planning threads, GIL waits included) against 884 server
+  core-s over those 300 s: the planning threads spend nearly all their time remaking rail nodes.
+- About 1,000-1,600 node makings a minute, all 5 minutes long.
+
+Why not kept: `railprofile._node` keeps a node only when its scope is complete (`b.complete`); on the lidar rule it
+never is, by design ("not kept, so the build made again on the full DEM makes the node again too"). The same holds for
+the rail ground-height memo (`railways.grade_plans.ground`) and for road specs on rule layers (change 01 covers those).
+
+## D. Fork experiments and their measurement
+
+| Experiment | Switch | Commit | Exact? | Tested | Measured |
+|---|---|---|---|---|---|
+| Road specs kept on a fault-marked layer when every fault was a replay of its own kept values | `BNGE_SPECS_KEEP_SHORT=1` | `5a909e1b5` | yes (by construction; equal specs in tests) | `test_specs_keep_short` (6) | diagnostic only, below |
+| Height-limit test in one call over all limit segments | `BNGE_RAIL_LIMIT_VEC=1` | `e483d6037` | yes (elementwise formula; boundary tests) | `test_rail_limit_vec` (3) | not measured |
+| Plan claim live wait / cells planned at once per process | `BNGE_PLAN_LIVE_WAIT_S`, `BNGE_PLAN_THREADS` | `4659c8a97` | same plans, other schedule | none (constants only) | not measured |
+
+`d-car-ks` (300 s cold diagnostic like `d-car-logs`, plus `BNGE_SPECS_KEEP_SHORT=1`):
+
+| | d-car-logs (off) | d-car-ks (on) |
+|---|---|---|
+| spec makings: cell / lidar rule / marked | 205 / 4,796 / 2,979 | 193 / 1,202 / 1,307 |
+| spec makings in all | 7,980 | 2,702 (and 4,669 handed back from the side table) |
+| spec thread time (s) | 298 | 170 |
+| server core-s in the 300 s (fixed length, not comparable as a saving) | 884 | 859 |
+
+The remaining marked makings mostly have one or two faults that are not counted as replays (e.g. `faults=8`,
+`replays=6`): replay sites not instrumented, or real faults from outside the layer (lane flow from neighbour cells),
+which stay remade as they should.
+
+**No timing runs were made** for these experiments (the planned interleaved batch, `batch-d.sh`: 3 cold drains each of
+`KEEP_SHORT + LIMIT_VEC` and of the claim policy). They target CPU spent on the lidar rule, and the lidar-kept run shows
+that removing the rule removes ~93 % of the work; a ~25 min drain each is better spent on the rule itself first.
+None of them is added to the change list as a result.
+
+## What to try next (proposed, not done)
+
+1. **Why do 3-4 lidar cells fail, and how long do they keep the rule?** A cold diagnostic with `roadz` at debug level
+   (the failure reason, which cells), and the times each downtown cell left the rule. If the failures are timeouts
+   under a saturated CPU or connection, a sooner retry for a cell a waiting plan wants would end the stall early.
+2. **Keep rule-made rail nodes on the layers they read** (as 01 does for specs): a node made with lidar faults only,
+   keyed by the identities of the layer objects it loaded (a layer keeps its rule for its life, so a new decode with
+   the lidar reads anew). Exact on 01's premise. Measure in drain mode, 3 runs each side.
+3. **The project's lidar answer CDN** (`lidarz.py`, `BNGE_LIDARZ=on`, off unless the CDN switch file says so): if it
+   has Chicago's cells, a cold start never takes the rule there. One diagnostic run would show whether records arrive.
+4. **The claim herd and the watchdog** (upstream rewrites pools and the watchdog: proposal only): a waiter past
+   `LIVE_WAIT_S` that plans the cell again doubles the CPU of a cell that is slow because of point 2; and the
+   road-tile watchdog takes a road tile waiting in a plan claim for a hang. Worth reporting with these numbers.
+5. Then the CPU hot spots inside rail nodes (`limit_near` 29 %, `_elev_decked` 22 %, `level_bridge` 13 % of node
+   time), measured on a cold start where the rule still applies to some cells.
+
+## Not verified
+
+- One run each of builds-cold and lidar-kept builds-cold, one place, one machine (4C/8T), one connection.
+- The lidar read failures' cause; whether failures or just the read order keep the downtown cells on the rule.
+- No game run: replays only. The game's 20-minute hold is from the earlier recording (car17-r1).
+- The fork experiments' effect on time to terrain, drain time or core-s: not measured (diagnostic counts only).
+- Byte identity of a whole world with the experiments on: not checked (unit tests compare specs and limit answers).
