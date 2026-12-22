@@ -1,0 +1,14 @@
+{
+  "_doc": "Car speed through dense Midtown Manhattan at ground level: a loop from 5th Ave & 34th St (start 40.7484, -73.9857): north on 5th Ave to 59th St, west on 59th St to Columbus Circle (8th Ave), south on 8th Ave to 34th St, east on 34th St back to 5th Ave, twice. 17 m/s (38 mph) after a 150 m start from 5 m/s, ~10 km. Kinematic: the speed is held through corners, no traffic. A second dense US city beside chicago_car17.",
+  "start": [40.7484, -73.9857],
+  "km": 10,
+  "path": [
+    [40.7484, -73.9857], [40.7644, -73.9735], [40.7681, -73.9819], [40.7520, -73.9936], [40.7484, -73.9857],
+    [40.7644, -73.9735], [40.7681, -73.9819], [40.7520, -73.9936], [40.7484, -73.9857]
+  ],
+  "points": [
+    {"s": 0, "speed": 5},
+    {"s": 150, "speed": 17},
+    {"s": 10000, "speed": 17}
+  ]
+}

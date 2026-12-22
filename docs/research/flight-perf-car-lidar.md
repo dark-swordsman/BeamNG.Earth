@@ -140,3 +140,15 @@ host (`tiles.tgforever.net`, path `/lz/lz2/<lkey>/manifest.bnlm`) for the manife
 was a 404 ("lidarz: none built for version fc7ba291f260bdd92ce3f747271c5a6e"), so it downloaded nothing more and read the
 lidar as usual. The product is off by default (the CDN switch file doesn't enable it) and, for this server version, not
 built. It would only help where upstream builds it.
+
+## 6. Downside check: a shorter wait, and slow or absent lidar
+
+**A 10 s wait** (`c-car-pwten1`, one run, commit `4c2ab7663`): 761 core-s, drain 77 s, 0 of 54 Chicago cells on the
+rule: the same as 30 s on this connection. The planning process starts reading the cell itself during the wait
+(sharing node reads with the prefetch), so the reads land sooner than the prefetch alone had them (2-22 s after the
+decision in the base runs).
+
+**Where the wait can't cost anything**: it applies only to cells with a deferred lidar source (`roadz.sources_at`: the US
+3DEP box, Hong Kong, German states with `dedom` shards) that hold a deck end of a road's candidates. Elsewhere there is no
+decision and no wait. Inside the US, a cell with no bridges or no 3DEP dataset answers at once from the map
+(`lidar_inputs` returns no datasets: no network).
