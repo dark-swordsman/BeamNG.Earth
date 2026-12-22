@@ -234,6 +234,7 @@ PREFETCH_RETRY_S = 60.0     # s before a cell whose read failed is read again
 SHORT_FIT_TTL_S = 20.0      # s a short lidar fit is taken again (its faults replayed) before it is measured anew: below
                             # PREFETCH_RETRY_S, so the prefetch's retry measures it again (tq187 final review #2)
 WANT_DIR = "want"
+PF_LOG = os.environ.get("BNGE_LIDAR_PF_LOG", "") == "1"     # (fork diagnostic, default off: _pf_read)
 _tl = threading.local()     # .prefetch: this thread reads for the prefetch (its reads never stop: _read)
 
 
@@ -1352,6 +1353,11 @@ class RoadZ:
     def _pf_read(self, k):
         """The prefetch's read of cell k's sources: (ok, missing: a 404, the want ends)."""
         ok, missing = True, False
+        diag = [] if PF_LOG else None   # (fork diagnostic BNGE_LIDAR_PF_LOG: why each read ended)
+        if diag is not None:
+            import revisit
+            t0, r0, b0 = time.monotonic(), self.stats["requests"], self.stats["bytes"]
+            f0 = (revisit.thread_faults(), revisit.thread_lidar_faults())
         try:
             la, lo = k.center()
             for src in sources_at(la, lo, self.lidar):
@@ -1362,10 +1368,22 @@ class RoadZ:
                     # measured again after PREFETCH_RETRY_S, never the cell done; tq187 final review #1)
                     ok = False
                     missing = missing or _not_found(getattr(_tl, "failed", None))
+                    if diag is not None:
+                        e = getattr(_tl, "failed", None)
+                        diag.append(f"{src}: " + ("short fit" if ln is not None else
+                                                  f"{type(e).__name__}: {e}" if e is not None else "none"))
         except Exception as e:      # (asked again after PREFETCH_RETRY_S, or by the planning processes)
             log.debug("roadz prefetch %s: %s: %s", k, type(e).__name__, e)
             ok = False
             missing = missing or _not_found(e)
+            if diag is not None:
+                diag.append(f"raised {type(e).__name__}: {e}")
+        if diag is not None:
+            f1 = (revisit.thread_faults(), revisit.thread_lidar_faults())
+            log.info("lidar pf read %s: %s in %.1f s (%d requests, %.1f MB; faults %d, lidar faults %d)%s", k,
+                     "ok" if ok else "FAILED", time.monotonic() - t0, self.stats["requests"] - r0,
+                     (self.stats["bytes"] - b0) / 1e6, f1[0] - f0[0], f1[1] - f0[1],
+                     (": " + "; ".join(diag)) if diag else "")
         return ok, missing
 
     def _want(self, src, key):

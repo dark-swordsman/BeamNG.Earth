@@ -151,6 +151,10 @@ def configure(level, capacity=CAPACITY):
         root.handlers = [handler]
         _active = handler
         _drain_on_termination(handler)
+        # (fork diagnostic, default off: BNGE_DEBUG_LOGGERS=earthd.roadz,earthd.net sets those loggers to DEBUG
+        # without --verbose's flood from every module)
+        for name in filter(None, (n.strip() for n in os.environ.get("BNGE_DEBUG_LOGGERS", "").split(","))):
+            logging.getLogger(name).setLevel(logging.DEBUG)
 
 
 def add_sink(sink):
