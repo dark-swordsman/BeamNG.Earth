@@ -217,6 +217,28 @@ more than the ~3 % noise. Build A2 only if `--airports off` saves clearly more t
    at 33.49...` line. One drain run with 01 + 02 is enough to size it. If it is large, the experiment is to drop or
    deprioritise a left anchor's queued far work. That helps every car player who teleports.
 
+## Bound runs (2026-12-22)
+
+Run as planned above, 3 each, interleaved, with a fresh baseline (commit `5988c9fb7`, 01 + 02 on). Means:
+
+| | 01 + 02 | `--season off` | `--airports off` |
+|---|---|---|---|
+| server core-s | 542 (539-545) | 527 (526-528) | 505 (498-510) |
+| far tiles core-s | 121 | 111 | 114 |
+| first ground block (s) | 18.3 | 17.9 | **10.6** |
+| drain after the cut (s) | 103 | 101 | 89 |
+
+- **Season grade: at most 3 %.** F1 and F2 would get a part of that, so they are dropped.
+- **Airports: up to 7 %, and ~8 s of the first ground.** More than the ~1 % estimated above. O'Hare's plans took ~7.7 CPU-s a run even with
+  02 (43 without), and the first block waits for one. A1 (the band) was built: [change 08](flight-perf-08-runway-dtd-band.md).
+- **The airports-off core-s and drain are an upper limit.** A replay sends the game's messages at their recorded times. Here the
+  "commit" of the teleport came before the slower server was ready and was ignored ("commit of unknown anchor"), so the server kept both places'
+  work. With airports off it was ready in time and dropped the old place's.
+- **The teleport side finding above is therefore probably a replay effect.** In game the mod commits after the server says ready, and the
+  server has code that drops the old place's queued work. One Phoenix run (`d-phx-bd1`) shows the ignored commit and no drop. Not checked in game.
+- The new profile (`chi-prof-kr-dtd`) gives airport plans 3.2 % of all samples, 73 % of that in `_dtd`. `FarPhoto.write`: 3.1 % of
+  all, 13.9 % of the far tiles.
+
 ## What was not verified
 
 - No run on the test PC, and nothing measured in game. All the numbers above are re-reads of the 2026-12-19 profiles
