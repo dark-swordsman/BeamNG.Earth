@@ -195,4 +195,49 @@ for _ = 1, 10 do sea.update(1, player) end
 sea.release('land-car')
 for _ = 1, 10 do sea.update(1, player) end
 T.check(#water() > 0 and car.nudges == before, 'a stopped car above the water is not re-placed when the water is rebuilt')
+
+-- NEAR_ONLY (fork experiment): exactly the same columns and rivers as testing every segment, on random and on whole-metre
+-- layouts (boxes and bores that just touch), tilted tiles too
+do
+  local seed = 12345
+  local function rnd(lo, hi) seed = (seed * 16807) % 2147483647; return lo + (hi - lo) * seed / 2147483647 end
+  local function same(a, b)
+    if type(a) ~= 'table' or type(b) ~= 'table' then return a == b end
+    for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+  end
+  T.check(G.NEAR_ONLY == false, 'near only: off by default')
+  local equal, changed, kept = true, 0, 0
+  for case = 1, 60 do
+    local whole = case % 2 == 0
+    local function at(lo, hi) local v = rnd(lo, hi); return whole and math.floor(v / 8) * 8 or v end
+    local recs, tiles, rivers = {}, {}, {}
+    for i = 1, 1 + case % 12 do
+      local x, y, nodes = at(-2000, 2000), at(-2000, 2000), {}
+      for j = 1, 4 do nodes[j] = { x, y, rnd(-20, 2) }; x, y = x + at(-160, 160), y + at(-160, 160) end
+      recs['b' .. i] = { nodes = nodes, r = whole and 8 or rnd(3, 12), h = 6 }
+    end
+    for i = 1, 5 do
+      tiles['t' .. i] = { x = at(-2000, 2000), y = at(-2000, 2000), z = 0, size = 1024,
+        nx = case % 3 == 0 and rnd(-.02, .02) or 0, ny = case % 3 == 0 and rnd(-.02, .02) or 0 }
+    end
+    for i = 1, 12 do
+      local x, y, nodes = at(-2000, 2000), at(-2000, 2000), {}
+      for j = 1, 10 do nodes[j] = { x, y, 0, whole and 16 or rnd(2, 60), rnd(1, 9) }; x, y = x + at(-200, 200), y + at(-200, 200) end
+      rivers['r' .. i] = { kind = 'river', flow = 1, nodes = nodes }
+    end
+    local sg = G.segments(recs)
+    local b0, r0 = G.blocks(tiles, sg, 50), G.rivers(rivers, sg)
+    G.NEAR_ONLY = true
+    local b1, r1 = G.blocks(tiles, sg, 50), G.rivers(rivers, sg)
+    G.NEAR_ONLY = false
+    equal = equal and same(b0, b1) and same(r0, r1)
+    for k, r in pairs(rivers) do
+      if r0[k] == r then kept = kept + 1; equal = equal and r1[k] == r else changed = changed + 1 end
+    end
+  end
+  T.check(equal, 'near only: bit-identical water in 60 layouts')
+  T.check(changed > 20 and kept > 20, 'near only: the layouts had rivers over bores and rivers clear of them')
+end
 T.done('test_subsea_water')
