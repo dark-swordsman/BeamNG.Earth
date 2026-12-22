@@ -116,9 +116,13 @@ function R.start(cfg)
       for _, h in ipairs(core.hitches()) do       -- (noted in this frame's onUpdate: the frame before)
         h.t, h.f, h.paused = math.floor(now) / 1000, R.fno, isPaused or nil
         h.harness = (harness or R.prevHarness) or nil
+        h.msg, h.msgMs = R.slowMsg, R.slowMsgMs     -- (that frame's slow server message, >= 20 ms: core's own record)
         R.hitches[#R.hitches + 1] = h
       end
     end
+    local slow = core and core._netq and core._netq.lastSlow
+    if slow and slow.at ~= R.slowAt then R.slowAt, R.slowMsg, R.slowMsgMs = slow.at, slow.type, math.floor(slow.ms + 0.5)
+    else R.slowMsg, R.slowMsgMs = nil, nil end
     if roads and roads.reloads then
       local n = roads.reloads()
       if R.reloadN and n ~= R.reloadN then R.ops[#R.ops + 1] = { op = 'reloadCollision', f = R.fno } end
@@ -208,6 +212,7 @@ function R.dump(dir)
   writeFile(dir .. '/frames.txt', table.concat(R.ms or {}, '\n') .. '\n')
   writeFile(dir .. '/moving.txt', table.concat(R.moving or {}, '\n') .. '\n')
   writeFile(dir .. '/hitches.json', jsonEncode({ hitches = R.hitches or {}, ops = R.ops or {}, phases = R.phase or {},
+    msgCosts = rawget(_G, 'beamngEarth_core') and beamngEarth_core.netCosts and beamngEarth_core.netCosts() or nil,
     phaseFrames = R.phaseN, movingMs = R.movingMs, pausedMs = R.pausedMs, frames = R.fno, selfMs = R.selfMs }))
   return jsonEncode({ bins = #(R.bins or {}), spikes = #(R.spikes or {}), hitches = #(R.hitches or {}), dir = dir })
 end

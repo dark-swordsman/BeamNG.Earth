@@ -382,7 +382,8 @@ def hitch_cause(h, ops):
     if k != "Lua":
         return "engine " + k
     if isinstance(mod, dict) and mod and max(mod.values()) >= 0.4 * eng["Lua"]:
-        return "mod " + max(mod, key=mod.get)
+        part = max(mod, key=mod.get)
+        return "message " + h["msg"] if part == "net" and h.get("msg") else "mod " + part
     return "Lua outside the mod"
 
 
