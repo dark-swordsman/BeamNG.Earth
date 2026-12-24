@@ -132,20 +132,44 @@ _THROUGH = ("mapdata", "mapcells", "runtimeprofiler", "thread", "threading", "la
 _NAMES = ("<lambda>", "infra_fn", "water_fn", "land_fn", "bld_fn", "cell_fn", "one")
 
 
+@contextlib.contextmanager
+def _named(who):
+    before, _here.who = getattr(_here, "who", None), who
+    try:
+        yield
+    finally:
+        _here.who = before
+
+
+def asking(who):
+    """with asking(who): the layers this thread asks for are asked by who (caller() of the thread it works for)."""
+    return _nothing if who is None else _named(who)
+
+
+def caller(skip=("gradesep.run", "gradesep._neighbours", "roads._near_layers")):
+    """Who runs now (module.function), the neighbour loader's own functions passed over."""
+    return _asker(sys._getframe(1), skip)
+
+
 def asked(layer):
     """A layer not in memory asked for: by whom, from the stack (module.function; only here, at a miss)."""
     if not ON:
         return
-    who, f = "?", sys._getframe(1)
+    who = getattr(_here, "who", None) or _asker(sys._getframe(1))
+    with _lock:
+        _askers[layer, who] = _askers.get((layer, who), 0) + 1
+
+
+def _asker(f, skip=()):
+    who = "?"
     while f is not None:
         mod = os.path.splitext(os.path.basename(f.f_code.co_filename))[0]
-        if mod not in _THROUGH:
+        if mod not in _THROUGH and f"{mod}.{f.f_code.co_name}" not in skip:
             who = f"{mod}.{f.f_code.co_name}"
             if f.f_code.co_name not in _NAMES:
                 break
         f = f.f_back
-    with _lock:
-        _askers[layer, who] = _askers.get((layer, who), 0) + 1
+    return who
 
 
 def unkept(why):
