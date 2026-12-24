@@ -1181,6 +1181,58 @@ def tree_publisher():
     threading.Thread(target=loop, daemon=True, name="mem-table").start()
 
 
+def _env_num(name, default=0.0):
+    try:
+        return max(0.0, float(os.environ.get(name, "") or default))
+    except ValueError:
+        return default
+
+
+# Fork experiments (Linux): a snapshot of a cold downtown drive held ~1 GB of freed memory in 11 processes in spite of
+# the trim every TRIM_S (the pages freed since the last one). glibc puts blocks under its mmap threshold in the heap,
+# and raises that threshold to the size of each larger block freed (up to 32 MB), so after the first few 1 MB
+# elevation tiles all of them come from the heap and stay there when freed, until a trim.
+# BNGE_MMAP_KB=n: the threshold fixed at n KB: larger blocks go back to the system the moment they are freed, for the
+#   price of fresh zeroed pages at each allocation
+# BNGE_TRIM_S=s: the trim every s, not TRIM_S
+# BNGE_TRIM_JOB_S=s: a trim after a worker's job too, at most every s (0, the default: none)
+MMAP_KB = int(_env_num("BNGE_MMAP_KB"))
+TRIM_EVERY_S = _env_num("BNGE_TRIM_S", TRIM_S) or TRIM_S
+TRIM_JOB_S = _env_num("BNGE_TRIM_JOB_S")
+trims, trim_s = 0, 0.0              # (malloc_trim's calls and the seconds they took: memcaps' log)
+_last_trim = -1e9
+
+
+def _trimmed(libc):
+    """malloc_trim(0), timed."""
+    import time
+    global trims, trim_s, _last_trim
+    t0 = time.perf_counter()
+    libc.malloc_trim(0)
+    trims, trim_s, _last_trim = trims + 1, trim_s + time.perf_counter() - t0, time.monotonic()
+
+
+_libc_kept = None
+
+
+def trim_after_job():
+    """(BNGE_TRIM_JOB_S; a worker, its job done: pools._call) The freed memory given back, at most that often. Linux
+    alone: a Windows heap gives a freed block of 1 MB (its limit is ~0.5 MB) back at once by itself, and compacting
+    it for the rest gave next to nothing (_malloc_small)."""
+    global _libc_kept
+    if not TRIM_JOB_S or not sys.platform.startswith("linux"):
+        return False
+    import time
+    if time.monotonic() - _last_trim < TRIM_JOB_S:
+        return False
+    if _libc_kept is None:
+        _libc_kept = _libc()
+    if _libc_kept is None or not hasattr(_libc_kept, "malloc_trim"):
+        return False
+    _trimmed(_libc_kept)
+    return True
+
+
 def _malloc_small():
     """Linux (glibc): at most ARENA_MAX malloc arenas, and the freed memory given back every TRIM_S (a thread).
 
@@ -1198,6 +1250,10 @@ def _malloc_small():
         return
     try:
         libc.mallopt(-8, ARENA_MAX)         # M_ARENA_MAX
+        if MMAP_KB > 0:
+            # (M_MMAP_THRESHOLD, and M_TRIM_THRESHOLD at its default: setting one stops glibc raising both by itself)
+            libc.mallopt(-3, MMAP_KB * 1024)
+            libc.mallopt(-1, 128 * 1024)
     except Exception:
         pass
     import threading
@@ -1205,9 +1261,9 @@ def _malloc_small():
 
     def loop():
         while True:
-            time.sleep(TRIM_S)
+            time.sleep(TRIM_EVERY_S)
             try:
-                libc.malloc_trim(0)
+                _trimmed(libc)
             except Exception:
                 return
     _trimming = True

@@ -314,7 +314,8 @@ def _call(fn, args, kwargs):
                         pass
                 try:
                     budget.job_ended()
-                    budget.maybe_shed()
+                    if not budget.maybe_shed():     # (a shed trims by itself)
+                        budget.trim_after_job()
                 except Exception:
                     pass
     finally:
