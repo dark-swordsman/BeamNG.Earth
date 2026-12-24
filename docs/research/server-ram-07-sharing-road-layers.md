@@ -105,15 +105,44 @@ Does a block worker need the whole layer? CODE-READ, the main readers only:
 |---|---|---|
 | infrastructure | Paint: outlines, class, surface of lots, yards and squares. Bridges and road tile props: tags of a few rows | **Yes.** `BNGE_LAZY_TAGS=1` keeps every reader and drops the padding |
 | land_use | Paint: outlines, class, subtype, surface; a square's own tags | The same switch |
-| canopy | Heights of trees for the generated ground photo | **Already shared**: a 4.2 MB mapped file. The cache still counts 6.3 MB a cell. Counting mapped arrays as 0 frees that for nothing |
+| canopy | Heights of trees for the generated ground photo | **Already shared**: a 4.2 MB mapped file. The cache still counts 6.3 MB a cell. `BNGE_MAP_MAPPED_FREE=1` counts it 0 (below) |
 | buildings | Street widths: walls, already kept on disk. Photo mask: outlines and heights | Possible: outlines and heights only. ~20 MiB in Auto |
 | water | Sea and lake rasters (kept), bridge ends | Small already |
 | landcover | One byte a pixel, 56 KB a cell | It is the answer already. It only has to stay in the cache |
 
+## Mapped arrays in the cap (`BNGE_MAP_MAPPED_FREE=1`, off by default)
+
+- **What counts 0:** an array the kept layer still holds as a view of a mirror file's read-only mapping. Only mappings
+  `mapdata._unpack` made are recognised, so memory without a file behind it, a copy or a small array counts as before.
+  With the cell archive on, that is the canopy.
+- **Reclaimable:** the pages are clean and belong to the file, so the system can drop them without writing anything. On
+  Windows a read-only file mapping takes no commit charge (from the documentation, not tested there). The server's own
+  limit is measured in private memory, which never had these pages. A process's working set or RSS still shows them.
+- **Its own bound:** at most 64 such layers and 256 MB of mappings in a process, least recently used first. Each
+  mapping keeps one descriptor on Linux and two handles on Windows; the start raises Linux's limit to 65,536 where the
+  hard limit allows it.
+
+## Is the 1.5 factor right?
+
+No, with or without lazy tags. MEASURED on seven of the run's cells (MB, all seven together; roads before their joins):
+
+| Layer | Counted (1.5x) | Really held | Counted / held |
+|---|---|---|---|
+| infrastructure, padded tags | 74.2 | 50.1 | 1.48 |
+| infrastructure, lazy tags | 15.4 | 10.9 | 1.41 |
+| land_use, lazy tags | 3.5 | 2.9 | 1.20 |
+| buildings | 22.8 | 17.1 | 1.34 |
+| roads | 22.0 | 15.6 | 1.41 |
+
+The largest infrastructure cell counts 43.6 MB padded and 8.3 MB lean. The arrays plus the local coordinates
+(`f.en`) come within 1% of what these layers hold. The 1.5 also stands in for memos, which are measured only where
+`maprelease` counts them (on with a cap). So the honest size fits capped processes; it isn't built. It would let the
+same cap keep about 40% more, and real memory would rise with it.
+
 ## Order of work
 
 1. The same 8 GB run with `BNGE_LAZY_TAGS=1` and nothing else changed.
-2. Count mapped arrays as 0 in the cap (small, behind a switch).
+2. The same run with `BNGE_MAP_MAPPED_FREE=1` as well.
 3. Only then a larger block cache, if its loads are still high.
 4. The mapped road layers, if restores still matter after that.
 

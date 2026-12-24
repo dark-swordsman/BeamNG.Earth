@@ -67,7 +67,7 @@ from collections import OrderedDict
 from runtimeprofiler import ThreadPoolExecutor
 import contextlib
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import NamedTuple
 
 import numpy as np
@@ -321,6 +321,14 @@ SIGNAL_UNIT = 1 << 20   # a pool worker appends one byte to .grew per this many 
 AUTO_PRUNE = os.environ.get("BNGE_MIRROR_AUTO_PRUNE", "1") != "0"
 _ASK = object()         # (MapData._rails / _lanes: the tag data's version not asked for yet)
 MIRROR_SMALL = 65536    # bytes: an array this small is read into memory (no mapping)
+# BNGE_MAP_MAPPED_FREE=1 (a fork experiment): what a kept layer holds as views of its mirror file's read-only mapping
+# (_unpack: the canopy's 4.2 MB a cell, with CIP on the only one that large) counts 0 in the bounds below and in memcaps'
+# cap. Those pages are the file's, clean and shared by every process that maps it: the system drops them at need, and
+# they are in no process's private memory, which is what the server's limit is measured by (budget.memory_mb(private)).
+# Counted at 1.5x, 15 canopy cells filled a worker's whole 96 MB cap. A mapping still costs a descriptor (Windows: two
+# handles) and address space, so the layers held this way have a bound of their own: MAPPED_LAYERS and MAPPED_MB.
+MAPPED_FREE = os.environ.get("BNGE_MAP_MAPPED_FREE", "0") == "1"
+MAPPED_LAYERS, MAPPED_MB = 64, 256
 MEM_MB = 256        # (192 before 2026-11-10: with places slimmed, a Manhattan 3x3 build still reads ~97 roads layers,
                     # ~341 MB: 256 cut cold road tiles' instructions 3.7 / 2.5 / 1.7 % at Manhattan / Munich / Fells Point
                     # for +45-57 MB peak RSS; budget.py's small machines of 14 GB or more keep SMALL_MAPDATA_MB, the smaller ones SMALL_LOW_MAPDATA_MB / TINY / LEAN)
@@ -408,6 +416,29 @@ def _nbytes(arrays):
     for v in arrays.values():
         n += getattr(v, "nbytes", 0)
     return int(n * 1.5) + 1024
+
+
+_FILE_MAPS = weakref.WeakSet()      # the live read-only mappings of mirror files (_unpack), and nothing else
+
+
+def _mapped_nbytes(arrays, f):
+    """Bytes of a file's arrays that its decoded layer f still holds as they are, views of the file's mapping
+    (_FILE_MAPS). An array f took a copy of, or one in memory, is not counted here."""
+    held = [f.data] if isinstance(f, maprasters.Raster) else [getattr(f, a.name) for a in fields(f)]
+    for d in (getattr(f, "attrs", None) or {}, getattr(f, "rules", None) or {}):
+        for v in d.values():
+            held.extend((v.feature, v.value, v.start, v.end) if isinstance(v, mapgeom.RuleTable) else (v,))
+    held, n = {id(v) for v in held}, 0
+    for v in arrays.values():
+        if id(v) not in held or not isinstance(v, np.ndarray):
+            continue
+        root = v
+        while isinstance(root, np.ndarray):
+            root = root.base
+        root = root.obj if isinstance(root, memoryview) else root
+        if type(root).__name__ == "mmap" and root in _FILE_MAPS:
+            n += v.nbytes
+    return n
 
 
 @dataclass
@@ -2229,6 +2260,11 @@ class MapData:
             nb = _nbytes(arrays)
             if layer == "roads" and f is not None:     # (the joined tags' columns: not in the file since roads 10)
                 nb += sum(getattr(v, "nbytes", 0) for c, v in f.attrs.items() if f"attr.{c}" not in arrays)
+            if MAPPED_FREE and f is not None:
+                mapped = _mapped_nbytes(arrays, f)
+                if mapped:
+                    nb -= int(mapped * 1.5)
+                    f.__dict__["_bnge_mapped"] = mapped     # (_remember: bounded on its own)
             entry = (f, prov, nb)
             if remember:
                 self._remember(k, entry)
@@ -2492,6 +2528,11 @@ class MapData:
                 self._mem_bytes -= old[2]
             self._mem[k] = entry
             self._mem_bytes += entry[2]
+            if MAPPED_FREE:
+                maps = self.__dict__.setdefault("_mem_mapped", {})
+                maps.pop(k, None)
+                if "_bnge_mapped" in new:
+                    maps[k] = new["_bnge_mapped"]
             out = self._over()
         if old is not None and old[0] is not entry[0]:
             out.append(old[0])
@@ -2509,6 +2550,19 @@ class MapData:
             _, (f, _, n) = self._mem.popitem(last=False)
             self._mem_bytes -= n
             out.append(f)
+        maps = self.__dict__.get("_mem_mapped")
+        if maps:                        # (MAPPED_FREE: the layers that count 0, by number and address space)
+            for k in [k for k in maps if k not in self._mem]:
+                del maps[k]
+            size = sum(maps.values())
+            if len(maps) > MAPPED_LAYERS or size > MAPPED_MB * 1e6:
+                for k in [k for k in self._mem if k in maps][:-1]:      # (least recently used first, never the last)
+                    if len(maps) <= MAPPED_LAYERS and size <= MAPPED_MB * 1e6:
+                        break
+                    f, _, n = self._mem.pop(k)
+                    self._mem_bytes -= n
+                    size -= maps.pop(k)
+                    out.append(f)
         return out
 
     def held(self):
@@ -2731,6 +2785,8 @@ def _unpack(path, header):
         out[n] = a
     if mm is not None and not kept:
         mm.close()
+    elif mm is not None and MAPPED_FREE:
+        _FILE_MAPS.add(mm)
     return out
 
 
