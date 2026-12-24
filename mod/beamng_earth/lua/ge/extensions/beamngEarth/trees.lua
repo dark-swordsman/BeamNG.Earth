@@ -126,6 +126,21 @@ end
 -- the collision at once (roads.requestCollision with their distance).
 M.BEHIND_M = 20
 M.BEHIND_HYST_M = 30
+-- KEEP_SOLID: the solid items of a tile that falls behind the car (BEHIND_M) or out of SOLID_M stay solid, as they are,
+-- until the tile is KEEP_SOLID_M away or its items go. Without it every solid item of it still drawn is removed and made
+-- again not solid, then made solid a third time when the car turns back towards it, which asks for a collision
+-- rebuild. A solid item left behind costs its triangles in the later rebuilds (a town's ~460 solid items: ~11k
+-- triangles, ~0.3 ms of a rebuild on Windows, ~2 ms on a Deck, 2026-11-22 above), so KEEP_SOLID_MAX items at most are
+-- kept that way: a dense forest's tiles go over it and turn as before. false: as before.
+M.KEEP_SOLID = false
+M.KEEP_SOLID_M = 450       -- (past the furniture's caps, GROUP_MAX_M: most of it goes without turning at all)
+M.KEEP_SOLID_MAX = 600
+M.keptSolid = 0            -- (items kept solid now, as counted when their tiles stopped being near)
+-- LATE_POINTS (switch, off by default: docs/research/mod-cpu-01-frame-work.md): an item made solid farther out than
+-- CLOSE_M is sent to roads.requestLate as REACH's are, so it is due once the car is within roads.hardReach of it.
+-- Without it such an item has no deadline: it waits for any rebuild, ROLL_DEFER_S (30 s) at most, and a car at 17 m/s
+-- is there in ~12 s. While something else rebuilds every ~10 s no item is late; the rarer the rebuilds, the more are.
+M.LATE_POINTS = false
 -- An item made solid within CLOSE_M of the car (a pass behind on a slow machine), anywhere in a tile BEHIND had kept
 -- from solid while within SOLID_M (the car turned back to it), or in a tile solid only for another player's car (its
 -- focus; roads.focusDue measures from that car), is sent to roads.requestCollision in a box: due by the
@@ -1163,11 +1178,48 @@ local function itemType(shape, solid)
   return d
 end
 
+-- LEAN_ITEMS: an item is picked, made and removed without a table or a closure of its own (M.pick made five tables an
+-- item, makeItem and removeItem a function each: garbage for the collector while a place loads). The same shape, scale
+-- and calls. false: as before.
+M.LEAN_ITEMS = false
+-- Pure: M.pick's rule over a group's list: the variants within the range counted, then the one picked found again.
+function M._pickLean(list, h, rank)
+  local n = #list
+  for pass = 1, 2 do
+    local lo, hi = h * (pass == 1 and 0.8 or 0.6), h * (pass == 1 and 1.25 or 1.6)
+    local count = 0
+    for i = 1, n do
+      local vh = list[i][2]
+      if vh >= lo and vh <= hi then count = count + 1 end
+    end
+    if count > 0 then
+      local want = math.floor(rank * 7919) % count + 1
+      for i = 1, n do
+        local v = list[i]
+        if v[2] >= lo and v[2] <= hi then
+          want = want - 1
+          if want == 0 then return v[1], math.max(SCALE_MIN, math.min(SCALE_MAX, h / v[2])), v[2] end
+        end
+      end
+    end
+  end
+  local best, bd = nil, nil
+  for i = 1, n do
+    local d = math.abs(math.log(list[i][2] / math.max(h, 0.1)))
+    if not bd or d < bd then best, bd = list[i], d end
+  end
+  return best[1], math.max(SCALE_MIN, math.min(SCALE_MAX, h / best[2])), best[2]
+end
+-- (one function each for pcall, not one an item)
+function M._create(fd, d, m, sc) return fd:createNewItem(d, m, sc) end
+function M._remove(fd, it) fd:removeItem(it) end
+
 -- The variant of a group for an item of height h: those within 0.8 .. 1.25 of it (else 0.6 .. 1.6), picked by the
 -- item's rank; else the nearest. Returns shape, scale, the shape's height in the catalogue (m; M.isSapling).
 function M.pick(group, h, rank)
   local list = M.CATALOG[group] or M.CATALOG.deciduous
   if (clifftalus.enabled and clifftalus.isGroup(group)) then return clifftalus.pick(group, list, h, rank) end
+  if M.LEAN_ITEMS then return M._pickLean(list, h, rank) end
   local cands = {}
   for _, range in ipairs({ { 0.8, 1.25 }, { 0.6, 1.6 } }) do      -- near its size first, then wider
     for _, v in ipairs(list) do
@@ -1379,7 +1431,9 @@ local function makeItem(fd, t, i, shape, sc, solid, group, variant)
     m:setFromEuler(itemVec)
     m:setPosition(itemPos)
   end
-  local ok, it = pcall(function() return fd:createNewItem(d, m, sc) end)
+  local ok, it
+  if M.LEAN_ITEMS then ok, it = pcall(M._create, fd, d, m, sc)
+  else ok, it = pcall(function() return fd:createNewItem(d, m, sc) end) end
   if not ok then M.errors = M.errors + 1; return nil end
   local body = vienna.body(group) or townsigns.body(group)
   if body then
@@ -1395,7 +1449,9 @@ local function makeItem(fd, t, i, shape, sc, solid, group, variant)
 end
 
 local function removeItem(fd, it, shape)
-  if not vienna.remove(fd, it) then pcall(function() fd:removeItem(it) end) end
+  if not vienna.remove(fd, it) then
+    if M.LEAN_ITEMS then pcall(M._remove, fd, it) else pcall(function() fd:removeItem(it) end) end
+  end
   M.removed = M.removed + 1
   if shape then
     pop[shape] = math.max((pop[shape] or 1) - 1, 0)
@@ -1438,6 +1494,30 @@ local function allow(shape)
   return true
 end
 
+-- (KEEP_SOLID) Tile t's items are no longer kept solid (the tile near again, too far, emptied or gone).
+function M._keepEnd(t)
+  if not t.keep then return end
+  M.keptSolid = M.keptSolid - (t.keepN or 0)
+  t.keep, t.keepN = nil, nil
+end
+-- (KEEP_SOLID) Does tile t, dCar m from the car, keep its solid items solid? near: it is near anyway. A tile that no
+-- longer does gets a pass over its rows (pending).
+function M._keepSolid(t, near, dCar)
+  if near then M._keepEnd(t); return false end
+  if t.keep then
+    if M.KEEP_SOLID and dCar <= M.KEEP_SOLID_M then return true end
+    M._keepEnd(t)
+    t.pending = true
+    return false
+  end
+  if not M.KEEP_SOLID or not t.near or dCar > M.KEEP_SOLID_M then return false end
+  local n = 0
+  for _ in pairs(t.solid) do n = n + 1 end
+  if n == 0 or M.keptSolid + n > M.KEEP_SOLID_MAX then return false end
+  t.keep, t.keepN, M.keptSolid = true, n, M.keptSolid + n
+  return true
+end
+
 -- A tile's items as a flat array (STRIDE numbers each, or more: stride), shown from the next update on.
 -- The largest effective cap (M.capsNow) among a tile's groups: addTile's t.maxCap, and again for every tile at a
 -- propDistance change (setPropDistance), so the quick reject measures against the caps in force.
@@ -1466,16 +1546,114 @@ local function registerNzCaps()
   for _, ot in pairs(tiles) do ot.maxCap = M.tileMaxCap(ot) end
 end
 
+-- MATCH_RESEND: a tile sent again under its key (the server builds a road tile again when a missing source came) keeps
+-- its items by what their rows are. Without it they are kept by row number: with a row put in or taken out the items of
+-- all rows after it belong to other rows, so a new item is never made, another is drawn twice and those of rows no
+-- longer there stay until the tile goes. With it a tile whose rows are all the same is left as it is (no pass over its
+-- rows), else each item goes to its own row and the items without one are removed by the next pass. false: as before.
+M.MATCH_RESEND = false
+M.resendsSame, M.resendsMatched, M.resendsGone = 0, 0, 0       -- (tiles left as they are, tiles matched, items gone)
+local GONE_GROUP = 65535        -- (a row of no group: never shown, whatever the tile's groups)
+-- Pure: are the groups a and b the same names in the same order?
+local function sameNames(a, b)
+  if a == b then return true end
+  if not a or not b or #a ~= #b then return false end
+  for i = 1, #a do if a[i] ~= b[i] then return false end end
+  return true
+end
+-- Pure: is row i of flat array f (its groups' names fn) the row j of flat array g (gn), stride s? By the group's name:
+-- a tile's list of names may come in another order.
+local function sameRow(f, fn, i, g, gn, j, s)
+  local a, b = (i - 1) * s, (j - 1) * s
+  if fn[f[a + F_GROUP] + 1] ~= gn[g[b + F_GROUP] + 1] then return false end
+  for c = F_GROUP + 1, s do if f[a + c] ~= g[b + c] then return false end end
+  return true
+end
+local function samePlace(a, b)
+  if a == b then return true end
+  if not a or not b then return false end
+  for i = 1, 9 do if a.r[i] ~= b.r[i] then return false end end
+  return a.t[1] == b.t[1] and a.t[2] == b.t[2] and a.t[3] == b.t[3]
+end
+-- The rows (flat, stride, groups, count, placement pl) sent for a tile that has old: true when they are old's own (old
+-- stays); else the flat array and count to use and the items by their new rows: made, solid, madeShape.
+function M._matchResend(old, flat, stride, groups, count, pl)
+  local of, on = old.f, old.n
+  local ogr, gr = old.groups or GROUPS, groups or GROUPS
+  if old.s ~= stride then on = 0 end   -- (nothing to match)
+  if on == count and count > 0 and not old.flush and not old.ghost and samePlace(old.pl, pl) and sameNames(ogr, gr) then
+    local same = true
+    for i = 1, count do if not sameRow(of, ogr, i, flat, gr, i, stride) then same = false; break end end
+    if same then return true end
+  end
+  local made, solid, madeShape, taken = {}, {}, {}, {}
+  -- the old rows with an item by their x (a chain a value: usually one)
+  local byX, chain = {}, {}
+  if on > 0 then
+    for i in pairs(old.made) do
+      if i <= on then
+        local x = of[(i - 1) * stride + F_X]
+        if x == x then chain[i], byX[x] = byX[x] or 0, i end
+      end
+    end
+    for j = 1, count do
+      local x = flat[(j - 1) * stride + F_X]
+      local i = x == x and byX[x] or 0
+      while i ~= 0 do
+        if not taken[i] and sameRow(of, ogr, i, flat, gr, j, stride) then
+          taken[i] = true
+          made[j], solid[j], madeShape[j] = old.made[i], old.solid[i], old.madeShape[i]
+          break
+        end
+        i = chain[i]
+      end
+    end
+  end
+  -- the items without a row now: on rows after the tile's, never shown (the next pass removes them, in its budget)
+  local gone = {}
+  for i in pairs(old.made) do if not taken[i] then gone[#gone + 1] = i end end
+  if #gone > 0 then
+    table.sort(gone)
+    local n = count + #gone
+    local out = newDoubles and newDoubles(n * stride) or newTable(n * stride, 0)
+    for c = 1, count * stride do out[c] = flat[c] end
+    for k = 1, #gone do
+      local b, j, i = (count + k - 1) * stride, count + k, gone[k]
+      for c = 1, stride do out[b + c] = HIDDEN[c] or 0 end
+      out[b + F_GROUP] = GONE_GROUP
+      made[j], solid[j], madeShape[j] = old.made[i], old.solid[i], old.madeShape[i]
+    end
+    flat, count = out, n
+    M.resendsGone = M.resendsGone + #gone
+  end
+  M.resendsMatched = M.resendsMatched + 1
+  return false, flat, count, made, solid, madeShape
+end
+
 local function addTile(anchorId, tileKey, flat, stride, groups, geo, count, nzSparse)
   local key = geo and ('g:' .. tostring(tileKey)) or (anchorId .. ':' .. tostring(tileKey))
   local old = tiles[key]
+  local made, solid, madeShape
+  if old and M.MATCH_RESEND then
+    local same
+    count = count or math.floor(#flat / stride)
+    same, flat, count, made, solid, madeShape = M._matchResend(old, flat, stride, type(groups) == 'table' and groups or nil,
+      count, geo and geo.pl)
+    if same then
+      old.anchor, old.drop, dirty = anchorId, false, true
+      M.resendsSame = M.resendsSame + 1
+      if M.onKeepupTile then M.onKeepupTile(key, old) end
+      return
+    end
+  end
   local tx, ty = tostring(tileKey):match('(%-?%d+)_(%-?%d+)$')
   -- (the shape cache is the items': every message brings items of its own)
   local t = { anchor = anchorId, sourceKey = tostring(tileKey), f = flat, s = stride, n = count or math.floor(#flat / stride),
     groups = type(groups) == 'table' and groups or nil,
-    made = old and old.made or {}, solid = old and old.solid or {}, near = old and old.near,
+    made = made or old and old.made or {}, solid = solid or old and old.solid or {}, near = old and old.near,
+    keep = old and old.keep, keepN = old and old.keepN,
     shapes = {}, scales = {},
-    madeShape = old and old.madeShape or {}, shown = old and old.shown or 0, forestId = old and old.forestId or nil,
+    madeShape = madeShape or old and old.madeShape or {}, shown = old and old.shown or 0, forestId = old and old.forestId or nil,
     variant = M.tileVariant(key), cx = (tonumber(tx) or 0) * 256 + 128, cy = (tonumber(ty) or 0) * 256 + 128, drop = false }
   if geo then
     -- (its items as made so far stay where they were made: madePl, the Forest's move since in t.moved)
@@ -1503,6 +1681,7 @@ local function addTile(anchorId, tileKey, flat, stride, groups, geo, count, nzSp
   if not t.geo and anchorId ~= retireAnchor then retirePending = true end
   setTile(key, t)
   dirty = true
+  M._bandTileCame()
   if M.onKeepupTile then M.onKeepupTile(key, t) end       -- (keepup.lua: a debug recorder, off unless a tool starts it)
 end
 
@@ -1740,9 +1919,16 @@ local bandCaps = {}
 -- (the caps as pairs() gave them last time, unsorted: the same values in the same order make the same sorted list, so
 -- a pass whose caps did not change skips the sort: tq549, a sort with a comparator every pass for nothing)
 local bandSeen, bandSeenN = {}, -1
+-- BAND_OWN: a tile's band counts only the caps of the groups it holds. Without it every cap of the catalogue counts
+-- (442 groups, 26 distances): each near tile walks the whole list each pass, and a tile that passes any of the 26 is
+-- looked at row by row although no row of it can change. false: as before.
+M.BAND_OWN = false
+local bandVer, bandCheck, bandAge = 0, true, 0     -- (bumped when a cap changed; a check is due; passes since the last)
+M.BAND_CHECK_PASSES = 60    -- (BAND_OWN: the caps compared again after this many passes, or when a tile came)
 local function capDesc(a, b) return a > b end
 local function bandSort(n, same)
   if same and n == bandSeenN then return end
+  bandVer = bandVer + 1
   for i = n + 1, #bandSeen do bandSeen[i] = nil end
   bandSeenN = n
   for i = 1, n do bandCaps[i] = bandSeen[i] end
@@ -1769,6 +1955,13 @@ M._bandCapsScaled = function()
   end
   bandSort(n, same)
 end
+-- (M.update, each pass) With BAND_OWN the list itself is not read: only whether a cap changed.
+function M._bandPass()
+  if M.BAND_OWN and not bandCheck and bandAge < M.BAND_CHECK_PASSES then bandAge = bandAge + 1; return end
+  bandCheck, bandAge = false, 0
+  bandCapsUpdate()
+end
+function M._bandTileCame() bandCheck = true end
 -- (tests: the band function in use, and its list made now)
 function M.bandCapsFn() return bandCapsUpdate end
 function M.bandCapsNow()
@@ -1798,11 +1991,59 @@ function M.setPropDistance(level)
   M.capsNow, M.propDistance = caps, level
   bandCapsUpdate = level == 'normal' and M._bandCapsBase or M._bandCapsScaled
   bandCapsUpdate()
+  bandVer = bandVer + 1       -- (the same values may belong to other groups now)
   for _, t in pairs(tiles) do t.maxCap = M.tileMaxCap(t) end
   M.refresh()
   return true
 end
-groupBand = function(t, d)
+-- (BAND_OWN) The caps of the groups tile t has rows of, largest first, each distance once; t.present: those groups.
+local function ownCaps(t)
+  local names, f, s = t.groups or GROUPS, t.f, t.s
+  local present = t.present
+  if not present then
+    present = {}
+    local seen, left = {}, #names
+    for i = 1, t.n or 0 do
+      local g = names[f[(i - 1) * s + F_GROUP] + 1]
+      if g and not seen[g] then
+        seen[g], present[#present + 1], left = true, g, left - 1
+        if left <= 0 then break end
+      end
+    end
+    t.present = present
+  end
+  local caps, out, has = M.capsNow, {}, {}
+  t.barrierRows = false
+  for i = 1, #present do
+    local g = present[i]
+    local c = caps[g] or (clifftalus.enabled and clifftalus.isGroup(g) and clifftalus.MAX_DISTANCE_M) or nil
+    if c and not has[c] then has[c] = true; out[#out + 1] = c end
+    if M.isBarrier(g) then t.barrierRows = true end
+  end
+  table.sort(out, capDesc)
+  t.ownCaps, t.ownVer, t.ownCliff = out, bandVer, clifftalus.enabled
+  return out
+end
+-- What of the distances (capD: the caps', dist: the tile's) a row of tile t can change by: its groups' caps, the far
+-- clumps' side and, with guard rails, the TILE_CAP step. A change of want, near and the hiders re-runs the rows apart.
+local function ownBand(t, capD, dist)
+  local caps = t.ownCaps
+  if not caps or t.ownVer ~= bandVer or t.ownCliff ~= clifftalus.enabled then caps = ownCaps(t) end
+  local k = 0
+  for i = 1, #caps do
+    if capD > caps[i] then break end
+    k = k + 1
+  end
+  k = k * 32 + (dist > M.CLUMP_M and 16 or 0)
+  if t.barrierRows then
+    local tc = M.TILE_CAP
+    for i = 1, #tc do if dist <= tc[i][1] then k = k + i; break end end
+  end
+  return -1 - k         -- (never equal to a band of the other rule: a switch turned over looks at every tile once)
+end
+M._ownBand = ownBand    -- (tests)
+groupBand = function(t, d, dist)
+  if M.BAND_OWN then return ownBand(t, d, dist or d) end
   if bandCaps[1] == nil then bandCapsUpdate() end
   local k = d > M.CLUMP_M and 0.5 or 0      -- (the far clumps' side: caps are whole metres)
   for i = 1, #bandCaps do
@@ -2170,7 +2411,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
   if fill == nil then fill = frameMs ~= nil and frameMs >= M.LOADING_FRAME_MS end
   newShapeCap = frameMs == nil and math.huge or (fill and M.NEW_SHAPES_FILL or M.NEW_SHAPES_PER_FRAME)
   releaseGhosts(anchorId, player)
-  bandCapsUpdate()
+  M._bandPass()
   -- Most passes have no tiles to retire. Preserve the reverse drain order when work is pending.
   if retirePending or retireAnchor ~= anchorId then
     retirePending, retireAnchor = false, anchorId
@@ -2199,11 +2440,13 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
           if f then f:setPosRot(0, 0, 0, 0, 0, 0, 1) end
           t.flush, t.moved, t.madePl, t.madeYaw = nil, nil, t.pl, nil
           t.shown, t.band, t.near, t.pending, t.scan, t.farScan = 0, nil, nil, true, nil, nil
+          M._keepEnd(t)
           M.geoFlushed = M.geoFlushed + 1
           dirty = true
           if stale then retirePending = true end
         else
           releaseForest(t)
+          M._keepEnd(t)
           setTile(key, nil)
         end
       end
@@ -2319,7 +2562,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
       if leadM > 0 and t.furn and (t.cx - player.x) * lhx + (t.cy - player.y) * lhy > -(t.half or 128) then
         capD = math.max(0, dist - leadM)
       end
-      local band = groupBand(t, capD)
+      local band = groupBand(t, capD, dist)
       local nearD = dCar <= reachR or (t.near and dCar <= reachR + M.SOLID_HYST_M)
       local isBehind = nearD and behind(t)
       -- (a tile within SOLID_M kept from solid only by BEHIND: its items made solid again are all sent with a box,
@@ -2331,6 +2574,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
       local mine = nearD and not isBehind
       local focusNear = nearFocus(t)
       local near = mine or focusNear or false
+      if M.KEEP_SOLID or t.keep then M._keepSolid(t, near, dCar) end
       t.byFocus = (near and not mine) or nil      -- (solid for another player's car only: every item sent with a box)
       -- REACH: the car's own near tiles pick their solid items by distance (t.reach: the car, the radius and the
       -- heading their last pass used); every item of a tile near another player's car stays solid
@@ -2446,6 +2690,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
       rowsScanned = rowsScanned + math.max(0, t.n - from + 1)
       local skipped = nil
       local far = dist > M.CLUMP_M
+      local keepS = t.keep and not near       -- (KEEP_SOLID: what is solid stays so)
       local rowCap, groupIndex, g, capped, isGuardrail, farOnly, isCliff, known, noCollide, isTree
       for i = from, t.n do
         if (i - from) % CHECK_ROWS == CHECK_ROWS - 1 and elapsed() > limit then
@@ -2528,6 +2773,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
           end
         end
         local solid = near and not noCollide
+        if keepS and t.solid[i] == true then solid = true end
         if solid and rOn2 and r < want then
           local x, y = f[b + F_X], f[b + F_Y]
           if rpl then x, y = geotile.apply(rpl, x, y, f[b + F_Z]) end
@@ -2575,8 +2821,8 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
                   if x > cb[3] then cb[3] = x end
                   if y > cb[4] then cb[4] = y end
                 end
-              elseif t.made[i] and x and t.reach then
-                -- (REACH: due once the car is within roads.hardReach of it, if no rebuild came before: a rebuild
+              elseif t.made[i] and x and (t.reach or M.LATE_POINTS) then
+                -- (REACH, LATE_POINTS: due once the car is within roads.hardReach of it, if no rebuild came before: a rebuild
                 -- without a deadline may wait ROLL_DEFER_S while the car rolls, longer than the 200 m take)
                 lateMade = lateMade or {}
                 lateMade[#lateMade + 1] = x
@@ -2615,7 +2861,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
       local mc = t.maxCap or 0
       if mc > R then R = mc end
       if t.furn then R = R + M.PROP_LEAD_MAX_M end
-      t.farScan = (dist > R + 512) and not near or nil
+      t.farScan = (dist > R + 512) and not near and not t.keep or nil
       if skipped then t.pending = true; t.scan = { from = skipped, want = want, band = band, near = near }; dirty = true end
     end
     ::nexttile::
@@ -2634,6 +2880,8 @@ function M.passNew() return newShapes + newForests end
 
 -- Disconnect, a new server session, mod unload: every item removed.
 function M.clear()
+  M._bandTileCame()
+  M.keptSolid = 0
   for _, t in pairs(tiles) do
     local f = t.forestId and scenetree.findObjectById(t.forestId)
     local fd = f and f:getData()
@@ -2654,6 +2902,7 @@ end
 
 -- Level end: the level deletes its objects itself.
 function M.reset()
+  M.keptSolid = 0
   tiles, tileList, tileAt, types, ready, pool, forestCount, pop = {}, {}, {}, {}, false, {}, 0, {}
   basePop, warmForestId = {}, nil
   everMade, everN, savedN = {}, 0, 0

@@ -53,6 +53,7 @@ from PIL import Image
 
 import cache as cachemod
 import demledger
+import demstore
 import dsmground
 import fast
 import dmath
@@ -1753,8 +1754,16 @@ class Dem:
         if MIRROR_MB <= 0:
             return None
         path = self._mirror_path(key)
+        shared = demstore.ON and MIRROR_ZSTD        # (BNGE_SHARED_DEM: one mapped copy for every process)
+        if shared:
+            a = demstore.load(*self._shared_at(path), MIRROR_MAX_AGE_S)
+            if a is not None:
+                if not readback:
+                    self._count("dem:shared")
+                return a
         try:
-            if time.time() - os.path.getmtime(path) > MIRROR_MAX_AGE_S:
+            made = os.path.getmtime(path)
+            if time.time() - made > MIRROR_MAX_AGE_S:
                 return None
             if MIRROR_ZSTD:             # (packed: this process's own array, not a shared mapping)
                 with open(path, "rb") as fh:
@@ -1767,7 +1776,16 @@ class Dem:
             return None
         if not readback:
             self._count("dem:mirror")
+        if shared:
+            got = demstore.publish(*self._shared_at(path), a, made)
+            return a if got is None else got
         return a
+
+    def _shared_at(self, path):
+        """demstore's (folder, ident) of the tile whose packed mirror file is path: everything that decides its values
+        is in that path."""
+        return (os.path.join(self.cache_dir, demstore.SUBDIR),
+                os.path.relpath(path, os.path.join(self.cache_dir, "decoded")).replace(os.sep, "/"))
 
     def _mirror_put(self, key, a):
         """a written to the mirror and read back from it (shared by the processes), or None when it cannot be."""
@@ -1804,7 +1822,9 @@ class Dem:
         if prune and multiprocessing.current_process().name == "MainProcess":
             threading.Thread(target=self._mirror_prune, daemon=True, name="dem-mirror-prune").start()
         if MIRROR_ZSTD:                 # (its own array either way: not read back)
-            return np.ascontiguousarray(a, np.float32)
+            a = np.ascontiguousarray(a, np.float32)
+            got = demstore.publish(*self._shared_at(path), a, time.time()) if demstore.ON else None
+            return a if got is None else got
         return self._mirror_get(key, readback=True)
 
     # (a process's first write prunes: the count of a session's own writes alone never reached the threshold when

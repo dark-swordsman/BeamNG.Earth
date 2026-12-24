@@ -2976,6 +2976,13 @@ def _tile_seat(aid, lat, lon, zoom, tile, q):
     return _seat_for(frame, cell_fn, tunnels, pre.elev, box, q)
 
 
+# BNGE_SKIN_KEY_SHOWN=1 (fork experiment, off): a skin drawn with another road state than its tile's own (roads_geo's
+# display_snow) is looked up under the key of the state it is drawn with, which names every level the skin reads
+# (snowroad.skin_key); one drawn for want of any state (no weather: the bare road's) is also kept there. Off: neither,
+# so with the weather's host away every tile's skin is built again at each of the short tile's retries (3, 6, 12 .. s).
+SKIN_KEY_SHOWN = os.environ.get("BNGE_SKIN_KEY_SHOWN", "").strip().lower() in ("1", "on", "true", "yes")
+
+
 def _skin_key(ckey, lat, lon, zoom, sidewalks, lift, q, wear=None, seat=None):
     """The revisit key of an anchor's skin of the geotile whose content has key ckey (_geo_skin); winter's roads
     (snowroad.skin_key of the wear's "snow": nothing without it) last."""
@@ -3312,12 +3319,12 @@ def _clip_mesh(mesh, origin, quad):
     return P2[used], remap[T2], UV2[used], mats, np.asarray(M)[src]
 
 
-def _geo_skin(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, lift, q, content, ckey=None, wear=None, input_dir=None):
+def _geo_skin(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, lift, q, content, ckey=None, wear=None, input_dir=None, keep_new=True):
     """_geo_skin_build, kept in the revisit cache (kind "rskin", since 2026-11-13: keyed by its content's key ckey, the
     anchor and the skin's own settings; teleport anchors are snapped, so a place visited again asks for the same
     skins): a revisit no longer drapes every tile again, and an older generation's skin is shown with the content and
     block of that generation (revisit.stale). Its info has "h": the digest of its files (the server sends a skin
-    again only when it changed)."""
+    again only when it changed). keep_new: False reads the cache and keeps nothing (a passing state, SKIN_KEY_SHOWN)."""
     import hashlib
     import json
     import geotiles
@@ -3371,7 +3378,7 @@ def _geo_skin(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, lift, q,
                 dg.update(n_.encode() + b"\0" + blobs[n_])
             res[1]["h"] = dg.hexdigest()[:16]
             keep, until = f0.kept_until()
-            if use_cache and keep and (seat is None or seat.cacheable):
+            if use_cache and keep_new and keep and (seat is None or seat.cacheable):
                 revisit.store(_s.cache_dir, "rskin", k, blobs, {"h": res[1]["h"]}, until=until)
         except pools.Abandoned:
             raise
@@ -4052,15 +4059,21 @@ def roads_geo(aid, lat, lon, zoom, gx, gy, gzoom, out_dir, vfs_dir, sidewalks, l
                                     models_dir=os.path.dirname(out_dir), de_junctions=de_junctions, towns_on=towns_on,
                                     wear=wear)
             import revisit
-            skin_wear = wear
+            skin_wear, skin_kw = wear, {}
             if isolated and "display_snow" in wear:
                 # An intermediate presentation never enters the persistent cache.
                 if revisit.stale_only():
                     raise revisit.StaleMiss("rskin")
-                skin_wear, ckey = dict(wear, snow=wear["display_snow"]), None
+                skin_wear = dict(wear, snow=wear["display_snow"])
+                if SKIN_KEY_SHOWN:      # (the key follows skin_wear; an eased step between two states is not kept)
+                    skin_kw["keep_new"] = wear.get("road_state_complete") is False and not wear["display_snow"]
+                else:
+                    ckey = None
             out["skin"] = _geo_skin(aid, lat, lon, zoom, gx, gy, private, vfs_dir, sidewalks, lift, q, build_content,
-                                    ckey, skin_wear, input_dir=out_dir)
+                                    ckey, skin_wear, input_dir=out_dir, **skin_kw)
             if out["skin"] is not None and isolated and wear.get("road_state_complete") is False:
+                if out["skin"][1].get("complete") is not False:
+                    out["skin_waits"] = "road_state"    # (whole but for the road state: GeoTracker._state_hold)
                 out["skin"][1]["complete"] = False
             out["stages"]["skin"] = last_tile_stages()
         t2, c2 = time.perf_counter(), time.process_time()
@@ -5576,7 +5589,8 @@ def far_paint(lat, lon, x0, y0, size, rgb, pads):
 # --- CPU accounting ---------------------------------------------------------------------------------------------------
 # Each job's CPU seconds by kind, logged by the process every CPU_LOG_S at debug level ("worker <pid> cpu: ..."), so a
 # recorded session says which pool (road tiles, far buildings, far geometry, terrain blocks) the server's CPU went to.
-CPU_LOG_S = 30.0
+JOB_CPU = os.environ.get("BNGE_JOB_CPU", "").strip().lower() in ("1", "on", "true", "yes")
+CPU_LOG_S = 10.0 if JOB_CPU else 30.0
 _cpu = {}
 _cpu_logged = [time.monotonic()]
 
@@ -5610,11 +5624,14 @@ def _log_cpu():
         # (measuring the decoded DEM mirror: its tiles written here vs the decodes it saved here)
         st = getattr(_s.dem, "stats", {}) or {}
         log.info("worker %d dem: %s", os.getpid(), {k: v for k, v in st.items() if k.startswith("dem:")})
-    log.debug("worker %d cpu: %s%s", os.getpid(),
-              ", ".join(f"{k} {v[0]} jobs {v[1]:.1f} s" for k, v in sorted(_cpu.items())),
-              "; shared road plans " + ", ".join(f"{k} {sum(st[k] for st in shared):.0f}"
-                                                 for k in ("read", "written", "waited", "wait_s"))
-              if shared else "")
+    say = log.info if JOB_CPU else log.debug
+    say("worker %d cpu: %s%s%s", os.getpid(),
+        ", ".join(f"{k} {v[0]} jobs {v[1]:.1f} s" for k, v in sorted(_cpu.items())),
+        "; shared road plans " + ", ".join(f"{k} {sum(st[k] for st in shared):.0f}"
+                                           for k in ("read", "written", "waited", "wait_s"))
+        if shared else "",
+        f"; process {time.process_time():.1f} s, road skins {_geo_stats['skins']} built {_geo_stats['skin_hits']} found, "
+        f"contents {_geo_stats['content_built']} built {_geo_stats['content_hits']} found" if JOB_CPU else "")
 
 
 build = _accounted(build)
@@ -5629,6 +5646,13 @@ far_tile = _accounted(far_tile)
 far_paint = _accounted(far_paint)
 base_photo = _accounted(base_photo)
 navgraph = _accounted(navgraph)
+# BNGE_JOB_CPU=1 (diagnostic, off): the lines at info level, every CPU_LOG_S, with the process's whole CPU, and the jobs
+# the accounting left out: the road geotiles, the trees and the photo's road surfaces, most of the road processes' work.
+if JOB_CPU:
+    roads_geo = _accounted(roads_geo)
+    veg_geo = _accounted(veg_geo)
+    veg_geo_many = _accounted(veg_geo_many)
+    roadsurf_area = _accounted(roadsurf_area)
 
 
 # (BNE_ROADSHAPE=profile, P3b, or BNE_ROADSYS=heights, M2: the plans' second stage pinned from this process's bridge

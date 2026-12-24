@@ -2517,6 +2517,7 @@ _ACCEPT = [
     (f"{_B}/77/attr.class.npy", F, "MEMBER", "MIRROR"), (f"{_B}/77/en-local_2.npy", F, "MEMBER", "MIRROR"),
     (f"{_B}/77.dec/roads.zst", F, "MEMBER", "DEC"), (f"{_B}/77.dec/ok", F, "MEMBER", "DEC"),
     (f"{_B}/77.lanes/ok", F, "MEMBER", "LANES"), (f"{_B}/77.1.2.3.old/ok", F, "MEMBER", "MIRROR"),
+    (f"{_B}/77.dec/roads.bin", F, "MEMBER", "DEC"),
     (f"{_B}/77.dec.1.2.3.old/roads.zst", F, "MEMBER", "DEC"),
 ]
 _REJECT = [
@@ -2533,7 +2534,7 @@ _REJECT = [
     (f"{_V}/overture/2026-11-18.0/buildings/14/1/2.dec", D), (f"{_V}/overture/2026-11-18.0/buildings/14/1/2.lanes", D),
     (f"{_B}/77.foo", D), (f"{_B}/77.dec.lanes", D), (f"{_B}/77", F), (f"{_B}/77.1.2.3.old", F),
     (f"{_B}/77/sub", D), (f"{_B}/77/ok", D), (f"{_B}/77.dec/pack.bin", F), (f"{_B}/77.lanes/roads.zst", F),
-    (f"{_B}/77.lanes/pack.bin", F), (f"{_B}/77/roads.zst", F), (f"{_B}/77/pack.bin.bak", F), (f"{_B}/77/OK.txt", F),
+    (f"{_B}/77.lanes/pack.bin", F), (f"{_B}/77/roads.zst", F), (f"{_B}/77/roads.bin", F), (f"{_B}/77/pack.bin.bak", F), (f"{_B}/77/OK.txt", F),
     (f"{_B}/77/.npy", F), (f"{_B}/77/x.npy.keep", F), (f"{_B}/77/inner.1.2.3.old", D), (f"{_B}/77.0.2.3.old", D),
     (f"{_B}/77.1.2.3.old/x", F), (f"{_B}/77.1.2.3.old/originals", D), (f"{_B}/77.1.2.3.tmp/ok", F),
     (f"{_B}/77/ok/x", F), (f"{_B}/77/sub/ok", F), (f"{_B}/" + "1" * 256, D), (f"{_B}/77/" + "a" * 252 + ".npy", F),
@@ -2665,6 +2666,7 @@ class GrammarTableTest(unittest.TestCase):
             ("no ok", "MIRROR", {"pack.bin": "pack.bin"}, pack, (None, set())),
             ("unreadable ok", "MIRROR", m, None, ("ok", None)),
             ("dec", "DEC", {"ok": "ok", "roads.zst": "roads.zst"}, b"k\n{}", ("ok", {"roads.zst"})),
+            ("dec, mapped", "DEC", {"ok": "ok", "roads.bin": "roads.bin"}, b"k\n{}", ("ok", {"roads.bin"})),
             ("dec without blob", "DEC", {"ok": "ok"}, b"k\n{}", ("ok", set())),
             ("lanes", "LANES", {"ok": "ok"}, b"k\n{}", ("ok", set())),
             ("listed forms", "MIRROR", {"ok": "OK", "pack.bin": "Pack.bin"}, pack, ("OK", {"Pack.bin"})),
@@ -2680,7 +2682,7 @@ class GrammarTableTest(unittest.TestCase):
 # never calling mapdata's grammar: what a pruner may unlink in a tree, and what its walk counts.
 _O_REL = r"20[2-9]\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\.\d{1,2}"
 _O_NPY = r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}\.npy"
-_O_NAMES = {"MIRROR": {"ok", "pack.bin"}, "DEC": {"ok", "roads.zst"}, "LANES": {"ok"}}
+_O_NAMES = {"MIRROR": {"ok", "pack.bin"}, "DEC": {"ok", "roads.zst", "roads.bin"}, "LANES": {"ok"}}
 
 
 def _o_unit(rel):
@@ -2739,7 +2741,7 @@ def _oracle(top, now):
             out[dp] = (tag, set(), 0, True)
             continue
         size = lambda n: reg[n].st_size if n in reg else 0      # noqa: E731
-        counted = size("ok") + (size("roads.zst") if kind == "DEC" else 0)
+        counted = size("ok") + (size("roads.zst") + size("roads.bin") if kind == "DEC" else 0)
         if kind == "MIRROR":
             counted += size("pack.bin") if "pack.bin" in reg else sum(size(n) for n in npy)
         try:

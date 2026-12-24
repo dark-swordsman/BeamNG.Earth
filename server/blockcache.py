@@ -137,6 +137,16 @@ _ENV_IGNORED = frozenset({
     "BNGE_STACK_DUMP_S", "BNGE_NETLOG", "BNGE_NETSTATE", "BNGE_DEM_STATS", "BNGE_FACTS_LOG", "BNGE_SPECS_LOG", "BNGE_SPECS_KEEP_RULE", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
     "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS",
     "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT",
+    "BNGE_SEA_ONCE",
+    "BNGE_SEA_WINDOWS",
+    "BNGE_SKIN_STATE_HOLD",
+    "BNGE_ROADS_ONCE",
+    "BNGE_LANE_JOINTS",
+    "BNGE_LANE_ROWS",
+    "BNGE_MEMWATCH_LIGHT",
+    "BNGE_RIVER_CLEAR",
+    "BNGE_COVER_BOXES",
+    "BNGE_TUNNEL_SPOT",
     "BNGE_FARTRACE",
     "BNGE_SERVER_CORES", "BNGE_SERVER_CORE_CLASS", "BNGE_BUDGET", "BNGE_SHED_MB", "BNGE_DUCKDB_THREADS", "BNGE_DEM_MEM_TILES",
     "BNGE_MAPDATA_MB",
@@ -177,15 +187,18 @@ _ENV_IGNORED = frozenset({
     "BNGE_RAIL_BRIDGE_MEMO",     # (railways: level_bridge's answers kept, the same answers)
     "BNGE_RAIL_SHORT_JOB",     # (railprofile: a short window made once per build; that build stays short)
     "BNGE_VEG_ONCE",     # (vegetation: which process builds a tree cell, the same cells)
-    "BNGE_ZONES_NEAR",     # (grading: which points a tunnel's kernel is given, the same mask)
     "BNGE_GROUND_LAYER_MEMO",     # (genground: what a map layer's polygons and lines draw kept on it, the same ground)
     "BNGE_FAST_KERNELS",     # (the kernels' faster forms: the same bytes)
     "BNGE_FAST_PNG",     # (a block's PNGs through a quicker encoder: the same pixels)
     "BNGE_LOTS_AT_ONCE",     # (a layer's lots and photo rings worked out once: the same rings)
     "BNGE_FAR_SQ_ONCE",     # (genground: which far process renders a ground square, the same pixels)
     "BNGE_GORES_NEAR",     # (markings: which carriageways a ramp is measured against, the same gores)
+    "BNGE_SHARED_LAYERS",   # (roadlayercache: finished roads layers mapped from one file, the same layers)
+    "BNGE_SHARED_DEM",      # (demstore: decoded elevation tiles mapped from one file, the same values)
     "BNGE_ROADS_AHEAD",     # (earthd: when the AI road graph and the signs start, never what they make)
     "BNGE_PIN_HOLD_DAYS",   # (pagesdata: when a newer weekly build is taken; the builds a run uses are in the keys)
+    "BNGE_SKIN_KEY_SHOWN",  # (blockworker: when a road skin is found again; its key names what it shows)
+    "BNGE_JOB_CPU",         # (blockworker: log lines)
     "BNGE_KEY_WHY",         # (keywhy.py: a log line and a note of its own beside the caches)
     "BNGE_STALE_ANY_SWITCHES",
     # (tq384 stage 0's opt-in job trace and its run id: records only, jobtrace.py; through BNGE_SERVER_ENV too, env_key)

@@ -810,20 +810,34 @@ local function behindTile(p, t, extra)
   return M.behindBy(p, dir, t.cx, t.cy, M.TILE_M * 0.5) >= M.BEHIND_M + (((extra or 0) > 0) and M.BEHIND_HYST_M or 0)
 end
 
--- Is tile t's centre within the collision radius of the player? (no car or no centre: yes)
-function M.collideNear(t, extra)
+-- (switch, off by default: docs/research/mod-cpu-01-frame-work.md) updateCollideRange asks the engine for the car once
+-- a poll and hands its position to every collideNear. Without it every call asks for the car and its position twice.
+M.CAR_ONCE = false
+
+-- Is tile t's centre within the collision radius of the player? (no car or no centre: yes) at: the car's position,
+-- when the caller has just read it (CAR_ONCE).
+function M.collideNear(t, extra, at)
   if not t or not t.cx then return true end
-  local veh = getPlayerVehicle and getPlayerVehicle(0)
-  if not veh then return true end
-  local p = veh:getPosition()
+  local p = at
+  if not p then
+    local veh = getPlayerVehicle and getPlayerVehicle(0)
+    if not veh then return true end
+    p = veh:getPosition()
+  end
   local r = M.radiusToward(p, t.cx, t.cy, lastRadius, lastDir)
   local bdir = (M.AHEAD_LEAD_S or 0) > 0 and M.behindDir()
   if bdir then
     local ahead = math.min(M.AHEAD_MAX_M, lastSpeed * M.AHEAD_LEAD_S)
     if ahead > r then r = math.max(r, M.radiusToward(p, t.cx, t.cy, ahead, bdir)) end
   end
-  if not behindTile(p, t, extra) and M.nearPlayer(vec3(t.cx, t.cy, 0), r + (extra or 0) + M.TILE_M * 0.71) then
-    return true
+  if not behindTile(p, t, extra) then
+    local reach = r + (extra or 0) + M.TILE_M * 0.71
+    if at then
+      local dx, dy = t.cx - at.x, t.cy - at.y
+      if dx * dx + dy * dy <= reach * reach then return true end
+    elseif M.nearPlayer(vec3(t.cx, t.cy, 0), reach) then
+      return true
+    end
   end
   -- or near another vehicle's collision island (collisionfoci.lua: other players' cars, traffic)
   return #foci > 0 and collisionfoci.near(foci, t.cx, t.cy, (extra or 0) + M.TILE_M * 0.71) or false
@@ -852,8 +866,9 @@ local function updateCollideRange()
   local veh = getPlayerVehicle and getPlayerVehicle(0)
   local v = veh and veh.getVelocity and veh:getVelocity()
   local sp = v and math.sqrt(v.x * v.x + v.y * v.y) or 0
+  local at = M.CAR_ONCE and veh and veh:getPosition() or nil
   if veh and v then
-    local pos = veh:getPosition()
+    local pos = at or veh:getPosition()
     M.behindStep(behindState, pos.x, pos.y, v.x, v.y, dtMs, holdActive)
   else behindState.dir, behindState.slowMs, behindState.x = nil, 0, nil end
   lastRadius = M.collideRadius(sp)
@@ -865,22 +880,22 @@ local function updateCollideRange()
     for _, q in ipairs(parked) do
       local t = tiles[q.key]
       if t then
-        if M.collideNear(t) then walkQ[#walkQ + 1] = q else keep[#keep + 1] = q end
+        if M.collideNear(t, nil, at) then walkQ[#walkQ + 1] = q else keep[#keep + 1] = q end
       end
     end
     parked = keep
   end
   for sq, d in pairs(dirtyAt) do      -- other modules' deferred spots (markCollisionDirty with a position)
     if reloads >= d[1] then dirtyAt[sq] = nil
-    elseif M.collideNear({ cx = d[2], cy = d[3] }, M.TILE_M) then dirtyAt[sq] = nil; markDirty('spot') end
+    elseif M.collideNear({ cx = d[2], cy = d[3] }, M.TILE_M, at) then dirtyAt[sq] = nil; markDirty('spot') end
   end
   local dropped = nil       -- ids of colliders dropped here (BEHIND / UNCOLLIDE_M): none of them is due any more
   for key, t in pairs(tiles) do
     if t.colDirty then      -- deferred collider dirt (markTileCollider): solid after any rebuild, promoted near
       if reloads >= t.colDirty then t.colDirty = nil
-      elseif M.collideNear(t, M.TILE_M) then t.colDirty = nil; markDirty('tileNear') end
+      elseif M.collideNear(t, M.TILE_M, at) then t.colDirty = nil; markDirty('tileNear') end
     end
-    if t.cq and not M.collideNear(t, M.UNCOLLIDE_M) then
+    if t.cq and not M.collideNear(t, M.UNCOLLIDE_M, at) then
       for what, q in pairs(t.cq) do
         if t[what] then
           farDeletes[t[what]] = true; dropped = dropped or {}; dropped[t[what]] = true
@@ -1177,6 +1192,26 @@ local function geoRows(key, t, data, replacing)
   end
 end
 
+-- (switch, off by default: docs/research/mod-cpu-01-frame-work.md) A geotile keeps of its message only what geoRows
+-- reads again at a rebase: not its guard rails, rock fragments and furniture rows (trees.lua has its own copy and moves
+-- it itself), of the furniture only the rows with a lamp. Without it the whole decoded message stays for the tile's life.
+M.TRIM_DATA = false
+-- What of a road geotile's message a rebase needs. Never changes data itself.
+function M.rebaseData(data)
+  local out = { park = data.park, speedTraps = data.speedTraps, fuel = data.fuel, wells = data.wells,
+    turbines = data.turbines, sound = data.sound }
+  local props = data.props
+  if type(props) == 'table' and type(props.items) == 'table' then
+    local items = {}
+    local lens = require('beamngEarth/nightlights').lensGroups(props.groups)
+    for _, r in ipairs(props.items) do
+      if type(r) == 'table' and lens[r[1]] then items[#items + 1] = r end
+    end
+    out.props = { items = items, groups = props.groups }
+  end
+  return out
+end
+
 -- Previous cached manifests may have merged several short hold boxes into a
 -- single piece on a slope. Use the original deck and its local heights.
 local function discardCoarsePieces(data)
@@ -1344,6 +1379,7 @@ function M.onGeoTile(msg, currentAnchor, a)
     end
   end
   geoRows(key, t, data)
+  if M.TRIM_DATA then t.data = M.rebaseData(data) end
   queueGeoParts(key, t, data)
   if M.onKeepupTile then M.onKeepupTile(t, false) end
   M.geoStats.tiles = M.geoStats.tiles + 1

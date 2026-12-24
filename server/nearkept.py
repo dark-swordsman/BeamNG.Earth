@@ -122,11 +122,11 @@ class HomeRanges:
     """A cell's features' level ranges from their home cells' copies: state per feature (0 not known, OWN: its home cell
     has no copy of it, the layer's own ranges stand; EMPTY; ROW: rows[i]), the home cells whose ranges stand on the lidar
     rule, and the home cells done."""
-    __slots__ = ("state", "rows", "rule", "done")
+    __slots__ = ("state", "rows", "rule", "cells_done")
 
     def __init__(self, n):
-        self.state, self.rows, self.rule, self.done = bytearray(n), {}, set(), set()
+        self.state, self.rows, self.rule, self.cells_done = bytearray(n), {}, set(), set()
 
     def size(self):
         return len(self.state) + 400 + sum(150 + 110 * len(r) for r in self.rows.values()) \
-            + 80 * (len(self.rule) + len(self.done))
+            + 80 * (len(self.rule) + len(self.cells_done))

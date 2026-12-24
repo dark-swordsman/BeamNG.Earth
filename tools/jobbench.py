@@ -97,6 +97,8 @@ def feed(h, v, pairs, seen):
         h.update(b"D%d" % len(v))
         for k, x in v.items():
             feed(h, k, pairs, seen)
+            if k == "stages":       # (a block build's own times, in seconds: never two runs alike)
+                continue
             feed(h, x, pairs, seen)
     elif isinstance(v, (list, tuple)):
         h.update(f"L{type(v).__name__}{len(v)}".encode())
@@ -331,6 +333,9 @@ def run(a):
         _name, proc, _paths = pick(a.capture, a.kind, a.proc)
         env = {**{k: v for k, v in os.environ.items() if not k.startswith(("BNGE_", "BNE_"))},
                **{k: remap(v, [(proc["initargs"][0], cache)]) for k, v in proc["env"].items() if k not in SKIP_ENV}}
+        builds = sorted(glob.glob(os.path.join(cache, "mapdata", "raw", "cip", "*", "*", "cells")))
+        if builds:      # (the map cells' build: the server asks the network for its name; the newest release's kept here)
+            env.setdefault("BNE_V2_CIP_BUILD", os.path.basename(os.path.dirname(builds[-1])))
         for kv in a.env:
             k, _, v = kv.partition("=")
             env[k] = v
@@ -440,7 +445,7 @@ def main():
     p = sub.add_parser("list")
     p.add_argument("capture")
     a = ap.parse_args()
-    if a.cmd in ("child", "list"):
+    if a.cmd in ("run", "child", "list"):
         sys.path.insert(0, os.path.join(os.path.abspath(getattr(a, "tree", os.path.dirname(HERE))), "server"))
     sys.exit({"run": run, "child": child, "compare": compare, "list": listing, "calls": calls}[a.cmd](a) or 0)
 

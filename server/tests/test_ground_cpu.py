@@ -193,16 +193,18 @@ class ShortWindowTest(unittest.TestCase):
 
 
 class ZonesNearTest(unittest.TestCase):
-    """BNGE_ZONES_NEAR: the mask of every point against every zone, and of each zone's near points alone, are one."""
+    """BNGE_COVER_BOXES (coverboxes.over): the mask of every point against every zone, and of each zone's near points alone, are one."""
 
     def both(self, e, n, zones, keep_in):
         import fast
-        import grading
+        import coverboxes
         e, n = np.asarray(e, np.float64), np.asarray(n, np.float64)
         old, new = np.zeros(len(e), bool), np.zeros(len(e), bool)
         for xy, hw in zones:
             fast._ef.over_tunnel(old, e, n, np.ascontiguousarray(xy[:, :2], np.float64), float(hw), keep_in)
-        grading._mark_zones(new, e, n, zones, keep_in)
+        got = coverboxes.over(zones, e, n, keep_in)
+        if got is not None:
+            new = got
         np.testing.assert_array_equal(old, new)
         return int(old.sum())
 

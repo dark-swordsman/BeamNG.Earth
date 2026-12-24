@@ -1,0 +1,142 @@
+# Index of every optimisation
+
+One line each: what it does, its switch, what it gained, its state, where to read more. Everything is **off by default** and has its own
+switch, so versions can be swapped, unless a line says otherwise. Longer list of the numbered changes:
+[flight-perf-changes.md](flight-perf-changes.md).
+
+**State:** `drive` = measured in whole runs, number of runs in brackets · `isolated` = same output and timing shown for the part alone · `built`
+= unit tests only, no gain measured · `no gain` / `worse` = tried, leave off · `design` = not built.
+Test PC: i7-7700K (4 cores, 8 threads), 31 GB. Drive: downtown Chicago. RAM is the peak of all server processes.
+
+**The totals so far, first visit (cold):**
+
+| Setup | Peak RAM | CPU | Runs |
+|---|---|---|---|
+| Original | 17.1 GB | 1,218 core-s | 3 |
+| All workers + our switches | 12.9 GB | 1,183 | 3 |
+| Few workers + our switches, no limit | 8.1-8.4 GB | 904-922 | 2 |
+| Original, 8 GB limit (does not hold) | 13.4 GB | 1,269 | 4 |
+| Few workers + our switches, 8 GB limit | 6.6-7.0 GB | 978 | 3 |
+
+Same scenery and same picture as the original once loaded; standing fps unchanged ([game-smooth-03](game-smooth-03-memory-setup-in-game.md)).
+
+## Server: number of workers and limits
+
+| Optimisation | Switch | Gain | State | More |
+|---|---|---|---|---|
+| Fewer worker processes (2 block, 2 road, 1 far, 1 late) | `BNGE_LAYOUT=...` or `fit` | the biggest one: ~35 % RAM, ~23 % CPU on top of the other switches | drive (2, few workers without a limit) | [02](server-ram-02-process-layout.md) |
+| Limit divided over processes and their caches | `BNGE_MEM_CAPS` | makes the 8 GB limit hold, with few workers | drive (3, together) | [06](server-ram-06-bounds.md) |
+| Cache sizes set by hand | `BNGE_MEM_CAP_MB` | part of 17.1 -> 12.9 GB | drive (3, together) | [06](server-ram-06-bounds.md) |
+| Far jobs start only when there is room | `BNGE_MEM_ADMIT` | part of the 8 GB setup | drive (3, together) | [06](server-ram-06-bounds.md) |
+| More caches dropped when over the limit | `BNGE_SHED_MORE` | part of the 8 GB setup | drive (3, together) | [06](server-ram-06-bounds.md) |
+| Late worker watched like the others | `BNGE_WATCH_LATE` | part of the 8 GB setup | drive (3, together) | [06](server-ram-06-bounds.md) |
+| Memory watch reads the cheap counters | `BNGE_MEMWATCH_LIGHT` | 16.65 -> 0.064 ms a reading | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Three road workers kept instead of two block workers | `BNGE_LAYOUT=fit-roads` | ground 20-27 s later | worse | [06](server-ram-06-bounds.md) |
+
+## Server: memory held
+
+| Optimisation | Switch | Gain | State | More |
+|---|---|---|---|---|
+| Dropped map layers really let go | `BNGE_MAP_RELEASE` | -0.8 GB | drive (3) | [01](server-ram-01-what-fills-it.md) |
+| Less of the cell archive kept | `BNGE_CIP_LEAN` | part of 17.1 -> 12.9 GB | drive (3, together) | [01](server-ram-01-what-fills-it.md) |
+| One copy of fixed tables for all workers | `BNGE_SHARED_TABLES` | part of 17.1 -> 12.9 GB | drive (3, together) | [01](server-ram-01-what-fills-it.md) |
+| Freed memory given back after a job | `BNGE_TRIM_JOB_S=2` | part of 17.1 -> 12.9 GB | drive (3, together) | [06](server-ram-06-bounds.md) |
+| Map text without padding | `BNGE_LAZY_TAGS` | map loads -55 %, trees ~26 s instead of ~80-240 s | drive (3) | [07](server-ram-07-sharing-road-layers.md) |
+| Elevation tiles shared by all workers | `BNGE_SHARED_DEM` | ~50-150 MB (estimate) | isolated | [09](server-ram-09-shared-store.md) |
+| Finished road layers shared by all workers | `BNGE_SHARED_LAYERS` | ~200-350 MB private memory (estimate) | isolated | [09](server-ram-09-shared-store.md) |
+| Remembered answers counted in the map cache's limit | `BNGE_MAP_COUNT_MEMOS` | none, +6 % CPU | no gain | [01](server-ram-01-what-fills-it.md) |
+| Shared arrays not counted in the map cache's limit | `BNGE_MAP_MAPPED_FREE` | not measured alone | built | [07](server-ram-07-sharing-road-layers.md) |
+| Freed blocks returned at once / trim more often | `BNGE_MMAP_KB`, `BNGE_TRIM_S` | not measured alone | built | [06](server-ram-06-bounds.md) |
+
+## Server: roads
+
+| Optimisation | Switch | Gain | State | More |
+|---|---|---|---|---|
+| Split road layers kept on disk like the others | `BNGE_ROADS_SPLIT_KEPT` | part of the best setups | drive (3, together) | [07](server-ram-07-sharing-road-layers.md) |
+| Only bus stations read from the places layer | `BNGE_PLACES_BUS` | part of the best setups | drive (3, together) | [07](server-ram-07-sharing-road-layers.md) |
+| Road specs kept when lidar is missing | `BNGE_SPECS_KEEP_RULE` | flight route -13 % CPU; car route none | drive (3) | [flight-perf-01](flight-perf-01-specs-on-ruled-layers.md) |
+| Road surface found again without weather | `BNGE_SKIN_KEY_SHOWN` | return visit without weather: road CPU 166 -> 46 s | drive (1) | [08](server-ram-08-warm-session.md) |
+| Road pieces before the traffic graph and signs | `BNGE_ROADS_AHEAD=nav,signs` | 8 GB setup: longest wait for the river bridge 41-44 -> 23-30 s, CPU 1,706 -> 1,590-1,614 core-s; the car still had to be set back | drive (2) | this line |
+| Neighbour cells' answers kept | `BNGE_NEAR_KEPT` | none | no gain (2) | [07](server-ram-07-sharing-road-layers.md) |
+| Traffic graph's bridge and tunnel solves kept on disk | | not known | design | [08](server-ram-08-warm-session.md) |
+| Road surfaces not rebuilt while the weather is missing | `BNGE_SKIN_STATE_HOLD` | 128 identical rebuilds, 42 of 1,675 core-s in one drive without weather | built | [cpu-03](server-cpu-03-shared-work.md) |
+| A road layer made by one process for all | `BNGE_ROADS_ONCE` | three processes at once, with the two below: 8-12 -> 3.5-3.9 s | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Neighbours' lane ends shared | `BNGE_LANE_JOINTS` | 56-61 -> 31-36 ms a cell in later processes | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Motorway lanes from the motorways' rows alone | `BNGE_LANE_ROWS` | 56-61 -> 41-50 ms a cell | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Teleport solves only the tunnels at the spot | `BNGE_TUNNEL_SPOT` | 11.7 s CPU -> 15 ms a teleport beside tunnels | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+
+## Server: terrain, photos, elevation
+
+| Optimisation | Switch | Gain | State | More |
+|---|---|---|---|---|
+| Plans wait up to 30 s for lidar, first ground does not | `BNGE_LIDAR_PLAN_WAIT=30` | 9,482 -> 765 core-s on a cold start; Manhattan's first ground 45 -> 7 s | drive (3) | [flight-perf-05](flight-perf-05-lidar-plan-wait.md) |
+| Runway smoother's matrix made once per shape | `BNGE_RUNWAY_DTD_MEMO` | far tiles -6 % CPU | drive (3) | [flight-perf-02](flight-perf-02-runway-dtd-memo.md) |
+| Same matrix written from its diagonals | `BNGE_RUNWAY_DTD_BAND` | airport start: first ground 18.3 -> 16.7 s | drive (3) | [flight-perf-08](flight-perf-08-runway-dtd-band.md) |
+| Tunnels under a ground question found by their boxes | `BNGE_COVER_BOXES` | 1 km block's ground 956-1,148 -> 114-121 ms (downtown) | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Lakes and rivers worked on in windows | `BNGE_SEA_WINDOWS` | 96 cells 10 -> 5 s | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| A water raster built by one process for all | `BNGE_SEA_ONCE` | four processes at once, with the line above: 31-34 -> 9 s | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Rivers' distance to roads kept per cell | `BNGE_RIVER_CLEAR` | 543-582 -> 72-82 ms per set-up | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+
+## Server: work saved between sessions
+
+| Optimisation | Switch | Gain | State | More |
+|---|---|---|---|---|
+| Ground heights that do not depend on which block asked | `BNGE_CHUNK_CELLS` | fixes steps of up to 5 cm; needed by the next line | drive (1), 28 of 28 blocks identical | [05](server-ram-05-block-keys.md) |
+| Saved ground found again after a restart | `BNGE_BLOCK_KEY_STABLE`, `BNGE_BLOCK_PADS_PAINTED` | second return visit 669 -> 602 core-s, first graded ground 33 -> 6 s | drive (1) | [05](server-ram-05-block-keys.md) |
+| Weekly map build taken once a month | `BNGE_PIN_HOLD_DAYS=30` | first return visit 1,152 -> 1,039 core-s | drive (1) | [05](server-ram-05-block-keys.md) |
+
+## In the game (mod)
+
+| Optimisation | Switch | Gain | State | More |
+|---|---|---|---|---|
+| New ground photo bound once, not per layer | `terrain.ONE_REBIND` | 77 -> 8 ms per photo | drive (3) | [flight-perf-06](flight-perf-06-one-photo-rebind.md) |
+| Water checked against near tunnels only | `waterguard.NEAR_ONLY` | with the line above: frames over 50 ms 13.0 -> 5.9 a minute | drive (3) | [flight-perf-07](flight-perf-07-water-near-bores.md) |
+| Unchanged road surfaces left alone | `roads.KEEP_SAME_SKIN` | 25 % fewer rebuilds, no smoother | no gain | [game-smooth-03](game-smooth-03-memory-setup-in-game.md) |
+| Bridge collision asked for earlier | `roads.AHEAD_LEAD_S` | none proven | no gain | [game-smooth-02](game-smooth-02-bridge-and-resends.md) |
+| Terrain refresh held while driving | `refreshhold.ON` | held 0-1 times | no gain | [game-smooth-01](game-smooth-01-whats-left.md) |
+| Solid trees and furniture stay solid behind the car | `trees.KEEP_SOLID` | items made -18 to -24 % on a route | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Resent tile: only changed trees and furniture made again; fixes missing and doubled items | `trees.MATCH_RESEND` | nothing made for an identical resend | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Deadline for items made solid far ahead (a safety fix, needed when rebuilds get rarer) | `trees.LATE_POINTS` | none; may add rebuilds | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| No garbage when choosing each tree's shape | `trees.LEAN_ITEMS` | 404 -> 0 bytes, 356 -> ~80 ns an item | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Tiles looked at again only for distances that matter to them | `trees.BAND_OWN` | rows looked at -66 %, time within noise | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Collider check reads the car once | `roads.CAR_ONCE` | engine calls 53 -> 1.4 a frame | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Road tiles keep only what is needed later | `roads.TRIM_DATA` | memory not measured | built | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Longer wait between rebuilds while driving | `roads.ROLL_DEFER_S` = 60-90 | rebuilds halved in the bench, but the car reaches items that are not solid | worse | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+
+**One change has no switch:** the server's road surface message carries a digest of its content, which `KEEP_SAME_SKIN` reads.
+
+## Cost by feature: what a player could switch off
+
+For players who would trade quality for speed. CPU of one traced first-visit drive (cold downtown Chicago in the game, 1 run, 8 GB
+setup), so rough. "Own switch" was checked in the server's options (`server/earthargs.py`) only, not in the in-game menu.
+
+| Feature | CPU | Own switch today | What is lost |
+|---|---|---|---|
+| Traffic road graph | 160 s | `--traffic` | Where AI cars can drive |
+| Highway signs | 86 s | none found | Signs |
+| Trees | at least 18 s | `--trees` | Trees |
+| Railways | not known; may be large in ground planning | none found | Tracks and the ground shaped for them |
+| Distant scenery | about 210 s | `--far-radius` (distance) | View distance |
+| Buildings | inside the road tiles' 302 s, not split out | `--buildings` | Buildings |
+
+Other options that exist: `--roads`, `--sidewalks`, `--airports`, `--sea`, `--gas-stations`, `--grading`, `--surface`.
+
+**Plan (design, not built):**
+
+1. Make a feature cheaper first; that helps everyone. A toggle is for what still costs a lot after that.
+2. Off means the work is not done, not only hidden. Railways also shape the ground and bridges, so the setting must be in the cache keys:
+   saved ground is kept apart for on and off.
+3. Presets (Full, Balanced, Light) with the single toggles under them. Defaults stay as they are.
+4. The measured cost shown beside each toggle.
+
+To measure: each feature off against on, CPU, RAM and frame time, first visit and return visit.
+
+## Diagnostics (change nothing)
+
+`BNGE_CACHE_LOG_S`, `BNGE_MAP_STATS`, `BNGE_KEY_WHY`, `BNGE_NAV_STATS`, `BNGE_BLOCK_VERIFY`, `BNGE_JOB_CPU`, `BNGE_JOB_CAPTURE` (with
+`tools/jobbench.py`: real worker jobs and single functions recorded once, run again alone, output compared).
+
+## Not covered by any test yet
+
+- A whole-server suite run with everything together, other cities than Chicago with these switches, Windows, 16 threads, long drives.
+- "Together" above means the switch was only measured in a set, never alone.
