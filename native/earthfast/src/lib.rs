@@ -219,6 +219,7 @@ mod bc1fast;
 mod l0roads;
 mod groundphoto;
 mod fastk;
+mod fastpng;
 mod genground;
 mod ggshapes;
 mod ggshade;
@@ -7457,6 +7458,8 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // colour from Sentinel-2 and the map's regions instead of a 1 m aerial photo; server/genground.py)
     genground::register(m)?;
     m.add_function(wrap_pyfunction!(fastk::set_fast_kernels, m)?)?;
+    m.add_function(wrap_pyfunction!(fastpng::png_grey16, m)?)?;
+    m.add_function(wrap_pyfunction!(fastpng::png_mask, m)?)?;
     host::register(m)?;
     netfetch::register(m)?;
     // 307: gen_ground(..., gr, gc): its sampling lattices on the global texel grid, the caller's square with a halo

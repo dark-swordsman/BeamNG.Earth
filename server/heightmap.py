@@ -317,6 +317,10 @@ def write_png(path, u, q=Q_DEFAULT):
     q, z_base, max_height = block_params(float(u.min()), float(u.max()), q)
     fast.require(564, "terrain height quantization")
     qgrid = fast._ef.block_quantize(np.asarray(u, np.float64), q, z_base)
+    if fast.FAST_PNG:
+        with staging.staged_write(path) as tmp, open(tmp, "wb") as f:
+            f.write(fast._ef.png_grey16(qgrid[::-1]))
+        return q, z_base, max_height, qgrid
     img = Image.fromarray(np.ascontiguousarray(qgrid[::-1]))   # flip: row 0 = north (max gy)
     # Deflate level 1: 1.2 MB in 29 ms here, level 0 2.1 MB in 55 ms (1024², 2026-11-04). The game decodes it only
     # when it imports a block (an anchor's first, or when the .ter swap cannot be used: terrain.lua swap); level 0

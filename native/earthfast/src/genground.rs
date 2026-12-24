@@ -805,10 +805,8 @@ struct Samples {
     r0: usize,
     c0: usize,
     nc: usize,
-    pure: Vec<u8>,
-    kind: Vec<u8>,
-    region: Vec<u32>,
-    rgb: Vec<[u8; 3]>,
+    packed: Vec<Packed>,
+    ids: Vec<u32>,          // the samples' regions, sorted
 }
 
 impl Samples {
@@ -818,15 +816,31 @@ impl Samples {
         let (r0, c0) = (aligned(0, w.g.0, step), aligned(0, w.g.1, step));
         let nr = if n > r0 { (n - 1 - r0) / step + 1 } else { 0 };
         let nc = if n > c0 { (n - 1 - c0) / step + 1 } else { 0 };
-        let mut o = Samples { step, r0, c0, nc, pure: Vec::with_capacity(nr * nc), kind: Vec::with_capacity(nr * nc),
-                              region: Vec::with_capacity(nr * nc), rgb: Vec::with_capacity(nr * nc) };
+        let mut ids: Vec<u32> = Vec::new();
+        for a in 0..nr {
+            for b in 0..nc {
+                let v = region[(r0 + a * step) * n + c0 + b * step];
+                if ids.last() != Some(&v) {
+                    ids.push(v);
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let mut o = Samples { step, r0, c0, nc, packed: Vec::with_capacity(nr * nc), ids };
+        let mut last = (0u32, u32::MAX);        // (a region's number; the last one asked)
         for a in 0..nr {
             for b in 0..nc {
                 let i = (r0 + a * step) * n + c0 + b * step;
-                o.pure.push(if dirty[i] { 0 } else { (dist[i] >= w.semi3) as u8 + (dist[i] >= w.pure3) as u8 });
-                o.kind.push(kind[i]);
-                o.region.push(region[i]);
-                o.rgb.push([s2[i * 3], s2[i * 3 + 1], s2[i * 3 + 2]]);
+                if last.1 == u32::MAX || last.0 != region[i] {
+                    last = (region[i], o.ids.binary_search(&region[i]).expect("listed above") as u32);
+                }
+                o.packed.push(Packed {
+                    c: [s2[i * 3] as u32, s2[i * 3 + 1] as u32, s2[i * 3 + 2] as u32, 1],
+                    region: last.1,
+                    kind: kind[i],
+                    pure: if dirty[i] { 0 } else { (dist[i] >= w.semi3) as u8 + (dist[i] >= w.pure3) as u8 },
+                });
             }
         }
         o
@@ -844,6 +858,89 @@ impl Samples {
     }
 }
 
+/// One sample packed: its colour, purity (Samples.pure), kind and its region's number among the samples' (sorted).
+#[derive(Clone, Copy)]
+struct Packed {
+    c: [u32; 4],        // r, g, b, 1 (summed as they are)
+    region: u32,
+    kind: u8,
+    pure: u8,
+}
+
+/// A window moved over the samples a step at a time: the sums per region and per kind, for fairly pure and pure
+/// samples apart, the columns that leave taken off and those that enter added. Integer sums (wrapping): the same as
+/// adding the window's samples afresh.
+struct Slide<'a> {
+    s: &'a Samples,
+    kinds: bool,                // the kinds' sums too (the far window's)
+    regions: Vec<[u32; 4]>,     // 2 a region: fairly pure, pure
+    by_kind: [[u32; 4]; NKINDS * 2],
+    at: (usize, usize, usize, usize),
+}
+
+impl<'a> Slide<'a> {
+    fn new(s: &'a Samples, kinds: bool) -> Slide<'a> {
+        Slide { s, kinds, regions: Vec::new(), by_kind: [[0; 4]; NKINDS * 2], at: (0, 0, 0, 0) }
+    }
+
+    #[inline]
+    fn column(&mut self, x: usize, add: bool) {
+        let (ya, yb) = (self.at.0, self.at.1);
+        for y in ya..yb {
+            let v = &self.s.packed[y * self.s.nc + x];
+            if v.pure == 0 {
+                continue;
+            }
+            let put = |o: &mut [u32; 4]| for (a, b) in o.iter_mut().zip(v.c) {
+                *a = if add { a.wrapping_add(b) } else { a.wrapping_sub(b) };
+            };
+            put(&mut self.regions[v.region as usize * 2 + v.pure as usize - 1]);
+            if self.kinds {
+                put(&mut self.by_kind[v.kind as usize * 2 + v.pure as usize - 1]);
+            }
+        }
+    }
+
+    fn to(&mut self, (ya, yb, xa, xb): (usize, usize, usize, usize)) {
+        if self.regions.is_empty() {
+            self.regions = vec![[0; 4]; self.s.ids.len() * 2 + 2];
+        }
+        let (yb, xb) = (yb.max(ya), xb.max(xa));
+        let (oa, ob) = (self.at.2, self.at.3);
+        if (ya, yb) != (self.at.0, self.at.1) || xa >= ob || xb <= oa {
+            for x in oa..ob {
+                self.column(x, false);
+            }
+            self.at = (ya, yb, xa, xb);
+            for x in xa..xb {
+                self.column(x, true);
+            }
+            return;
+        }
+        for x in oa..xa {
+            self.column(x, false);
+        }
+        for x in xa..oa {
+            self.column(x, true);
+        }
+        for x in xb..ob {
+            self.column(x, false);
+        }
+        for x in ob..xb {
+            self.column(x, true);
+        }
+        self.at = (ya, yb, xa, xb);
+    }
+
+    /// The region's sums (fairly pure, pure).
+    fn region(&self, region: u32) -> [Sum; 2] {
+        match self.s.ids.binary_search(&region) {
+            Ok(q) => [Sum::of(self.regions[q * 2]), Sum::of(self.regions[q * 2 + 1])],
+            Err(_) => [Sum::default(); 2],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Sum {
     s: [u32; 3],
@@ -851,12 +948,8 @@ struct Sum {
 }
 
 impl Sum {
-    #[inline(always)]
-    fn add(&mut self, c: [u8; 3]) {
-        self.s[0] += c[0] as u32;
-        self.s[1] += c[1] as u32;
-        self.s[2] += c[2] as u32;
-        self.k += 1;
+    fn of(v: [u32; 4]) -> Sum {
+        Sum { s: [v[0], v[1], v[2]], k: v[3] }
     }
 
     fn mean(&self) -> [f32; 3] {
@@ -866,10 +959,10 @@ impl Sum {
 }
 
 /// region_mean on the gathered samples: the far window's four tries (the region's pure, its fairly pure, the kind's
-/// pure, its fairly pure texels) summed in one pass, the first that has any taken, as the tries in turn. Integer sums:
+/// pure, its fairly pure texels) kept as it moves (Slide), the first that has any taken, as the tries in turn. Integer sums:
 /// no order in them. Water (its second look at the brightness) by region_mean itself.
 #[allow(clippy::too_many_arguments)]
-fn region_mean_fast(near: &Samples, far: &Samples, s2: &[u8], kind: &[u8], region: &[u32], dist: &[u32],
+fn region_mean_fast(near: &mut Slide, far: &mut Slide, s2: &[u8], kind: &[u8], region: &[u32], dist: &[u32],
                     dirty: &[bool], n: usize, r: usize, c: usize, w: &Windows, px: [f32; 3]) -> ([f32; 3], f32) {
     let i = r * n + c;
     let (k, reg, own) = (kind[i], region[i], !dirty[i]);
@@ -877,37 +970,16 @@ fn region_mean_fast(near: &Samples, far: &Samples, s2: &[u8], kind: &[u8], regio
         return region_mean(s2, kind, region, dist, dirty, n, r, c, w, px);
     }
     if own {
-        let mut sum = Sum::default();
-        let (ya, yb, xa, xb) = near.span(r, c, w.near_r, n, w.g);
-        for y in ya..yb {
-            let (a, b) = (y * near.nc + xa, y * near.nc + xb.max(xa));
-            for ((&p, &q), &v) in near.pure[a..b].iter().zip(&near.region[a..b]).zip(&near.rgb[a..b]) {
-                if p == 2 && q == reg {
-                    sum.add(v);
-                }
-            }
-        }
+        near.to(near.s.span(r, c, w.near_r, n, w.g));
+        let sum = near.region(reg)[1];
         if sum.k > 0 {
             return (sum.mean(), 3.0);
         }
     }
-    let mut sums = [Sum::default(); 4];     // the region's fairly pure, pure; the kind's fairly pure, pure (exclusive)
-    let (ya, yb, xa, xb) = far.span(r, c, w.far_r, n, w.g);
-    for y in ya..yb {
-        let (a, b) = (y * far.nc + xa, y * far.nc + xb.max(xa));
-        for (((&p, &q), &h), &v) in
-            far.pure[a..b].iter().zip(&far.region[a..b]).zip(&far.kind[a..b]).zip(&far.rgb[a..b]) {
-            if p == 0 {
-                continue;
-            }
-            if q == reg {
-                sums[p as usize - 1].add(v);
-            }
-            if h == k {
-                sums[p as usize + 1].add(v);
-            }
-        }
-    }
+    far.to(far.s.span(r, c, w.far_r, n, w.g));
+    let [a, b] = far.region(reg);
+    let q = k as usize * 2;     // the region's fairly pure, pure; the kind's fairly pure, pure (each apart)
+    let sums = [a, b, Sum::of(far.by_kind[q]), Sum::of(far.by_kind[q + 1])];
     let both = |x: Sum, y: Sum| Sum { s: [x.s[0] + y.s[0], x.s[1] + y.s[1], x.s[2] + y.s[2]], k: x.k + y.k };
     for (use_, sum, support) in [(own, sums[1], 3.0), (own, both(sums[0], sums[1]), 2.0), (true, sums[3], 1.0),
                                  (true, both(sums[2], sums[3]), 1.0)] {
@@ -1465,19 +1537,21 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
             let of = |step| Samples::new(&s2, &kind, &region, &dist, &dirty, n, &win, step);
             (of(win.near_s), of(win.far_s))
         });
-        let mean_at = |r: usize, c: usize, px: [f32; 3]| match &samples {
+        let slides = || samples.as_ref().map(|(near, far)| (Slide::new(near, false), Slide::new(far, true)));
+        let mean_at = |at: &mut Option<(Slide, Slide)>, r: usize, c: usize, px: [f32; 3]| match at {
             Some((near, far)) => region_mean_fast(near, far, &s2, &kind, &region, &dist, &dirty, n, r, c, &win, px),
             None => region_mean(&s2, &kind, &region, &dist, &dirty, n, r, c, &win, px),
         };
         let edges = if quick { barriers_near(&cg) } else { Vec::new() };
         let mut lat = vec![[0f32; 4]; nar * nac];
         par::rows(&mut lat, nac.max(1), threads, |a, row| {
+            let mut at = slides();
             for (b, v) in row.iter_mut().enumerate() {
                 let (r, c) = (pr + a * LATTICE, pc + b * LATTICE);
                 let i = r * n + c;
                 if need(i) {
                     let px = [s2[i * 3] as f32, s2[i * 3 + 1] as f32, s2[i * 3 + 2] as f32];
-                    let (m, sup) = mean_at(r, c, px);
+                    let (m, sup) = mean_at(&mut at, r, c, px);
                     *v = [m[0], m[1], m[2], 1.0 + sup];
                 }
             }
@@ -1488,6 +1562,7 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
         par::rows(&mut col, n * stride, threads, |r, row| {
             // (quick: the row's noises, one per kind and octave, the tint's last)
             let mut noise = [NO_NOISE; NKINDS * 3 + 1];
+            let mut at = slides();
             for c in 0..n {
                 let i = r * n + c;
                 let k = kind[i];
@@ -1550,7 +1625,7 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
                     let mean = if wsum > 1e-4 {
                         [acc[0] / wsum, acc[1] / wsum, acc[2] / wsum]
                     } else {
-                        let (m, s_) = mean_at(r, c, px);
+                        let (m, s_) = mean_at(&mut at, r, c, px);
                         sup = s_;
                         m
                     };

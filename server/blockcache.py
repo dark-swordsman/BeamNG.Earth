@@ -180,6 +180,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_ZONES_NEAR",     # (grading: which points a tunnel's kernel is given, the same mask)
     "BNGE_GROUND_LAYER_MEMO",     # (genground: what a map layer's polygons and lines draw kept on it, the same ground)
     "BNGE_FAST_KERNELS",     # (the kernels' faster forms: the same bytes)
+    "BNGE_FAST_PNG",     # (a block's PNGs through a quicker encoder: the same pixels)
     "BNGE_ROADS_AHEAD",     # (earthd: when the AI road graph and the signs start, never what they make)
     "BNGE_PIN_HOLD_DAYS",   # (pagesdata: when a newer weekly build is taken; the builds a run uses are in the keys)
     "BNGE_KEY_WHY",         # (keywhy.py: a log line and a note of its own beside the caches)

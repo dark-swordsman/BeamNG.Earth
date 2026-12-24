@@ -1570,6 +1570,17 @@ def write_masks(idx, out_dir, stem, south_first=False):
     names = mask_names(stem)
     if not (idx == BUSH).any():
         names = names[:BUSH]
+    if fast.FAST_PNG:
+        here = np.bincount(idx.ravel(), minlength=256)
+        blank = None            # (most of a block's masks are empty: one picture, written for each)
+        for i, name in enumerate(names):
+            if here[i]:
+                data = fast._ef.png_mask(idx, i)
+            else:
+                data = blank = fast._ef.png_mask(idx, i) if blank is None else blank
+            with staging.staged_write(os.path.join(out_dir, name)) as tmp, open(tmp, "wb") as f:
+                f.write(data)
+        return names
     for i, name in enumerate(names):
         path = os.path.join(out_dir, name)
         with staging.staged_write(path) as tmp:
@@ -1641,7 +1652,12 @@ def photo_lawns(out_dir, ter_name, mask_names_, rgb):
     for i in (LAWN, DIRT, SNOW, LOOSE):
         p = os.path.join(out_dir, mask_names_[i])
         tmp = staging.tmp_for(p)
-        Image.fromarray(np.where(north == i, 255, 0).astype(np.uint8), "L").save(tmp, format="PNG", compress_level=1)
+        if fast.FAST_PNG:
+            with open(tmp, "wb") as f:
+                f.write(fast._ef.png_mask(north, i))
+        else:
+            Image.fromarray(np.where(north == i, 255, 0).astype(np.uint8), "L").save(tmp, format="PNG",
+                                                                                     compress_level=1)
         staging.replace(tmp, p)
     return k
 
@@ -1724,7 +1740,12 @@ def snow_layers(out_dir, ter_name, mask_names_, look, x0, y0, square):
     for i in sorted(before | {SNOW}):
         p = os.path.join(out_dir, mask_names_[i])
         tmp = staging.tmp_for(p)
-        Image.fromarray(np.where(north == i, 255, 0).astype(np.uint8), "L").save(tmp, format="PNG", compress_level=1)
+        if fast.FAST_PNG:
+            with open(tmp, "wb") as f:
+                f.write(fast._ef.png_mask(north, i))
+        else:
+            Image.fromarray(np.where(north == i, 255, 0).astype(np.uint8), "L").save(tmp, format="PNG",
+                                                                                     compress_level=1)
         staging.replace(tmp, p)
     return m
 

@@ -1,18 +1,22 @@
 """The ground side's CPU switches (docs/research/server-cpu-02-ground.md): the same bytes with each on and off."""
 import os
 import sys
+import tempfile
 import unittest
 import unittest.mock
 
 import numpy as np
+from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fast  # noqa: E402
 import genground  # noqa: E402
+import heightmap  # noqa: E402
 import railprofile  # noqa: E402
 import railways  # noqa: E402
 import revisit  # noqa: E402
+import surface  # noqa: E402
 from test_roads import FRAME, features  # noqa: E402
 
 BRIDGE = np.array([[-10.0, 0.0], [0.0, 0.0], [10.0, 0.0]])
@@ -387,6 +391,37 @@ class FastKernelTest(unittest.TestCase):
             for r in range(0, 11):
                 with self.subTest(case=case, r=r):
                     self.same(lambda: (EF.disc_max(a, r),), 2)
+
+
+@unittest.skipUnless(hasattr(EF, "png_grey16"), "a kernel module without the quick PNG encoder (fastpng.rs)")
+class FastPngTest(unittest.TestCase):
+    def test_same_pixels(self):
+        rng = np.random.default_rng(8)
+        slope = np.add.outer(np.arange(300), np.arange(257)) * 200
+        for q in (np.zeros((1, 1)), np.full((5, 9), 65535), slope, rng.integers(0, 65536, (64, 33))):
+            q = (q % 65536).astype(np.uint16)
+            for on in (False, True):
+                with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(fast, "FAST_PNG", on):
+                    got = heightmap.write_png(os.path.join(d, "a.png"), q.astype(np.float64) / 64, 1 / 64)
+                    with Image.open(os.path.join(d, "a.png")) as im:
+                        self.assertEqual(im.mode, "I;16")
+                        np.testing.assert_array_equal(np.array(im), got[3][::-1])
+
+    def test_same_masks(self):
+        rng = np.random.default_rng(9)
+        for idx in (np.full((8, 8), 3, np.uint8), rng.integers(0, len(surface.MATERIALS), (70, 50)).astype(np.uint8),
+                    np.full((4, 4), 255, np.uint8)):
+            files = []
+            for on in (False, True):
+                with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(fast, "FAST_PNG", on):
+                    names = surface.write_masks(idx, d, "b", south_first=True)
+                    self.assertEqual(sorted(os.listdir(d)), sorted(names))
+                    pics = []
+                    for n in names:
+                        with Image.open(os.path.join(d, n)) as im:
+                            pics.append((n, im.mode, np.array(im).tobytes(), im.size))
+                    files.append(pics)
+            self.assertEqual(files[0], files[1])
 
 
 if __name__ == "__main__":
