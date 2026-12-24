@@ -12,6 +12,7 @@ import functools
 import jobtrace
 import memcaps
 import logging
+import maprelease
 import os
 import signal
 import stat
@@ -314,8 +315,12 @@ def _call(fn, args, kwargs):
                         pass
                 try:
                     budget.job_ended()
-                    if not budget.maybe_shed():     # (a shed trims by itself)
-                        budget.trim_after_job()
+                    try:
+                        if maprelease.RELEASE or maprelease.COUNT:
+                            maprelease.between_jobs()
+                    finally:                            # (after the release, so the trim gives its memory back too)
+                        if not budget.maybe_shed():     # (a shed trims by itself)
+                            budget.trim_after_job()
                 except Exception:
                     pass
     finally:
