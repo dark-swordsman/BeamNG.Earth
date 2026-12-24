@@ -156,6 +156,36 @@ class Count(Base):
         self.assertEqual(md._mem_bytes, md._mem[("b", "roads")][2])
         self.assertIs(maprelease.alive()[0], a)
 
+    def test_lean_count_pays_back_and_measures_new_layers_first(self):
+        md, a, b = make_md(), crossing(), crossing()
+        clock, asked = [100.0], []
+
+        def held(f):
+            asked.append(f)
+            clock[0] += 0.4                         # (a long measurement: past the time saved up)
+            return 200_000
+        with mock.patch.object(maprelease, "LEAN", True), mock.patch.object(maprelease, "held_bytes", held), \
+                mock.patch.object(mapdata.time, "perf_counter", lambda: clock[0]):
+            md._remember(("a", "roads"), (a, None, 100_000))
+            md.recount(0.03)
+            self.assertEqual(asked, [a])
+            self.assertEqual(md._mem_bytes, 200_000)
+            a.__dict__["_xy_in"] = {1: np.zeros(3)}     # (a changed since, and the most recently used)
+            md._remember(("b", "roads"), (b, None, 100_000))
+            md._mem.move_to_end(("a", "roads"))
+            md.recount(0.03)
+            clock[0] += 20.0
+            md.recount(0.03)
+            self.assertEqual(asked, [a], "0.15 s over: nothing until it is paid off")
+            clock[0] += 20.0
+            md.recount(0.03)
+            self.assertEqual([f is b for f in asked], [False, True], "the one never measured before the changed one")
+            clock[0] += 1000.0
+            md.recount(0.03)
+            self.assertIs(asked[-1], a, "the changed one in its turn")
+            self.assertEqual(list(md._mem), [("b", "roads"), ("a", "roads")], "the order kept")
+            self.assertEqual(md._mem_bytes, 400_000)
+
     def test_memcaps_cap_holds_layers_slim_places_and_memos(self):
         import memcaps
         md, a, b = make_md(), crossing(), crossing()
