@@ -716,11 +716,28 @@ fn binned_impl(px: ArrayView1<f64>, py: ArrayView1<f64>, base: ArrayView1<f64>, 
     if n == 0 {
         return out;
     }
-    // the segments taking part, in their order (a road tile's few of a whole plan set's)
-    let segs: Vec<Seg> = (0..s.h.len()).filter(|&i| keep.map_or(true, |k| k[i])).map(|i| prep(s, i, p)).collect();
-    let ns = segs.len();
-    let sharp = segs.iter().any(|g| g.has_cut);
     let (x0, y0, x1, y1) = bounds(&px, &py);
+    // the segments taking part, in their order (a road tile's few of a whole plan set's)
+    let segs: Vec<Seg>;
+    let sharp;
+    if crate::chainmaths::on() {
+        // (BNGE_NATIVE_MATHS: only the segments whose box, grown by no less than either pass's reach, meets the points'
+        // box: the others have no visit in either. A prop's one point went through the thousands of a tile's plans)
+        let grow = p.t_max.max(p.rank_fade).max(0.0);
+        let near = |i: usize| {
+            let r = s.h[i] + grow;
+            let (ax, ay, bx, by) = (s.a[[i, 0]], s.a[[i, 1]], s.b[[i, 0]], s.b[[i, 1]]);
+            !(ax.max(bx) + r < x0 || ax.min(bx) - r > x1 || ay.max(by) + r < y0 || ay.min(by) - r > y1)
+        };
+        let part = |i: usize| keep.map_or(true, |k| k[i]);
+        segs = (0..s.h.len()).filter(|&i| part(i) && near(i)).map(|i| prep(s, i, p)).collect();
+        sharp = segs.iter().any(|g| g.has_cut)
+            || (0..s.h.len()).any(|i| part(i) && (0..6).any(|c| s.cut[[i, c]].is_finite()));
+    } else {
+        segs = (0..s.h.len()).filter(|&i| keep.map_or(true, |k| k[i])).map(|i| prep(s, i, p)).collect();
+        sharp = segs.iter().any(|g| g.has_cut);
+    }
+    let ns = segs.len();
     let bucket = p.bucket;
     let f1 = far1(p);
     let pxv = px.as_slice().map_or_else(|| px.to_vec().into(), std::borrow::Cow::Borrowed);

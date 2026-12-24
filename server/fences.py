@@ -20,6 +20,7 @@ import dnp
 
 import mapcells
 import mapgeom
+import tagrows
 from guardrails import DECK_AUTO_SNAP_TOLERANCE_M, DECK_WIDE_REACH_M, _deck_level_hint, _surface_info
 
 log = logging.getLogger("earthd.fences")
@@ -111,6 +112,17 @@ def kind_of(feats, i, tags=None):
     if cls in NOISE_TYPES or barrier in NOISE_TYPES or wall in NOISE_TYPES:
         return G_WALL
     return None
+
+
+def _fence_row(feats, i):
+    """Could row i give rows() a panel or a bridge outline (tagrows)?"""
+    kind = int(feats.kind[i])
+    if kind not in (mapgeom.LINE, mapgeom.POLYGON):
+        return False
+    classes = feats.attrs.get("class")
+    if kind == mapgeom.POLYGON and classes is not None and str(classes[i]).strip().lower() == "bridge":
+        return True
+    return kind_of(feats, i) is not None
 
 
 def _yaw(dx, dy):
@@ -668,7 +680,7 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
         if feats is None or not len(feats) or feats.attrs.get("class") is None and feats.attrs.get("tags") is None:
             continue
         boxes = feats.boxes(frame)
-        for i in range(len(feats)):
+        for i in tagrows.picked(feats, "fences", ("class", "tags"), _fence_row):
             fid = str(feats.ids[i])
             if fid in seen or int(feats.kind[i]) not in (mapgeom.LINE, mapgeom.POLYGON):
                 continue

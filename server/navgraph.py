@@ -20,6 +20,7 @@ import time
 import numpy as np
 import dmath
 import dnp
+import nativemaths
 
 import lanesections
 import roads
@@ -273,6 +274,8 @@ def kmh_default(cls, urban):
 
 def _rdp(p, tol):
     """Indices kept by Ramer-Douglas-Peucker on polyline p (k, 2)."""
+    if nativemaths.ON and nativemaths.f64_2d(p) and p.shape[1] == 2:
+        return nativemaths.rdp(p, tol)
     keep = np.zeros(len(p), bool)
     keep[0] = keep[-1] = True
     stack = [(0, len(p) - 1)]
@@ -785,7 +788,14 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             carriage[i] = (half, np.column_stack([xy, heights[at:at + len(xy)]]))
             at += len(xy)
     signal_decks = []
-    if signal_parts:
+    import furniture
+    if signal_parts and furniture.SPOTS_ON:
+        signal_decks = roads.deck_clearances(
+            signal_parts, (cx - window - 200, cy - window - 200, cx + window + 200, cy + window + 200),
+            signal_depths, signal_walks, roads.deck_shift_fn(frame, feats_list, urban_fn, widths, left_hand),
+            roads.deck_width_fn(frame, feats_list))
+    if signal_parts and (signal_decks is None or not furniture.SPOTS_ON):
+        signal_decks = []
         chunks = roads._deck_chunks(
             signal_parts, (cx - window - 200, cy - window - 200, cx + window + 200, cy + window + 200),
             depths=signal_depths, walks=signal_walks,
@@ -1239,6 +1249,7 @@ def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), sign
             phase = 0 if abs(float(dnp.matmul(u, axis))) > 0.7 else 1
             def support(x, y):
                 return float(np.asarray(ground(x, y)).reshape(-1)[0]) + 0.15 if ground is not None else jz + 0.15
+            support = furniture._asked_once(support)
             # the head's prop where furniture.junction_props stands it (the switchable stock boom replaces it); none
             # where no spot is clear of the carriageways (no prop there either)
             pp = None

@@ -13,7 +13,7 @@ import fast
 
 WANTED = os.environ.get("BNGE_NATIVE_MATHS", "").strip().lower() in ("1", "on", "true", "yes")
 NAMES = ("bnge_curve_try", "bnge_seg_dist", "bnge_point_line", "bnge_crossings", "bnge_over_tunnels",
-         "bnge_deck_beside", "bnge_arc")
+         "bnge_deck_beside", "bnge_arc", "bnge_simplify", "bnge_rdp", "bnge_nearest_seg", "bnge_interp_rows", "bnge_centroid")
 HAVE = all(callable(getattr(fast._ef, n, None)) for n in NAMES) and not isinstance(fast._ef, getattr(fast, "_Missing", ()))
 ON = WANTED and HAVE
 if WANTED and not HAVE:
@@ -41,6 +41,32 @@ def seg_dist(p, a, b):
 def point_line(q, line, eps):
     """The least distance from q (2,) to the polyline line (k >= 2, >= 2 columns)."""
     return fast._ef.bnge_point_line(float(q[0]), float(q[1]), np.asarray(line, np.float64), eps)
+
+
+def f64_2d(a, cols=2):
+    """Is a an (n >= 1, >= cols) float64 array (what the row kernels take)?"""
+    return type(a) is np.ndarray and a.dtype == np.float64 and a.ndim == 2 and a.shape[1] >= cols and len(a) > 0
+
+
+def simplify(pts, tol, ztol):
+    """roads.simplify's kept rows (mask)."""
+    return fast._ef.bnge_simplify(pts, float(tol), None if ztol is None else float(ztol))
+
+
+def rdp(p, tol):
+    """navgraph._rdp."""
+    return fast._ef.bnge_rdp(p, float(tol))
+
+
+def nearest_seg(q, line):
+    """(segment, distance, t, nearest (2,)) of exitsigns._nearest's one line."""
+    k, d, t, x, y = fast._ef.bnge_nearest_seg(float(q[0]), float(q[1]), line)
+    return k, d, t, np.array([x, y])
+
+
+def interp_rows(at, xp, pts, cols=3):
+    """np.column_stack([dnp.interp(at, xp, pts[:, d]) for d in range(cols)]) (at 1-D)."""
+    return fast._ef.bnge_interp_rows(np.asarray(at, np.float64), xp, pts, cols)
 
 
 def arcs(xy):

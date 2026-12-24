@@ -17,6 +17,7 @@ import unicodedata
 import numpy as np
 import dmath
 import dnp
+import nativemaths
 import routeshields
 
 MAIN_CLASSES = ('motorway', 'trunk')
@@ -253,6 +254,10 @@ def _near_rows(pavements, q, limit):
     if not len(o):
         return np.zeros(0, np.int64)
     q = np.asarray(q, float)[:2]
+    if BOXES:
+        x, y = float(q[0]), float(q[1])
+        return np.flatnonzero((x+limit >= o.lo[:, 0]) & (y+limit >= o.lo[:, 1]) &
+                              (x-limit <= o.hi[:, 0]) & (y-limit <= o.hi[:, 1]))
     return np.flatnonzero(np.all(q+limit >= o.lo, axis=1) & np.all(q-limit <= o.hi, axis=1))
 
 
@@ -372,6 +377,12 @@ def _nearest(q, roads):
     for fid, spec, line, lon in roads:
         line = np.asarray(line, float)
         if len(line) < 2:
+            continue
+        if nativemaths.ON and line.shape[1] >= 2:
+            k, dist, t, at = nativemaths.nearest_seg(q, line)
+            if best is None or dist < best[0]:
+                ab = line[k + 1, :2] - line[k, :2]
+                best = (dist, fid, spec, line, k, t, at, ab / math.sqrt(max(float(ab[0] * ab[0] + ab[1] * ab[1]), 1e-12)))
             continue
         ab = np.diff(line[:, :2], axis=0)
         l2 = np.maximum((ab * ab).sum(1), 1e-12)

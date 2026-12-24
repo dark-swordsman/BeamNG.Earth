@@ -4,8 +4,11 @@ Plan on complete source lines, before tile clipping. A connected, same-direction
 link is required; proximity alone must never turn a frontage road into a merge.
 No extra pavement is invented outside the existing road/terrain footprint.
 """
+import os
+
 import numpy as np
 import dnp
+import nativemaths
 
 import roadmarkings
 import roadlayoutcache
@@ -16,11 +19,15 @@ EXTEND = 30.0       # extra metres along the highway, bounded by available shoul
 PAINT_CLEARANCE = .10
 JOIN = 1.0
 HEIGHT = .75
+NEAR_ON = os.environ.get("BNGE_RAMPS_NEAR", "").strip().lower() in ("1", "on", "true", "yes")   # (fork experiment)
+NEAR_M = 150.0      # reaches: a highway this far off a tile has no paint in it
 _cache = roadlayoutcache.LayoutCache(max_entries=12, max_bytes=24 * 1024 * 1024)
 
 
 def sample(line, at):
     s = roadmarkings.arc(line)
+    if nativemaths.ON and nativemaths.f64_2d(line, 3):
+        return nativemaths.interp_rows(np.atleast_1d(at), s, line)
     return np.column_stack([dnp.interp(np.atleast_1d(at), s, line[:, d]) for d in range(3)])
 
 
@@ -91,6 +98,8 @@ def _main_edge(path, ids, mains, entry, side, geometry=None):
 
 def _at_edge(edge, stations):
     at, points = edge
+    if nativemaths.ON and nativemaths.f64_2d(points, 3):
+        return nativemaths.interp_rows(stations, at, points)
     return np.column_stack([dnp.interp(stations, at, points[:, d]) for d in range(3)])
 
 
@@ -408,6 +417,36 @@ def plans(rows, terminals=None, geometry=None, pavement=None):
         if not _lane_continuation(plan, main, mains, geometry, pavement):
             _extend(plan, main, station, mains, out, geometry, pavement)
     return out
+
+
+def _highway_rows(feats, specs):
+    """The rows ground() plans with: (their ids, their indices), kept with the specs list they were found in."""
+    got = feats.__dict__.get("_ramp_rows")
+    if got is None or got[0] is not specs:
+        at = [i for i, sp in enumerate(specs) if sp is not None and (sp.cls in ('motorway', 'trunk') or sp.link)]
+        got = feats.__dict__["_ramp_rows"] = (specs, frozenset(str(feats.ids[i]) for i in at), np.array(at, np.int64))
+    return got[1:]
+
+
+def reaches(frame, cells, urban, widths, left_hand, fids, box):
+    """BNGE_RAMPS_NEAR: can ground()'s layouts change a tile of box that draws the roads fids? A layout is used on the
+    tile's own roads by the ids of its ramp and its highways, and painted on their asphalt: with none of the
+    neighbourhood's highways and links among fids, and none of their boxes within NEAR_M of box, it cannot (a lane, its
+    taper and the shifts are tens of metres at most)."""
+    import roads
+    x0, y0, x1, y1 = box[0] - NEAR_M, box[1] - NEAR_M, box[2] + NEAR_M, box[3] + NEAR_M
+    for feats in cells:
+        if feats is None:
+            continue
+        ids, at = _highway_rows(feats, roads._road_specs_kept(feats, urban, widths, left_hand))
+        if not len(at):
+            continue
+        if not ids.isdisjoint(fids):
+            return True
+        b = feats.boxes(frame)[at]
+        if ((b[:, 0] <= x1) & (b[:, 2] >= x0) & (b[:, 1] <= y1) & (b[:, 3] >= y0)).any():
+            return True
+    return False
 
 
 def ground(frame, cells, urban=None, widths=None, left_hand=False):

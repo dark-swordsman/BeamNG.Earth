@@ -317,6 +317,9 @@ def _outbound(a):
 # three ranked arms (service roads, driveways, tracks are neither the road through nor stopped: no stop sign at
 # every driveway).
 PRIORITY_STOPS = os.environ.get("BNE_PRIORITY_STOPS", "off") == "on"
+# BNGE_SIGNAL_SPOTS=1 (fork experiment, off): the junction signals' spots with less repeated work (_asked_once,
+# RoadClearance's arrays, the AI graph's decks: roads.deck_clearances); the same spots
+SPOTS_ON = os.environ.get("BNGE_SIGNAL_SPOTS", "").strip().lower() in ("1", "on", "true", "yes")
 # Racetracks get no street furniture along them (BNE_RACEWAY_PROPS=on, the Revamped roads setting; the user's reports
 # 56, 59, 66, 70 at Daytona and Atlanta, 2026-11-17): a raceway mapped lit=yes got a town street's wooden utility poles,
 # wires and cobra-head lamps 2.4 m off its edge, at its centreline's height on the banking (1-4 m of pole buried there),
@@ -513,6 +516,20 @@ def _controlled_here(arms, signals=None):
 SIGN_CLEAR_M = 0.6          # m a junction sign stands clear of every carriageway's edge
 
 
+def _asked_once(ground):
+    """BNGE_SIGNAL_SPOTS: ground(x, y) with its last answer kept: signal_spot's callers ask again for the spot chosen."""
+    if not SPOTS_ON:
+        return ground
+    last = [None, None]
+
+    def ask(x, y):
+        key = (float(x), float(y))
+        if last[0] != key:
+            last[1], last[0] = ground(x, y), key
+        return last[1]
+    return ask
+
+
 def _off_carriageways(c, u, right, along, out, lines, group=G_SIGNAL, base_z=0.0, ground=None, clearance=None,
                       yaw=None):
     """First deterministic spot whose full stock collider clears every carriageway (None if none fits).
@@ -646,6 +663,7 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
                 return float(np.asarray(ground(np.asarray([x]), np.asarray([y]))).reshape(-1)[0]) + curb_h
             at = _project(own_line, np.array([[x, y]]))
             return float(_at(own_line, at)[0][0, 2]) + curb_h
+        support = _asked_once(support)
         q = signal_spot(c, u, side, wide + back, spec.width / 2, lines, group, float(c[2] + curb_h), support,
                         clearance, yaw)
         return None if q is None else (round(float(q[0]), 2), round(float(q[1]), 2), round(support(q[0], q[1]), 2))
@@ -900,6 +918,7 @@ class RoadClearance:
         import roadmesh
         import roadwidth
         aa, bb, widths, bottoms = [], [], [], []
+        kept = [] if SPOTS_ON else None         # (whole arrays, not lists of their rows)
         for half, points, bottom in [(h, p, 0.0) for h, p in lines] + [
                 (d[1], d[0], float(d[2]) if len(d) > 2 else roadmesh.DECK_DEPTH + roadmesh.GIRDER_D) for d in decks]:
             p = np.asarray(points, np.float64)
@@ -928,10 +947,15 @@ class RoadClearance:
                 b = a[keep] + leave[keep, None] * delta[keep]
                 a = a[keep] + enter[keep, None] * delta[keep]
                 hw = hw[keep]
+            if kept is not None:
+                kept.append((a, b, hw, np.full(len(a), float(bottom))))
+                continue
             aa.extend(a)
             bb.extend(b)
             widths.extend(hw)
             bottoms.extend([float(bottom)] * len(a))
+        if kept:
+            aa, bb, widths, bottoms = (np.concatenate(v) for v in zip(*kept))
         self.a = np.asarray(aa, np.float64).reshape(-1, 3)
         self.b = np.asarray(bb, np.float64).reshape(-1, 3)
         self.half = np.asarray(widths, np.float64)

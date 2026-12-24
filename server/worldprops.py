@@ -30,6 +30,7 @@ import dnp
 log = logging.getLogger("earthd.worldprops")
 
 import mapgeom
+import tagrows
 
 # Measured vertex bounds (Z up, metres). Lift is how far the mesh origin sits above the ground.
 # The catalog height is the mesh's vertical size, and the row sends that height so the Forest scale is 1.
@@ -296,8 +297,13 @@ def _lamp_roads(frame, layers, near=None):
     whose boxes meet near (x0, y0, x1, y1; None: all), in a stable order (their ids, then their ends)."""
     result = []
     for feats, rows in layers:
+        close = None if near is None else tagrows.near(feats, frame, near)
+
         def make():
-            lines, at = _memo(feats, "lines", frame, lambda: _layer_lines(frame, feats))     # (shared: _polylines')
+            if close is not None:
+                lines, at = _layer_lines(frame, feats, close)
+            else:
+                lines, at = _memo(feats, "lines", frame, lambda: _layer_lines(frame, feats))     # (shared: _polylines')
             cls = _cls(feats)
             table = feats.rules.get("layer") if hasattr(feats, "rules") else None
             found, indices, boxes = [], [], []
@@ -319,7 +325,7 @@ def _lamp_roads(frame, layers, near=None):
                 indices.append(i)
                 boxes.append((*line.min(0), *line.max(0)))
             return found, np.asarray(indices, np.int64), np.asarray(boxes, np.float64).reshape(-1, 4)
-        found, indices, boxes = _memo(feats, "lamp_roads", frame, make)
+        found, indices, boxes = make() if close is not None else _memo(feats, "lamp_roads", frame, make)
         pick = _picked(feats, rows, indices)
         keep = np.ones(len(found), bool) if pick is None else np.asarray(pick, bool)
         if near is not None and len(found):
@@ -528,7 +534,11 @@ def _billboards(frame, feats, rows, box, roads_xy, placed):
     ids = getattr(feats, "ids", None)
     if feats.attrs.get("tags") is None:
         return
-    got = _memo(feats, "boards", frame, lambda: _centres(frame, feats, _board_rows(feats)))
+    near = tagrows.near(feats, frame, box)
+    if near is not None:        # (its own rows kept per layer, only the near ones' centres made)
+        got = _centres(frame, feats, [i for i in _memo(feats, "board_rows", None, lambda: _board_rows(feats)) if near[i]])
+    else:
+        got = _memo(feats, "boards", frame, lambda: _centres(frame, feats, _board_rows(feats)))
     pick = _picked(feats, rows, [g[0] for g in got])
     for k, (i, x, y) in enumerate(got):
         if pick is not None and not pick[k]:
@@ -553,6 +563,10 @@ def _billboards(frame, feats, rows, box, roads_xy, placed):
 
 
 def _board_rows(feats):
+    if tagrows.ON:          # (a text without the word names no billboard: not read)
+        tags = feats.attrs["tags"]
+        return [i for i in range(len(feats.kind)) if int(feats.kind[i]) in (mapgeom.POINT, mapgeom.POLYGON)
+                and i < len(tags) and tagrows.may_say(tags[i], "advertising") and _advertising(_tags_of(feats, i))]
     return [i for i in range(len(feats.kind)) if int(feats.kind[i]) in (mapgeom.POINT, mapgeom.POLYGON)
             and _advertising(_tags_of(feats, i))]
 
@@ -583,8 +597,14 @@ def _barns(frame, feats, rows, box, placed, skip):
         return
     ids = getattr(feats, "ids", None)
     want = buildings.BARN_CLASSES
-    got = _memo(feats, "barns", frame, lambda: _centres(frame, feats, [
-        i for i in range(len(feats.kind)) if str(cls[i]) in want and int(feats.kind[i]) == mapgeom.POLYGON], 3))
+    near = tagrows.near(feats, frame, box)
+
+    def barns():
+        return [i for i in range(len(feats.kind)) if str(cls[i]) in want and int(feats.kind[i]) == mapgeom.POLYGON]
+    if near is not None:
+        got = _centres(frame, feats, [i for i in _memo(feats, "barn_rows", None, barns) if near[i]], 3)
+    else:
+        got = _memo(feats, "barns", frame, lambda: _centres(frame, feats, barns(), 3))
     pick = _picked(feats, rows, [g[0] for g in got])
     for k, (i, x, y) in enumerate(got):
         if pick is not None and not pick[k]:
@@ -610,7 +630,11 @@ def _barns(frame, feats, rows, box, placed, skip):
 
 def _containers(frame, feats, rows, box, bld_rings, roads_xy, placed):
     x0, y0, x1, y1 = box
-    yards, at, bb = _memo(feats, "yards", frame, lambda: _yards(frame, feats))
+    near = tagrows.near(feats, frame, box)
+    if near is not None:
+        yards, at, bb = _yards(frame, feats, near)
+    else:
+        yards, at, bb = _memo(feats, "yards", frame, lambda: _yards(frame, feats))
     if not yards:
         return
     near = ~((bb[:, 1] < x0) | (bb[:, 0] >= x1) | (bb[:, 3] < y0) | (bb[:, 2] >= y1))
@@ -635,7 +659,7 @@ def _containers(frame, feats, rows, box, bld_rings, roads_xy, placed):
                            "rank": _hash(fid, round(float(p[0]), 1), round(float(p[1]), 1), "tone") * 0.3})
 
 
-def _yards(frame, feats):
+def _yards(frame, feats, near=None):
     """([(kind, fid, centre, yaw, grid points, inside the yard)], their rows, (k, 4) ring boxes [x min, x max, y min,
     y max]) of the layer's yards that can hold a container, in row order: a tile keeps the boxes in its square."""
     import buildings
@@ -648,7 +672,7 @@ def _yards(frame, feats):
     ids = getattr(feats, "ids", None)
     for i in range(len(feats.kind)):
         kind = str(cls[i])
-        if kind not in CONT_AREA or int(feats.kind[i]) != mapgeom.POLYGON:
+        if kind not in CONT_AREA or int(feats.kind[i]) != mapgeom.POLYGON or near is not None and not near[i]:
             continue
         xy = _ring_xy(feats, i, frame)
         if xy is None or len(xy) < 3:
@@ -786,10 +810,10 @@ def _polylines(frame, layers):
     return lines
 
 
-def _layer_lines(frame, feats):
+def _layer_lines(frame, feats, near=None):
     rings, at = [], []
     for i in range(len(feats.kind)):
-        if int(feats.kind[i]) != mapgeom.LINE:
+        if int(feats.kind[i]) != mapgeom.LINE or near is not None and not near[i]:
             continue
         for part in feats.parts(int(i)):
             for ring in part:

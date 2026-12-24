@@ -403,6 +403,167 @@ pub fn bnge_arc<'py>(py: Python<'py>, line: PyReadonlyArray2<'py, f64>, hyp: boo
     Ok(out.into_pyarray(py))
 }
 
+/// numpy's argmax: the first NaN, else the first greatest.
+#[inline]
+fn np_argmax(n: usize, at: impl Fn(usize) -> f64) -> (usize, f64) {
+    let (mut k, mut best) = (0usize, at(0));
+    for i in 1..n {
+        if best.is_nan() {
+            break;
+        }
+        let v = at(i);
+        if v > best || v.is_nan() {
+            k = i;
+            best = v;
+        }
+    }
+    (k, best)
+}
+
+/// roads.simplify's kept rows: Douglas-Peucker on xy, and on z (the third column) scaled by tol / ztol when given.
+#[pyfunction]
+#[pyo3(signature = (pts, tol, ztol=None))]
+pub fn bnge_simplify<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, tol: f64, ztol: Option<f64>)
+                          -> PyResult<Bound<'py, PyArray1<bool>>> {
+    let p = pts.as_array();
+    let n = p.nrows();
+    if n < 3 || p.ncols() < 2 {
+        return Err(pyo3::exceptions::PyValueError::new_err("bnge_simplify: a line of 3 points and more"));
+    }
+    let zs = ztol.filter(|_| p.ncols() >= 3).map(|z| tol / z);
+    let mut keep = vec![false; n];
+    keep[0] = true;
+    keep[n - 1] = true;
+    let mut stack = vec![(0usize, n - 1)];
+    while let Some((i, j)) = stack.pop() {
+        if j <= i + 1 {
+            continue;
+        }
+        let (ax, ay) = (p[[i, 0]], p[[i, 1]]);
+        let (dx, dy) = (p[[j, 0]] - ax, p[[j, 1]] - ay);
+        let l = crate::py_hypot(dx, dy);
+        let (k, d) = np_argmax(j - i - 1, |q| {
+            let (rx, ry) = (p[[i + 1 + q, 0]] - ax, p[[i + 1 + q, 1]] - ay);
+            let flat = if l < 1e-9 { rx.dhypot(ry) } else { (dx * ry - dy * rx).abs() / l };
+            let Some(sc) = zs else { return flat };
+            let t = if l >= 1e-9 { np_clip((rx * dx + ry * dy) / (l * l), 0.0, 1.0) } else { 0.0 };
+            let (z0, z1) = (p[[i, 2]], p[[j, 2]]);
+            np_max(flat, (p[[i + 1 + q, 2]] - (z0 + t * (z1 - z0))).abs() * sc)
+        });
+        if d > tol {
+            let m = i + 1 + k;
+            keep[m] = true;
+            stack.push((i, m));
+            stack.push((m, j));
+        }
+    }
+    Ok(keep.into_pyarray(py))
+}
+
+/// navgraph._rdp: the rows Douglas-Peucker keeps by the distance to the finite chord.
+#[pyfunction]
+pub fn bnge_rdp<'py>(py: Python<'py>, p: PyReadonlyArray2<'py, f64>, tol: f64) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    let p = p.as_array();
+    let n = p.nrows();
+    if n < 1 || p.ncols() != 2 {
+        return Err(pyo3::exceptions::PyValueError::new_err("bnge_rdp: a line (k, 2)"));
+    }
+    let mut keep = vec![false; n];
+    keep[0] = true;
+    keep[n - 1] = true;
+    let mut stack = vec![(0usize, n - 1)];
+    while let Some((a, b)) = stack.pop() {
+        if b <= a + 1 {
+            continue;
+        }
+        let (ax, ay) = (p[[a, 0]], p[[a, 1]]);
+        let (dx, dy) = (p[[b, 0]] - ax, p[[b, 1]] - ay);
+        let l = crate::py_hypot(dx, dy);
+        let (k, d) = np_argmax(b - a - 1, |q| {
+            let (rx, ry) = (p[[a + 1 + q, 0]] - ax, p[[a + 1 + q, 1]] - ay);
+            let t = if l > 1e-9 { np_clip((rx * dx + ry * dy) / (l * l), 0.0, 1.0) } else { 0.0 };
+            (rx - t * dx).dhypot(ry - t * dy)
+        });
+        if d > tol {
+            let m = a + 1 + k;
+            keep[m] = true;
+            stack.push((a, m));
+            stack.push((m, b));
+        }
+    }
+    Ok((0..n).filter(|&i| keep[i]).map(|i| i as i64).collect::<Vec<_>>().into_pyarray(py))
+}
+
+/// exitsigns._nearest's one line: (segment, distance, t, nearest x, y) of the point (x, y).
+#[pyfunction]
+pub fn bnge_nearest_seg(x: f64, y: f64, line: PyReadonlyArray2<'_, f64>) -> PyResult<(usize, f64, f64, f64, f64)> {
+    let l = line.as_array();
+    let k = l.nrows();
+    if k < 2 || l.ncols() < 2 {
+        return Err(pyo3::exceptions::PyValueError::new_err("bnge_nearest_seg: a line of 2 points and more"));
+    }
+    let mut best = (0usize, f64::NAN, 0.0, 0.0, 0.0);
+    for j in 0..k - 1 {
+        let (ax, ay) = (l[[j, 0]], l[[j, 1]]);
+        let (dx, dy) = (l[[j + 1, 0]] - ax, l[[j + 1, 1]] - ay);
+        // (0.0 +: numpy's sum of two -0 is 0)
+        let t = np_clip((0.0 + (x - ax) * dx + (y - ay) * dy) / np_max(dx * dx + dy * dy, 1e-12), 0.0, 1.0);
+        let (qx, qy) = (ax + t * dx, ay + t * dy);
+        let (ex, ey) = (qx - x, qy - y);
+        let d = (ex * ex + ey * ey).sqrt();
+        if j == 0 || d < best.1 || (d.is_nan() && !best.1.is_nan()) {
+            best = (j, d, t, qx, qy);
+        }
+        if d.is_nan() {
+            break;          // (numpy's argmin: the first NaN)
+        }
+    }
+    Ok(best)
+}
+
+/// The columns of pts (k, c) read at the stations at by np.interp over the stations xp: rampmerges.sample, _at_edge.
+#[pyfunction]
+pub fn bnge_interp_rows<'py>(py: Python<'py>, at: PyReadonlyArray1<'py, f64>, xp: PyReadonlyArray1<'py, f64>,
+                             pts: PyReadonlyArray2<'py, f64>, cols: usize) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (at, xp, pts) = (at.as_array().to_vec(), xp.as_array().to_vec(), pts.as_array());
+    if xp.is_empty() || pts.nrows() != xp.len() || pts.ncols() < cols {
+        return Err(pyo3::exceptions::PyValueError::new_err("bnge_interp_rows: a station for each row"));
+    }
+    let mut out = numpy::ndarray::Array2::<f64>::zeros((at.len(), cols));
+    for c in 0..cols {
+        let fp = pts.column(c).to_vec();
+        for (o, v) in out.column_mut(c).iter_mut().zip(crate::dm::interp(&at, &xp, &fp, None, None)) {
+            *o = v;
+        }
+    }
+    Ok(out.into_pyarray(py))
+}
+
+/// busstations.centroid of (n, 2) points: the ring's by area, else the opened ring's mean (numpy's sum down the rows).
+/// None: numpy's to answer (no point, more columns, rows not one after the other).
+pub fn centroid(xy: PyReadonlyArray2<'_, f64>) -> PyResult<Option<(f64, f64)>> {
+    let r = xy.as_array();
+    let mut n = r.nrows();
+    if n == 0 || r.ncols() != 2 || r.as_slice().is_none() {
+        return Ok(None);
+    }
+    if n >= 2 && np_max((r[[0, 0]] - r[[n - 1, 0]]).abs(), (r[[0, 1]] - r[[n - 1, 1]]).abs()) < 1e-6 {
+        n -= 1;
+    }
+    let (mut x, mut y) = (0.0f64, 0.0f64);
+    for i in 0..n {
+        x += r[[i, 0]];
+        y += r[[i, 1]];
+    }
+    Ok(Some(crate::stationgeom::ring_centroid(xy)?.unwrap_or((x / n as f64, y / n as f64))))
+}
+
+/// centroid() for its test.
+#[pyfunction]
+pub fn bnge_centroid(xy: PyReadonlyArray2<'_, f64>) -> PyResult<Option<(f64, f64)>> {
+    centroid(xy)
+}
+
 /// Is BNGE_NATIVE_MATHS on (for the switch's parts inside other kernels)?
 pub fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -418,5 +579,10 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bnge_over_tunnels, m)?)?;
     m.add_function(wrap_pyfunction!(bnge_deck_beside, m)?)?;
     m.add_function(wrap_pyfunction!(bnge_arc, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_simplify, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_rdp, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_nearest_seg, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_interp_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_centroid, m)?)?;
     Ok(())
 }

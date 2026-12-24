@@ -19,6 +19,7 @@ import nativemaths
 
 import mapcells
 import mapgeom
+import tagrows
 
 log = logging.getLogger("earthd.guardrails")
 
@@ -80,6 +81,11 @@ def _barrier_kind(feats, i):
     if kind == "guard_rail" and str(values.get("material", "")).strip().lower() in CONCRETE_MATERIALS:
         return "jersey_barrier"
     return kind
+
+
+def _barrier_row(feats, i):
+    """Is row i a mapped barrier line (tagrows)?"""
+    return int(feats.kind[i]) == mapgeom.LINE and _barrier_kind(feats, i) is not None
 
 
 def _is_guardrail(feats, i):
@@ -981,7 +987,7 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
         if feats.attrs.get("class") is None and feats.attrs.get("tags") is None:
             continue
         boxes = feats.boxes(frame)
-        for i in range(len(feats)):
+        for i in tagrows.picked(feats, "barriers", ("class", "subtype", "tags"), _barrier_row):
             fid = str(feats.ids[i])
             if fid in seen or int(feats.kind[i]) != mapgeom.LINE:
                 continue

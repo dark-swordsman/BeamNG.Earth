@@ -21,6 +21,7 @@ import dmath
 import dnp
 import mapcells
 import mapgeom
+import tagrows
 
 log = logging.getLogger("earthd.picnic")
 
@@ -57,6 +58,18 @@ def _tags(feats, i):
         if isinstance(values, dict) else {}
     memo[i] = got
     return got
+
+
+class _Later:
+    """An iterable made by make() when it is first asked."""
+
+    def __init__(self, make):
+        self.make, self.got = make, None
+
+    def __iter__(self):
+        if self.got is None:
+            self.got = self.make()
+        return iter(self.got)
 
 
 def _kept(feats, name, frame, make):
@@ -411,16 +424,20 @@ def rows(frame, infra_fn, land_fn, box, elev, osm_fn=None, bld_fn=None):
             loaded.extend(f for f in (osm_fn(keys) or ()) if f is not None and len(f))
         except Exception as ex:
             log.warning("picnic tables: %s: %s", type(ex).__name__, ex)
-    parks = []
-    seen_park = set()
-    for feats in loaded:
-        if feats.attrs.get("class") is None and feats.attrs.get("tags") is None:
-            continue
-        for key, ring in _kept(feats, "parks", frame, lambda: _layer_parks(frame, feats)):
-            if key in seen_park:
+    def found_parks():
+        parks = []
+        seen_park = set()
+        for feats in loaded:
+            if feats.attrs.get("class") is None and feats.attrs.get("tags") is None:
                 continue
-            seen_park.add(key)
-            parks.append(ring)
+            for key, ring in _kept(feats, "parks", frame, lambda: _layer_parks(frame, feats)):
+                if key in seen_park:
+                    continue
+                seen_park.add(key)
+                parks.append(ring)
+        return parks
+    # (BNGE_PROPS_NEAR: made when a table or grill in the tile asks for them)
+    parks = _Later(found_parks) if tagrows.NEAR_ON else found_parks()
     tables, sites, grills = [], [], []
     seen = set()
     for feats in loaded:

@@ -425,6 +425,37 @@ class MergeTest(unittest.TestCase):
         source=[(fid,sp._replace(state=''),p,-100.) for fid,sp,p,lon in rows()]
         self.assertFalse(rampmerges.plans(source))
 
+    def test_a_tile_no_highway_reaches_plans_no_ramps_and_stays_the_same(self):
+        """BNGE_RAMPS_NEAR: every tile round an interchange is the same with and without the test before the plans."""
+        import json
+        from roadlayoutcache import LayoutCache
+        from test_roads import flat
+        for entry in (False, True):
+            f = interchange(entry)
+            frame = relocate(f, 42., -85.)
+            streets = features([[(-900, y), (0, y + 3), (900, y)] for y in (-700, -260, 260, 420, 800)],
+                               ['residential', 'primary', 'secondary', 'service', 'tertiary'],
+                               ids=['s1', 's2', 's3', 's4', 's5'])
+            relocate(streets, 42., -85.)
+            cells, skipped, painted = [f, streets], 0, 0
+            x0, y0, x1, y1 = roads.tile_bbox(0, 0)
+            span = int(1000 // (x1 - x0)) + 1
+            for tx in range(-span, span + 1):
+                for ty in range(-span, span + 1):
+                    got = []
+                    for on in (False, True):
+                        with patch.object(rampmerges, 'NEAR_ON', on), patch.object(rampmerges, '_cache', LayoutCache()), \
+                                patch.object(rampmerges, 'ground', wraps=rampmerges.ground) as made:
+                            walks, props = [], []
+                            ch = roads.build_tile(frame, tx, ty, cells, flat, walks=walks, props=props)
+                            got.append(json.dumps((ch, walks, props), default=repr))
+                        if on:
+                            skipped += not made.called
+                    self.assertEqual(got[0], got[1], (tx, ty))
+                    painted += 'ramp_merge' in got[0]
+            self.assertGreater(skipped, 5)
+            self.assertGreater(painted, 0)
+
     def test_source_join_respects_travel_direction_and_reversed_geometry(self):
         _,sp,p,lon=rows()[0]
         a=('a',sp,np.array([[-100.,0.,10.],[0.,0.,10.]]),lon)

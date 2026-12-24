@@ -24,6 +24,28 @@ def both(fn):
     return got
 
 
+GRADE = """
+import hashlib, sys
+import numpy as np
+sys.path.insert(0, "tests")
+import grading
+from test_grade_binned import random_plans
+h, graded = hashlib.sha1(), 0
+for seed in range(12):
+    rng = np.random.default_rng(seed)
+    pack = grading.PlanPack(random_plans(rng, 60, (0, 0, 900, 900)))
+    for n in [1] * 150 + [2, 7, 30, 400]:
+        x, y = rng.uniform(-60, 960, n), rng.uniform(-60, 960, n)
+        if n == 1 and rng.random() < .3:
+            x = np.repeat(pack.box[int(rng.integers(len(pack.box))), 0], 1)        # (on a plan's box)
+        z = 100 + rng.normal(0, 3, n)
+        got = grading.grade_points(x, y, z, pack, grading.ROAD_LIFT)
+        graded += int((got != z).sum())
+        h.update(np.asarray(got, np.float64).tobytes())
+print(h.hexdigest(), "graded" if graded > 300 else graded)
+"""
+
+
 def bits(v):
     v = np.asarray(v, np.float64)
     return v.shape, v.tobytes()
@@ -172,6 +194,121 @@ class Same(unittest.TestCase):
             self.assertEqual(a.tobytes(), b.tobytes())
             hits += int(a.sum())
         self.assertGreater(hits, 1000)
+
+    def lines(self, rng, n, cols):
+        """A wandering line with repeated points, straight runs and a loop back now and then."""
+        xy = np.cumsum(rng.normal(0, 3, (n, cols)), axis=0)
+        kind = rng.integers(5)
+        if kind == 0:
+            xy = np.round(xy)
+        elif kind == 1 and n > 3:
+            xy[n // 2] = xy[n // 2 - 1]
+            xy[-1] = xy[0]
+        elif kind == 2:
+            xy[:, 1] = xy[:, 0] * 2
+        elif kind == 3:
+            xy[:] = xy[0]
+        return xy
+
+    def test_simplify(self):
+        import navgraph
+        rng = np.random.default_rng(8)
+        cut = 0
+        for turn in range(2500):
+            n, cols = int(rng.choice([1, 2, 3, 4, 9, 40, 200])), int(rng.choice([2, 3, 4]))
+            p = self.lines(rng, n, cols)
+            if turn % 40 == 0:
+                p[int(rng.integers(n)), int(rng.integers(cols))] = np.nan
+            if turn % 7 == 0:
+                p = np.asfortranarray(p)
+            tol, ztol = float(rng.choice([0.0, 0.05, 0.25, 1.0, 5.0])), [None, 0.05, 0.3][turn % 3]
+            a, b = both(lambda: roads.simplify(p, tol, ztol))
+            self.assertEqual(bits(a), bits(b), turn)
+            cut += len(a) < n
+            a, b = both(lambda: navgraph._rdp(p[:, :2], tol))
+            self.assertEqual((a.dtype, a.tolist()), (b.dtype, b.tolist()), turn)
+        self.assertGreater(cut, 300)
+
+    def test_nearest_line(self):
+        import exitsigns
+        rng = np.random.default_rng(9)
+        for turn in range(1500):
+            rows = [(f"r{j}", None, self.lines(rng, int(rng.integers(1, 30)), int(rng.choice([2, 3]))), 0.0)
+                    for j in range(int(rng.integers(0, 4)))]
+            if rows and turn % 9 == 0:
+                rows.append(("same", None, rows[0][2].copy(), 0.0))         # (a tie: the first stays)
+            q = rng.normal(0, 10, 2) if turn % 4 or not rows else rows[0][2][0, :2].copy()
+            a, b = both(lambda: exitsigns._nearest(q, rows))
+            self.assertEqual(a is None, b is None)
+            if a is None:
+                continue
+            self.assertIs(a[3], b[3])
+            self.assertEqual((a[1], a[4]), (b[1], b[4]), turn)
+            for i in (0, 5, 6, 7):
+                self.assertEqual(bits(a[i]), bits(b[i]), (turn, i))
+
+    def test_stations_read_along_a_line(self):
+        import rampmerges
+        rng = np.random.default_rng(10)
+        for turn in range(1000):
+            p = self.lines(rng, int(rng.integers(1, 40)), int(rng.choice([3, 4])))
+            at = np.sort(rng.uniform(-5, 80, int(rng.integers(0, 50)))) if turn % 5 else float(rng.uniform(-5, 50))
+            a, b = both(lambda: rampmerges.sample(p, at))
+            self.assertEqual(bits(a), bits(b), turn)
+            s = np.sort(rng.uniform(0, 60, len(p)))
+            a, b = both(lambda: rampmerges._at_edge((s, p), np.atleast_1d(at)))
+            self.assertEqual(bits(a), bits(b), turn)
+
+    def test_centroid(self):
+        import busstations
+        import fast
+        rng = np.random.default_rng(13)
+        means = 0
+        for turn in range(3000):
+            n = int(rng.choice([1, 2, 3, 4, 5, 9, 40, 300]))
+            p = self.lines(rng, n, 2)
+            if turn % 6 == 0:
+                p = np.concatenate([p, p[:1]])
+            if turn % 50 == 0:
+                p = p * -0.0
+            if turn % 77 == 0:
+                p[0, 0] = np.nan
+            a, b = busstations.centroid(p), fast._ef.bnge_centroid(p)
+            self.assertEqual(bits(a), bits(b), (turn, p[:4]))
+            means += fast._ef.ring_centroid(p) is None
+        self.assertGreater(means, 300)
+
+    def test_grading_few_points_of_many_plans(self):
+        """The heights of the points alone, in tens and all at once under many roads: with the switch read (once a
+        process) on and off."""
+        import subprocess
+        got = [subprocess.run([sys.executable, "-W", "ignore", "-c", GRADE], cwd=os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), env={**os.environ, "BNGE_NATIVE_MATHS": on}, capture_output=True, text=True,
+            check=True).stdout for on in ("", "1")]
+        self.assertEqual(got[0], got[1])
+        self.assertIn("graded", got[0])
+
+    def test_station_distances(self):
+        import gasstations
+        rng = np.random.default_rng(11)
+        for turn in range(400):
+            ln = self.lines(rng, int(rng.integers(2, 30)), 2)
+            pts = rng.normal(0, 20, (int(rng.integers(0, 12)), 2))
+            a, b = both(lambda: gasstations._seg_dist(pts, ln[:-1], ln[1:]))
+            self.assertEqual(bits(a), bits(b), turn)
+
+    def test_crossings_with_their_ground_line(self):
+        rng = np.random.default_rng(12)
+        some = 0
+        for turn in range(300):
+            deck = [self.lines(rng, int(rng.integers(2, 12)), 2) for _ in range(int(rng.integers(0, 3)))]
+            ground = [self.lines(rng, int(rng.integers(1, 30)), 2) for _ in range(int(rng.integers(0, 9)))]
+            want = [c + (g,) for c, g in zip(roads._crossings(deck, ground), roads.fast_crossing_ground(deck, ground))]
+            got = both(lambda: roads._crossings_ground(deck, ground))[1]
+            self.assertEqual([(c[0], c[1], c[2].tobytes(), c[3]) for c in want],
+                             [(c[0], c[1], c[2].tobytes(), c[3]) for c in got])
+            some += bool(got)
+        self.assertGreater(some, 50)
 
 
 if __name__ == "__main__":

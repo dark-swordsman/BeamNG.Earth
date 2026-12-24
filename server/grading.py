@@ -9481,6 +9481,8 @@ def bridge_lifts(line, all_bridges, ground_lines, z_at, chain=None, rail_lines=(
 
     def tagged(lns, gls):
         """roads._crossings(lns, gls), each with its ground line's index after it when per (fast_crossing_ground)."""
+        if per and nativemaths.ON:
+            return roadsmod._crossings_ground(lns, gls)
         got = roadsmod._crossings(lns, gls)
         return [c + (g,) for c, g in zip(got, roadsmod.fast_crossing_ground(lns, gls))] if per and got else got
     zu_at = z_at if under_z is None else under_z

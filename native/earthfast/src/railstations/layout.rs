@@ -25,6 +25,15 @@ fn centre(d: &Obj) -> PyResult<Point> {
                     return point(&c);
                 }
             }
+            // (its first asking: busstations.centroid's native part here, kept as it keeps it)
+            if let Some(v) = it.get_item("xy")? {
+                if let Ok(a) = v.extract::<numpy::PyReadonlyArray2<'_, f64>>() {
+                    if let Some((x, y)) = crate::chainmaths::centroid(a)? {
+                        it.set_item("_c", numpy::PyArray1::from_slice(d.py(), &[x, y]))?;
+                        return Ok(Point(x, y));
+                    }
+                }
+            }
         }
     }
     point(

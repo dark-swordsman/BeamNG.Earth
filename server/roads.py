@@ -7860,6 +7860,8 @@ def simplify(pts, tol=None, ztol=None):
         tol = roadsmooth.SIMPLIFY_M if roadsmooth.ON else SIMPLIFY_M
     if len(pts) < 3:
         return pts
+    if nativemaths.ON and nativemaths.f64_2d(pts):
+        return pts[nativemaths.simplify(pts, tol, ztol)]
     keep = np.zeros(len(pts), bool)
     keep[0] = keep[-1] = True
     stack = [(0, len(pts) - 1)]
@@ -8807,6 +8809,17 @@ def _crossings(lines, ground_lines):
     fast.require(240, "segment_crossings_lists")
     got = _crossing_kernel()(_lines64(lines), _lines64(ground_lines))
     return [(pi, arc, np.array([x, y])) for pi, _g, arc, x, y in got]
+
+
+def _crossings_ground(lines, ground_lines):
+    """_crossings, each with fast_crossing_ground's index after it, from one scan."""
+    import fast
+    lines, ground_lines = list(lines), list(ground_lines)
+    if not lines or not ground_lines:
+        return []
+    fast.require(240, "segment_crossings_lists")
+    return [(pi, arc, np.array([x, y]), int(g))
+            for pi, g, arc, x, y in _crossing_kernel()(_lines64(lines), _lines64(ground_lines))]
 
 
 def crossing_clear(depth, cls):
@@ -15881,6 +15894,48 @@ def _rs_skew_ground_ends(chunks, skews):
             c[f"rs_sk{e}"] = [round(float(d[0]), 6), round(float(d[1]), 6)]
 
 
+def deck_clearances(decks, exact, depths=None, walks=None, shift_of=None, width_of=None):
+    """BNGE_SIGNAL_SPOTS: _deck_clearance of every deck chunk _deck_chunks makes of the parts decks, without the chunks:
+    no paint, reach, ramp layouts or junction surfaces, which the AI graph's signals do not look at. The same (points,
+    half widths, depth) (a part wholly inside `exact` once, where _deck_chunks has it as context and drawn: a clearance
+    test over all of them answers the same), None where a union of decks (BNE_ROADSHAPE=sheet) cuts them."""
+    if roadshape.SHEET:
+        return None
+    walks, depths = walks or {}, depths or {}
+    x0, y0, x1, y1 = exact
+    m = DECK_CONTEXT_M
+    j = 3 * roadmesh.JUNCTION_MAX_PART_M + DECK_CONTEXT_M
+    counts = {}
+    for fid, _sp, _pts, _lon in decks:
+        counts[fid] = counts.get(fid, 0) + 1
+    out = []
+    for fid, spec, pts, _lon in decks:
+        pts = np.asarray(pts, np.float64)
+        joint = counts[fid] == 1 and not dnp.norm(np.diff(pts[:, :2], axis=0), axis=1).sum() > roadmesh.JUNCTION_MAX_PART_M
+        sh = shift_of(fid, pts) if shift_of else None
+        line = offset_polyline(pts, sh) if sh is not None else pts
+        dw, dc = _deck_frame(spec, walks.get(fid))
+        line = offset_polyline(line, dc) if dc else line
+        w = j if joint else m
+        boxes = [(x0 - w, y0 - w, x1 + w, y1 + w)]
+        if len(line) and (line[:, 0].min() < x0 or line[:, 0].max() > x1 or line[:, 1].min() < y0 or line[:, 1].max() > y1):
+            boxes.append((x0, y0, x1, y1))
+        look = {**_deck_look(spec), "deck": True}
+        for box in boxes:
+            for piece in clip_polyline(line, *box):
+                for c in split(_deck_rows(piece, None)):
+                    if len(c) < 2:
+                        continue
+                    ch = _chunk(look, dw, c)
+                    ws = width_of(fid, c) if width_of else None
+                    if ws is not None:
+                        ch["ws"] = [round(float(x + dw - spec.width), 3) for x in ws]
+                    if fid in depths:
+                        ch["dd"] = round(float(depths[fid]), 3)
+                    out.append(_deck_clearance(ch))
+    return out
+
+
 def _deck_clearance(ch):
     """A generated deck chunk's (points, half-width per segment, slab-plus-girder depth) for RoadClearance."""
     half = np.asarray(ch.get("ws", ch["w"]), np.float64) / 2
@@ -16640,7 +16695,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         rings={fid for fid, (f, i, sp) in seen.items() if is_ring(f, i)}, no_decal=lot_aisles, exact=wexact)
     chunks.extend(corner_chunks)
     import rampmerges, roadmarkings
-    merge_layouts = rampmerges.ground(frame, cells, urban_fn, widths, left_hand)
+    merge_layouts = [] if rampmerges.NEAR_ON and not rampmerges.reaches(
+        frame, cells, urban_fn, widths, left_hand, {r[0] for r in roads}, box) else \
+        rampmerges.ground(frame, cells, urban_fn, widths, left_hand)
     ramp_connections = rampmerges.connections(roads)
     going_on = _going_on(roads)
     straight, stems, whole = line_through(roads)

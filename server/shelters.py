@@ -21,6 +21,7 @@ import dnp
 
 import mapcells
 import mapgeom
+import tagrows
 
 log = logging.getLogger("earthd.shelters")
 
@@ -408,7 +409,7 @@ def rows(frame, infra_fn, box, elev, roads=(), road_cell_fn=None, country=None):
         if feats is None or not len(feats) or feats.attrs.get("class") is None and feats.attrs.get("tags") is None:
             continue
         boxes = feats.boxes(frame)
-        for i in range(len(feats)):
+        for i in tagrows.picked(feats, "shelters", ("class", "tags"), is_shelter):
             fid = str(feats.ids[i])
             if fid in seen or not is_shelter(feats, i):
                 continue

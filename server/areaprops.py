@@ -30,6 +30,7 @@ import fast
 import dmath
 import dnp
 import mapgeom
+import tagrows
 
 log = logging.getLogger("earthd.places")
 
@@ -159,6 +160,11 @@ def _maybe(feats, i):
     return any(k in raw for k in KEYWORDS)
 
 
+def _place_row(feats, i):
+    """Could row i be a place's outline (tagrows)?"""
+    return int(feats.kind[i]) == mapgeom.POLYGON and _maybe(feats, i)
+
+
 def _cls(feats, i):
     c = feats.attrs.get("class")
     return str(c[i]).strip().lower() if c is not None and i < len(c) else ""
@@ -260,7 +266,7 @@ def _places(frame, md, keys):
                 mine = []
                 ids = getattr(feats, "ids", None)
                 src = feats.attrs.get("src_record")
-                for i in range(len(feats.kind)):
+                for i in tagrows.picked(feats, "places", ("class", "tags"), _place_row):
                     if int(feats.kind[i]) != mapgeom.POLYGON or not _maybe(feats, i):
                         continue
                     kind = kind_of(feats, i, layer)
@@ -899,7 +905,8 @@ def _street_points(frame, md, keys, box):
     out, seen = [], set()
     for feats in _layers(md, keys, "infrastructure"):
         memo = feats.__dict__.setdefault("_pl_street", {})
-        fkey = (frame.lat0, frame.lon0, frame.h0)
+        near = tagrows.near(feats, frame, box)
+        fkey = (frame.lat0, frame.lon0, frame.h0) + (() if near is None else tuple(box))
         mine = memo.get(fkey)
         if mine is None:
             mine = []
@@ -907,6 +914,8 @@ def _street_points(frame, md, keys, box):
             ids = getattr(feats, "ids", None)
             if cls is not None:
                 want = np.isin(np.asarray(cls).astype(str), list(STREET_KINDS))
+                if near is not None:
+                    want &= near
                 for i in np.flatnonzero(want).tolist():
                     kind, hidden = street_kind(feats, i)
                     if kind is None or int(feats.kind[i]) not in (mapgeom.POINT, mapgeom.POLYGON):

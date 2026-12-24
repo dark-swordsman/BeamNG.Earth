@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import dmath
 import dnp
+import nativemaths
+import tagrows
 
 log = logging.getLogger("earthd.gasstations")
 
@@ -626,6 +628,8 @@ def _area_pts(x, y, yaw):
 
 def _seg_dist(pts, a, b):
     """(M,) distance of each point to the nearest of segments a -> b ((K, 2) each)."""
+    if nativemaths.ON:
+        return nativemaths.seg_dist(pts, a, b).min(1)
     d = b - a
     L2 = np.maximum((d * d).sum(1), 1e-12)
     t = np.clip(((pts[:, None, :] - a[None]) * d[None]).sum(2) / L2[None], 0.0, 1.0)
@@ -1700,6 +1704,12 @@ def buildings_touching(frame, layers, x, y, r):
     return out
 
 
+def _public_row(f, i):
+    """Is row i a public road with a line (tagrows)?"""
+    import buildings
+    return str(f.attrs["class"][i]) in buildings.THROUGH_CLASSES and f.part_off[i + 1] != f.part_off[i]
+
+
 def drive_lines(frame, layers, x, y, r):
     """(centreline (k, 2), half carriageway width) of the public roads (buildings.THROUGH_CLASSES) with a point within
     r of (x, y) in frame, each road once; the width as the road mesh draws it (roads.road_specs: lane counts, width
@@ -1712,7 +1722,15 @@ def drive_lines(frame, layers, x, y, r):
             continue
         xy = f.xy_in(frame)
         bb = f.boxes(frame)                     # (only the roads near: review I6)
-        near = np.flatnonzero((bb[:, 0] <= x + r) & (bb[:, 2] >= x - r) & (bb[:, 1] <= y + r) & (bb[:, 3] >= y - r))
+        if tagrows.ON:          # (the public roads' boxes only: a power line asks for each of its towers)
+            pub = tagrows.array(f, "drive_lines", ("class",), _public_row)
+            kb = f.__dict__.get("_drive_boxes")
+            if kb is None or kb[0] is not bb or kb[1] is not pub:
+                kb = f.__dict__["_drive_boxes"] = (bb, pub, bb[pub])
+            b = kb[2]
+            near = pub[(b[:, 0] <= x + r) & (b[:, 2] >= x - r) & (b[:, 1] <= y + r) & (b[:, 3] >= y - r)]
+        else:
+            near = np.flatnonzero((bb[:, 0] <= x + r) & (bb[:, 2] >= x - r) & (bb[:, 1] <= y + r) & (bb[:, 3] >= y - r))
         specs = f.__dict__.get("_gas_specs")
         for i in near.tolist():
             fid, cls = str(f.ids[i]), str(f.attrs["class"][i])
