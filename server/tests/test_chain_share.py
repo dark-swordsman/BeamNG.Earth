@@ -25,8 +25,9 @@ def hill(la, lo):
     return 10.0 + np.maximum(0.0, 40.0 - np.abs(e) * 0.4)
 
 
-def tunnel(width_class="residential", x1=100):
-    return features([[(-100, 0), (0, 0)], [(0, 0), (x1, 0)], [(-300, 0), (-100, 0)]], [width_class] * 3,
+def tunnel(width_class="residential", x1=100, x0=-300, ground_class=None):
+    return features([[(-100, 0), (0, 0)], [(0, 0), (x1, 0)], [(x0, 0), (-100, 0)]],
+                    [width_class] * 2 + [ground_class or width_class],
                     flags=[(0, "is_tunnel"), (1, "is_tunnel")], ids=["ta", "tb", "road"])
 
 
@@ -101,6 +102,8 @@ class ChainShareTest(unittest.TestCase):
         self.process(cls, make(), elev, kind)
         wet = mock.Mock(side_effect=lambda la, lo: np.zeros(np.shape(la)))
         for name, args in (("a wider road", dict(f=tunnel("primary"))), ("a longer line", dict(f=tunnel(x1=101))),
+                           ("a longer ground road", dict(f=tunnel(x0=-301))),
+                           ("a wider ground road", dict(f=tunnel(ground_class="primary"))),
                            ("another ground", dict(share=("h",))), ("another map release", dict(md=MD("r2"))),
                            ("water known", dict(setup=lambda t: setattr(t, "wet", wet))),
                            ("a ground no other process has", dict(share=None))):

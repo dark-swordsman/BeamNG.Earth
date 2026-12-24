@@ -172,12 +172,29 @@ def key_of(prof, comp, pool, ground):
     h = hashlib.sha256()
     _feed(h, [FORMAT, type(prof).__name__, prof.share[0], prof.region, list(comp),
               [getattr(prof, n, None) is not None for n in ("wet", "water", "raw", "ends", "stage", "infra_fn", "water_fn")],
-              pool, ground])
-    ids = {k[0] for k in pool} | {k[0] for k in ground}
-    with prof.lock:         # (what loading the cells noted beside them)
-        side = [{k: v for k, v in sorted(prof.__dict__.get(n, {}).items(), key=repr)
-                 if (k[0] if type(k) is tuple else k) in ids} for n in ("_maxh", "_gcls", "_ghw", "_hw")]
-    _feed(h, side)
+              pool])
+    # (the ground: thousands of roads, the same lists from the cells' entries for every chain (_cell_entries, not to be
+    # changed): each hashed once. What loading the cells noted beside them (_maxh by road id, the others by the road's
+    # ground key) in the ground's order, which is in the key itself)
+    kept = prof.__dict__.setdefault("_share_digests", {})
+    seen = {k[0] for k in pool}
+    with prof.lock:
+        maxh, gcls, ghw, hw = (prof.__dict__.get(n) or {} for n in ("_maxh", "_gcls", "_ghw", "_hw"))
+        side = [[maxh.get(str(k[0])) for k in pool], [maxh.get(str(k[0])) for k in ground if k[0] not in seen],
+                [(gcls.get(k), ghw.get(k), hw.get(k)) for k in ground]]
+    rows = []
+    for k, v in ground.items():
+        got = kept.get(k)
+        if got is None or got[0] is not v:
+            one = hashlib.sha256()
+            _feed(one, [k, v])
+            got = kept[k] = (v, one.digest())
+        rows.append(got[1])
+    h.update(b"G%d:" % len(rows) + b"".join(rows))
+    s = repr(side)
+    if " at 0x" in s:
+        raise Unshared("side")
+    h.update(s.encode())
     return h.hexdigest()
 
 
