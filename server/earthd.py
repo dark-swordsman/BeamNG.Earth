@@ -123,6 +123,7 @@ import places as placesmod  # noqa: E402
 import placedetails as placedetailsmod  # noqa: E402
 import runtimeprofiler
 import streamleases
+import poollayout  # noqa: E402
 import pools as poolsmod  # noqa: E402
 import v2host  # noqa: E402
 import smallorder as smallordermod  # noqa: E402
@@ -14217,11 +14218,16 @@ async def main_async(args, restart=None):
                       procs, "none: everything in the server's own process"))
     ctx = multiprocessing.get_context("spawn") if args.block_process == "on" and procs > 1 else None
     import memcaps      # (fork experiment, off: the caches' caps by this run's processes, before a worker starts)
-    memcaps.publish(memory_layout(args, compact, procs, ctx is not None), budget.LIMIT_MB)
+    layout = memory_layout(args, compact, procs, ctx is not None)
+    # (fork experiment, off: the processes by the memory limit or by hand, poollayout.py; the desktop tier only)
+    chosen = {}
+    if poollayout.MODE and ctx is not None and getattr(args, "tier", None) is None:
+        layout = chosen = poollayout.apply(args, budget.LIMIT_MB, layout)
+    memcaps.publish(layout, budget.LIMIT_MB)
     memcaps.start_log()
     if ctx is not None and procs > 2:
         for lane in (LANE_REQUEST, LANE_PREFETCH):
-            if compact and block_pools:
+            if (compact or chosen.get("block") == 1) and block_pools:
                 # (a lean tier: the prefetch lane in the request lane's process, its blocks after the requested ones:
                 # Server.block_shared, submit_low)
                 block_pools.append(block_pools[0])
@@ -14235,7 +14241,7 @@ async def main_async(args, restart=None):
                 # (2026-11-04; blockworker._read_warm skips the empty list)
                 warm_q.put_nowait((None, 0.0, 0.0, []))
             block_pools.append((v2_pool(
-                "block", prefetch_procs() if lane == LANE_PREFETCH else 1,
+                "block", (chosen["block"] - 1 if chosen else prefetch_procs()) if lane == LANE_PREFETCH else 1,
                 v2host.P1 if lane == LANE_PREFETCH else v2host.P0, "block-ahead" if lane == LANE_PREFETCH else "block-req",
                 mp_context=ctx, initializer=blockworker.init,
                 initargs=(args.cache_dir, args.offline, args.roads == "on",
@@ -14245,7 +14251,7 @@ async def main_async(args, restart=None):
                           logging.getLogger().level, airports_run, args.sea == "on", 0,
                           roadsmod.ROADS_IN_GROUND, args.gas_stations == "on" and args.roads == "on",
                           args.regional_poles)), warm_q))
-        if args.near_visual == "detail" and photo_process():
+        if args.near_visual == "detail" and (chosen["photo"] if chosen else photo_process()):
             # requested blocks' photos and stand-ins in a process of their own (Server._base_process / _stand_in)
             photo_pool = poolsmod.RespawningPool(
                 "photo", 1, mp_context=ctx, initializer=blockworker.init,
@@ -14274,9 +14280,14 @@ async def main_async(args, restart=None):
     # (bound once: the small tier's compact layout on the local SlotPool route takes its jobs by class; ROAD_ORDER
     # roads-first: the other layouts' road pool on that route, smallorder.py)
     small_order = smallordermod.wanted(getattr(args, "tier", None), compact, v2host.ON, ROAD_SLOTS, ROAD_ORDER)
+    # (merged: poollayout's choice without a far building process, its jobs in the road processes: that same order there)
+    merged = bool(chosen) and args.buildings == "on" and not chosen.get("farbld")
+    if merged:
+        small_order = smallordermod.wanted("small", True, v2host.ON, ROAD_SLOTS)
     if ctx is not None and args.roads == "on" and args.road_processes > 0:
         if small_order == "small":
-            log.info("road processes: road tiles first, a trees batch soon, far geotiles after (the small tier)")
+            log.info("road processes: road tiles first, a trees batch soon, far geotiles after (%s)",
+                     "no far building process" if merged else "the small tier")
         elif small_order:
             log.info("road processes: road tiles first, then trees batches after a %.1f s grace (roads-first order)",
                      smallordermod.GRACE_S)
@@ -14299,17 +14310,18 @@ async def main_async(args, restart=None):
                           airports_run, args.sea == "on", NICE_ROADS, roadsmod.ROADS_IN_GROUND,
                           False, args.regional_poles))
     far_bld_pool = None
-    if road_pool is not None and args.buildings == "on" and not compact:     # (compact: in the road processes)
+    if road_pool is not None and args.buildings == "on" and not compact and not merged:   # (else in the road processes)
         far_bld_pool = poolsmod.RespawningPool(   # far building tiles (blockworker.far_buildings_tile)
             "far building", 1, mp_context=ctx, initializer=blockworker.init, over_limit_gate=True,
             initargs=(args.cache_dir, args.offline, True, args.grading == "on", args.road_widths == "on",
                       args.surface == "on", None, logging.getLogger().level,
                       airports_run, args.sea == "on", NICE_FAR_BUILDINGS, roadsmod.ROADS_IN_GROUND))
     late_pool = None
-    if road_pool is not None and not compact and latework.ON and revisitmod.ON:
+    late_n = chosen.get("late", 0) if chosen else latework.processes()
+    if road_pool is not None and not compact and latework.ON and revisitmod.ON and late_n:
         # road content built short, built again once its lidar is in (latework.py): the lowest priority
         late_pool = poolsmod.RespawningPool(
-            "late", latework.processes(), mp_context=ctx, initializer=blockworker.init_late,
+            "late", late_n, mp_context=ctx, initializer=blockworker.init_late,
             initargs=(args.cache_dir, args.offline, True, args.grading == "on", args.road_widths == "on",
                       args.surface == "on", None, logging.getLogger().level,
                       airports_run, args.sea == "on", NICE_LATE, roadsmod.ROADS_IN_GROUND,
@@ -14403,6 +14415,7 @@ async def main_async(args, restart=None):
     server.photo_pool = photo_pool
     # the whole server held to its RAM limit (memwatch.py: caches dropped, a pool's processes replaced)
     memwatchmod.register(*[m for p in [p for p, _q in block_pools] + [photo_pool, far_pool, road_pool, far_bld_pool]
+                           + ([late_pool] if memwatchmod.WATCH_LATE else [])
                            for m in (poolsmod.members(p) if isinstance(p, poolsmod.SlotPool) else [p])])
     memwatchmod.start()
     if jobtrace.ON:     # (BNGE_JOBTRACE: this process's memory census, a "mem" record every jobtrace.CENSUS_S)
@@ -14863,20 +14876,22 @@ def machine_profile(args, small):
         # speed: at 87 mph a Steam Deck's server drew a full ground photo for every block (several CPU-s each) and the
         # road collision fell behind the car (2026-10-30)
         FAST_BASE_V = SMALL_FAST_BASE_V
-        if args.road_processes == ROAD_PROCESSES:
+        if args.road_processes == ROAD_PROCESSES and not poollayout.kept(args, "road_processes"):
             args.road_processes = budget.SMALL_ROAD_PROCESSES
-        if args.workers == WORKERS:
+        if args.workers == WORKERS and not poollayout.kept(args, "workers"):
             args.workers = budget.SMALL_FAR_WORKERS
         if budget.SMALL_ANALYSES_OFF:
             args.deshadow, args.colormatch = "off", "off"
         args.tier = budget.tier()
-        if args.tier == "small" and SMALL_COMPACT and args.workers in (WORKERS, budget.SMALL_FAR_WORKERS):
+        if args.tier == "small" and SMALL_COMPACT and args.workers in (WORKERS, budget.SMALL_FAR_WORKERS) \
+                and not poollayout.kept(args, "workers"):
             args.workers = budget.LEAN_FAR_WORKERS      # (the compact layout's one far-tile process: main_async)
         if args.tier in ("lean", "emergency"):
             # (the lean tiers: one road-tile process and, with LEAN_PROCS 4, one far-tile process; main_async)
-            if args.road_processes in (ROAD_PROCESSES, budget.SMALL_ROAD_PROCESSES):
+            if args.road_processes in (ROAD_PROCESSES, budget.SMALL_ROAD_PROCESSES) \
+                    and not poollayout.kept(args, "road_processes"):
                 args.road_processes = budget.LEAN_ROAD_PROCESSES
-            if args.workers in (WORKERS, budget.SMALL_FAR_WORKERS):
+            if args.workers in (WORKERS, budget.SMALL_FAR_WORKERS) and not poollayout.kept(args, "workers"):
                 args.workers = budget.LEAN_FAR_WORKERS
         if args.tier == "emergency" and EMERGENCY_TRIM:
             # (4-6 GB, below what the game itself needs: the world's extras off, its ground and roads kept. In a 0.9 GB
@@ -14893,7 +14908,7 @@ def machine_profile(args, small):
                  "off (budget.py; BNGE_BUDGET=desktop for the desktop sizes)",
                  {"lean": "low-memory", "emergency": "very low memory"}.get(args.tier, "small"),
                  budget.total_gb() or 0, args.workers, args.road_processes)
-    elif args.road_processes == ROAD_PROCESSES and os.environ.get("BNGE_ROAD_PROCS_ASIS") != "1":   # (debug: 2 kept)
+    elif args.road_processes == ROAD_PROCESSES and not poollayout.kept(args, "road_processes"):
         # (by the threads, and at most what the RAM limit holds: budget.desktop_sizes, ~1.2 GB a road process)
         sizes = budget.desktop_sizes()
         args.road_processes = min(budget.road_processes(), sizes[4]) if sizes else budget.road_processes()
@@ -14904,7 +14919,7 @@ def machine_profile(args, small):
     # (settings page; BNGE_SERVER_CORES, cpupin.split), two per core: a server set to a few cores still had the far-tile
     # processes of all the machine's CPUs (2026-12-02)
     args.far_max = args.workers
-    if not small and (budget.total_gb() or 0) >= 24 and os.environ.get("BNGE_ROAD_PROCS_ASIS") != "1":   # (debug: no burst)
+    if not small and (budget.total_gb() or 0) >= 24 and not poollayout.kept(args, "workers"):
         sizes = budget.desktop_sizes()
         args.far_max = max(args.workers, min((os.cpu_count() or 4) - 4, FAR_MAX_DESKTOP, sizes[5] if sizes else 99,
                                              FAR_PER_CORE * _chosen_cores() or 99))

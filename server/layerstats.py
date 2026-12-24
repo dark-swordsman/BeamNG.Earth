@@ -17,6 +17,11 @@ read and decompressed), build (made from the sources), load (the rest of getting
 r-make, restore (a kept roads layer: file, decompression, objects, the rest); osm, local, lanes, sections, smooth,
 store, drive (the roads' own steps); buildings; raster; rest.
 
+"roads not kept": how many roads layers were made and not kept on disk (roadlayercache), by reason: split (its lane
+sections split out: mapdata.SPLIT_KEPT), no key (a stand-in, nothing to keep it under), stand-in, expires, fault,
+rail_tags / lane_tags / osm_tags (that join not whole), neighbour, neighbour tags, or what the file cannot give back.
+Those cells are made again at the next load.
+
 No layer is made otherwise for it."""
 import atexit
 import contextlib
@@ -35,6 +40,7 @@ _lock = threading.Lock()
 _layers = {}            # layer -> [loads, repeats, restored, failed, bytes, wall, cpu, {step: [wall, cpu]}]
 _seen = set()
 _askers = {}            # (layer, who) -> times
+_unkept = {}            # why -> roads layers made and not kept on disk for it
 _here = threading.local()
 _nothing = contextlib.nullcontext()
 
@@ -122,7 +128,7 @@ def end(r):
             _seen.add(k)
 
 
-_THROUGH = ("mapdata", "mapcells", "runtimeprofiler", "thread", "threading", "layerstats")     # (passed on the way to the asker)
+_THROUGH = ("mapdata", "mapcells", "runtimeprofiler", "thread", "threading", "layerstats", "revisit")     # (passed on the way to the asker)
 _NAMES = ("<lambda>", "infra_fn", "water_fn", "land_fn", "bld_fn", "cell_fn", "one")
 
 
@@ -142,11 +148,19 @@ def asked(layer):
         _askers[layer, who] = _askers.get((layer, who), 0) + 1
 
 
+def unkept(why):
+    """A roads layer made and not kept on disk (roadlayercache), and why: made again at its next load."""
+    if ON:
+        with _lock:
+            _unkept[why] = _unkept.get(why, 0) + 1
+
+
 def line():
     """The totals so far as one log line, or None: nothing loaded."""
     with _lock:
         layers = {n: (*a[:7], {s: tuple(v) for s, v in a[7].items()}) for n, a in _layers.items()}
         askers = dict(_askers)
+        why = sorted(_unkept.items(), key=lambda x: (-x[1], x[0]))
     if not layers:
         return None
     import memcaps
@@ -157,6 +171,8 @@ def line():
         out.append(f"{n} {loads} loads {repeats} repeats {restored} restored {failed} failed {size / 1e6:.0f} MB "
                    f"{wall:.2f}/{cpu:.2f} s (" + ", ".join(f"{s} {w:.2f}/{c:.2f}" for s, (w, c) in top) + ")"
                    + (" asked by " + ", ".join(f"{w} {c}" for w, c in who) if who else ""))
+    if why:
+        out.append("roads not kept: " + ", ".join(f"{w} {c}" for w, c in why[:STEPS_SHOWN]))
     return f"map layers: {memcaps.role} pid {os.getpid()}, wall/cpu: " + "; ".join(out)
 
 
@@ -176,6 +192,7 @@ def _forget():
     _lock = threading.Lock()
     _layers.clear()
     _askers.clear()
+    _unkept.clear()
     _seen.clear()
 
 

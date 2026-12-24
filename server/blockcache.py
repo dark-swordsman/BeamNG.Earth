@@ -135,12 +135,13 @@ def prune_latest(cache_dir, days=LATEST_DAYS, now=None):
 _ENV_IGNORED = frozenset({
     "BNGE_BLOCKCACHE", "BNGE_BLOCKCACHE_MB", "BNGE_PLAN_RUN", "BNGE_ROADZ_SESSION", "BNGE_TRACEMALLOC", "BNGE_SAMPLE",
     "BNGE_STACK_DUMP_S", "BNGE_NETLOG", "BNGE_NETSTATE", "BNGE_DEM_STATS", "BNGE_FACTS_LOG", "BNGE_SPECS_LOG", "BNGE_SPECS_KEEP_RULE", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
-    "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS",
+    "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS",
+    "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT",
     "BNGE_FARTRACE",
     "BNGE_SERVER_CORES", "BNGE_SERVER_CORE_CLASS", "BNGE_BUDGET", "BNGE_SHED_MB", "BNGE_DUCKDB_THREADS", "BNGE_DEM_MEM_TILES",
     "BNGE_MAPDATA_MB",
     # (fork experiments: what the caches keep and when freed memory goes back, never what is made)
-    "BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BNGE_MEM_LAYOUT",
+    "BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BNGE_MEM_LAYOUT", "BNGE_LAYOUT", "BNGE_WATCH_LATE",
     "BNGE_CACHE_LOG_S", "BNGE_MAP_STATS", "BNGE_MMAP_KB", "BNGE_TRIM_S", "BNGE_TRIM_JOB_S", "BNGE_SHED_MORE",
     "BNGE_DEM_MIRROR_MB", "BNGE_DEM_MIRROR_ZSTD", "BNGE_PEERS", "BNGE_SHARE_PORT", "BNGE_SHARE_WAIT_S",
     "BNGE_SHARE_PREFETCH_M", "BNGE_SHARE_BPS", "BNGE_NET_MBPS", "BNGE_NET_LATENCY_MS", "BNGE_CDN_BASE",
@@ -176,7 +177,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_STALE_ANY_SWITCHES",
     # (tq384 stage 0's opt-in job trace and its run id: records only, jobtrace.py; through BNGE_SERVER_ENV too, env_key)
     "BNGE_JOBTRACE", "BNGE_JOBTRACE_RUN",
-    "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_NO_THP", "BNGE_ROAD_PROCS_ASIS",        # (debug, fork: memprobe.py, records only)
+    "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_NO_THP",        # (debug, fork: memprobe.py, records only)
     # (tq408's opt-in short-retry climb, roads.SHORT_CLIMB: when a short road tile is built again, never what; through
     # BNGE_SERVER_ENV too, env_key)
     "BNGE_SHORT_CLIMB",

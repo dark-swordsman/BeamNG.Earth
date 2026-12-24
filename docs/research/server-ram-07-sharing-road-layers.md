@@ -105,15 +105,44 @@ Does a block worker need the whole layer? CODE-READ, the main readers only:
 |---|---|---|
 | infrastructure | Paint: outlines, class, surface of lots, yards and squares. Bridges and road tile props: tags of a few rows | **Yes.** `BNGE_LAZY_TAGS=1` keeps every reader and drops the padding |
 | land_use | Paint: outlines, class, subtype, surface; a square's own tags | The same switch |
-| canopy | Heights of trees for the generated ground photo | **Already shared**: a 4.2 MB mapped file. The cache still counts 6.3 MB a cell. Counting mapped arrays as 0 frees that for nothing |
+| canopy | Heights of trees for the generated ground photo | **Already shared**: a 4.2 MB mapped file. The cache still counts 6.3 MB a cell. `BNGE_MAP_MAPPED_FREE=1` counts it 0 (below) |
 | buildings | Street widths: walls, already kept on disk. Photo mask: outlines and heights | Possible: outlines and heights only. ~20 MiB in Auto |
 | water | Sea and lake rasters (kept), bridge ends | Small already |
 | landcover | One byte a pixel, 56 KB a cell | It is the answer already. It only has to stay in the cache |
 
+## Mapped arrays in the cap (`BNGE_MAP_MAPPED_FREE=1`, off by default)
+
+- **What counts 0:** an array the kept layer still holds as a view of a mirror file's read-only mapping. Only mappings
+  `mapdata._unpack` made are recognised, so memory without a file behind it, a copy or a small array counts as before.
+  With the cell archive on, that is the canopy.
+- **Reclaimable:** the pages are clean and belong to the file, so the system can drop them without writing anything. On
+  Windows a read-only file mapping takes no commit charge (from the documentation, not tested there). The server's own
+  limit is measured in private memory, which never had these pages. A process's working set or RSS still shows them.
+- **Its own bound:** at most 64 such layers and 256 MB of mappings in a process, least recently used first. Each
+  mapping keeps one descriptor on Linux and two handles on Windows; the start raises Linux's limit to 65,536 where the
+  hard limit allows it.
+
+## Is the 1.5 factor right?
+
+No, with or without lazy tags. MEASURED on seven of the run's cells (MB, all seven together; roads before their joins):
+
+| Layer | Counted (1.5x) | Really held | Counted / held |
+|---|---|---|---|
+| infrastructure, padded tags | 74.2 | 50.1 | 1.48 |
+| infrastructure, lazy tags | 15.4 | 10.9 | 1.41 |
+| land_use, lazy tags | 3.5 | 2.9 | 1.20 |
+| buildings | 22.8 | 17.1 | 1.34 |
+| roads | 22.0 | 15.6 | 1.41 |
+
+The largest infrastructure cell counts 43.6 MB padded and 8.3 MB lean. The arrays plus the local coordinates
+(`f.en`) come within 1% of what these layers hold. The 1.5 also stands in for memos, which are measured only where
+`maprelease` counts them (on with a cap). So the honest size fits capped processes; it isn't built. It would let the
+same cap keep about 40% more, and real memory would rise with it.
+
 ## Order of work
 
 1. The same 8 GB run with `BNGE_LAZY_TAGS=1` and nothing else changed.
-2. Count mapped arrays as 0 in the cap (small, behind a switch).
+2. The same run with `BNGE_MAP_MAPPED_FREE=1` as well.
 3. Only then a larger block cache, if its loads are still high.
 4. The mapped road layers, if restores still matter after that.
 
@@ -121,3 +150,48 @@ Does a block worker need the whole layer? CODE-READ, the main readers only:
 CPU time by step, and who asked. With `BNGE_CACHE_LOG_S=30` each process logs its totals so far every 30 s, and once
 more at exit if it isn't killed. Decompression and parsing of the cell archive are one native call and stay one step
 (`unpack`).
+
+## Why road layers are made again at repeats (`BNGE_ROADS_SPLIT_KEPT=1`, off by default)
+
+After its first load a road layer should come back from disk (`roadlayercache`) without the OSM, lane section and
+rounding steps. MEASURED with the counters on four 8 GB runs, one each:
+
+| Run | Road loads | Repeats | Restored | Made | Wall / CPU of all loads |
+|---|---|---|---|---|---|
+| 8 GB | 6,294 | 5,225 | 3,272 | 3,022 | 1,076 / 408 s |
+| 8 GB, lazy tags | 4,827 | 3,727 | 2,731 | 2,096 | 845 / 278 s |
+| small layout | 3,151 | 2,238 | 1,654 | 1,497 | 432 / 167 s |
+| small layout, lazy tags | 2,261 | 1,413 | 1,299 | 962 | 313 / 107 s |
+
+The restored share stayed the same to the end of the runs, when no new cells were being added. So some cells never got
+onto the disk.
+
+**The cause** (CODE-READ, then reproduced on the runs' cells): a cell with a merged highway gets its lane sections split
+out (`lanesections.split`). The split makes a new layer and leaves one mark behind on purpose, `_osm_built`, the build of
+the OSM road tags. `_dec_store` refuses a layer without that mark. So **every split cell is made again at every load, in
+every process, on every run, with or without a RAM limit**. No message says so.
+
+The mark was left out because the neighbour cells a split reads "are not checked for their joins yet"
+(`tests/test_split_keeps_built.py`). They are checked now: the neighbour's OSM and lane tags have to be of the same
+builds, a stand-in or an incomplete read blocks the store, and the neighbours' stamps are checked at every restore.
+
+**The switch** hands `_dec_store` the build the join gave. The layer itself is unchanged, without the mark, whether made or
+restored. `BNGE_MAP_STATS=1` now ends its line with the reasons a layer was not kept ("roads not kept: split 12, ...").
+
+MEASURED on a small sample (14 cells the lazy-tags run had read but never kept; Ryzen 7 5700X3D, two threads): 4 were
+split cells. With the switch all 4 were kept, and the restored layers matched the made ones byte for byte, state
+included. The four took 0.71 s wall / 0.34 s CPU to make and 0.03 / 0.02 s to restore. The 10 others were kept
+without the switch too; why the run hadn't kept them isn't known (it may only have read them as neighbours).
+
+Not measured yet: how many of the runs' made loads were split cells, the full set of cells, and a whole run with the
+switch on. The new reason count answers the first.
+
+Not done: products that ask for the mark themselves (`roads_complete`: the lane graphs of `roadsurf3`) still skip split
+cells.
+
+## Places: only the bus stations' rows (`BNGE_PLACES_BUS=1`, off by default)
+
+One reader still loaded the whole places layer: the bus stations' layout, ~21 MB counted per load, 257 loads in one run.
+Its Rust code uses only rows whose taxonomy is `bus_station`. Those rows are now cut from the decode that already makes the
+slim places for gas stations and chargers, and are kept with them. They count in the slim places' own 32 MB. Tested on a made-up
+station set only (the same stations either way); not yet on real cells, and the saving in a run isn't measured.

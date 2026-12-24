@@ -247,6 +247,7 @@ def _prepare(d, want, f, ctx):
         arrays, meta = encode(f)
     except Unkept as e:
         log.debug("road layer %s: not kept: %s", d, e)
+        layerstats.unkept(str(e))
         return None
     meta["ctx"] = [[c, s] for c, s in ctx]
     try:

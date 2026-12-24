@@ -339,9 +339,12 @@ def _group_stations(md, frame, group):
     lons = np.array([g[0] for g in group])
     lats = np.array([g[1] for g in group])
     cells = mapcells.cells_for_points(lats, lons, pad_lat=GROUP_PAD_LAT, pad_lon=GROUP_PAD_LON, max_cells=64)
+    import mapdata
     names = ("infrastructure", "buildings", "places", "roads", "land_use")
-    cds = mapcells.load_cells(md, cells, names)
-    layers = {name: [cd.layers.get(name) for cd in cds] for name in names}
+    few = getattr(md, "places_bus", None) if mapdata.PLACES_BUS else None      # (its bus station rows alone)
+    cds = mapcells.load_cells(md, cells, names if few is None else tuple(n for n in names if n != "places"))
+    layers = {name: [few(cd.key) if few is not None and name == "places" else cd.layers.get(name) for cd in cds]
+              for name in names}
     e, n, _ = frame.geodetic_to_enu(lats, lons, np.zeros(len(lats)))
     centre = (float(np.mean(e)), float(np.mean(n)))
     found = [st for st in find(items_from_layers(frame, layers, centre, GROUP_RADIUS_M)) if st.confident()]

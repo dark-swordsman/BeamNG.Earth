@@ -49,7 +49,10 @@ NO_OUTPUT = {
     "BNGE_SHARED_TABLES": "fork experiment: the runway table mapped from one file, the same rows and answers",
     "BNGE_MAP_RELEASE": "fork experiment: memos let go of map layers the cache dropped, the same answers made again",
     "BNGE_MAP_COUNT_MEMOS": "fork experiment: a kept map layer counts with its memos (what is kept, not what is made)",
+    "BNGE_MAP_MAPPED_FREE": "fork experiment: a kept layer's mapped file pages count 0 (what is kept, not what is made)",
     "BNGE_LAZY_TAGS": "fork experiment: the map layers' tags column without its padding, the same values",
+    "BNGE_PLACES_BUS": "fork experiment: the bus stations read their few rows of a cell's places, the same stations",
+    "BNGE_ROADS_SPLIT_KEPT": "fork experiment: the split roads layers kept on disk as the others, the same layers",
     "BNGE_CIP_LEAN": "fork experiment: less of the cell archive kept in memory, the same bytes read again",
     "BNGE_MAP_STATS": "fork diagnostic: a log line of the map layers' loads by layer and step",
     "BNGE_FACTS_LOG": "a log line per cell's facts",
@@ -115,7 +118,6 @@ NO_OUTPUT = {
     "BNGE_MEMPROBE": "memory attribution (memprobe.py)",
     "BNGE_MEMPROBE_LIGHT": "memprobe.py: counters only",
     "BNGE_NO_THP": "huge pages off (memory test)",
-    "BNGE_ROAD_PROCS_ASIS": "--road-processes 2 and --workers taken as given, no far burst (memory test)",
     "BNGE_SAMPLE": "a sampling profiler",
     "BNGE_STACK_DUMP_S": "stack dumps",
     "BNGE_TRACEMALLOC": "memory tracing",
@@ -222,6 +224,8 @@ ENV_INVENTORY = {
     "BNGE_MEM_CAP_MB": (ROUTE, "memcaps: those caps set by hand (memory)"),
     "BNGE_MEM_ADMIT": (ROUTE, "memcaps: a far job started only where there is room (scheduling)"),
     "BNGE_MEM_LAYOUT": (ROUTE, "memcaps: the run's process counts handed to its workers"),
+    "BNGE_LAYOUT": (ROUTE, "poollayout: how many worker processes (scheduling, memory)"),
+    "BNGE_WATCH_LATE": (ROUTE, "memwatch: the late pool's processes replaced as the others' (memory)"),
     "BNGE_CACHE_LOG_S": (ROUTE, "memcaps: the caches' hits and sizes in the log"),
     "BNGE_MAP_STATS": (ROUTE, "layerstats: the map layers' loads by layer and step in the log"),
     "BNGE_MMAP_KB": (ROUTE, "budget: the size from which freed memory goes straight back (memory)"),
@@ -279,7 +283,6 @@ ENV_INVENTORY = {
     "BNGE_MEMPROBE": (ROUTE, "memprobe.py (debug, set by no start): the memory records' directory"),
     "BNGE_MEMPROBE_LIGHT": (ROUTE, "memprobe.py (debug): counters only"),
     "BNGE_NO_THP": (ROUTE, "earthd (debug, set by no start): huge pages off"),
-    "BNGE_ROAD_PROCS_ASIS": (ROUTE, "earthd (debug, set by no start): how many road processes"),
     "BNGE_MEMTABLE": (ROUTE, "budget: the run's shared memory table name"),
     "BNGE_MEMWATCH": (ROUTE, "memwatch on or off"),
     "BNGE_MEMWATCH_S": (ROUTE, "memwatch's check cadence"),
@@ -332,8 +335,13 @@ ENV_INVENTORY = {
                                   "rows and answers (tests/test_sharedtables.py)"),
     "BNGE_MAP_RELEASE": (ROUTE, "maprelease: which memos of dropped map layers are kept between jobs; the lane split's "
                                 "neighbour as its joints, all it reads (tests/test_map_release.py)"),
+    "BNGE_MAP_MAPPED_FREE": (ROUTE, "mapdata: how much of a mapped layer counts against the cache's bound (memory)"),
     "BNGE_LAZY_TAGS": (ROUTE, "tagcolumn: the tags column kept as its distinct texts, the same values at every reader "
                               "(tests/test_tagcolumn.py)"),
+    "BNGE_PLACES_BUS": (ROUTE, "mapdata.bus_places_of: the places rows the bus stations' layout can use, the same "
+                               "stations (tests/test_places_bus.py)"),
+    "BNGE_ROADS_SPLIT_KEPT": (ROUTE, "mapdata._dec_store: a roads layer with lane sections kept on disk too, given back "
+                                     "as it was made (tests/test_split_kept.py)"),
     "BNGE_CIP_LEAN": (ROUTE, "cip: how much of the cell archive a process keeps in memory (tests/test_cip.py Lean)"),
     "BNGE_MAP_COUNT_MEMOS": (ROUTE, "mapdata.recount: a kept layer counted with its memos against MEM_MB"),
     "BNGE_LIVE_LATE": (ROUTE, "earthd build_roads_geo: which pool runs a live road rebuild (same job, same args)"),
@@ -482,11 +490,12 @@ IGNORED_UNREAD = {
 # session, whose keys are the start's own anyway; none of the others.
 NEW_ROUTE = frozenset({"BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BNGE_MEM_LAYOUT", "BNGE_CACHE_LOG_S",
                        "BNGE_MAP_STATS",
+                       "BNGE_LAYOUT", "BNGE_WATCH_LATE",
                        "BNGE_MMAP_KB", "BNGE_TRIM_S", "BNGE_TRIM_JOB_S", "BNGE_SHED_MORE",
                        "BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
-                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
+                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
-                       "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS", "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_NO_THP", "BNGE_ROAD_PROCS_ASIS"})
+                       "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS", "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_NO_THP"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.
 A335_IGNORED = frozenset({
     "BNGE_AHEAD_BATCH", "BNGE_BAKE_FETCH", "BNGE_BLOCKCACHE", "BNGE_BLOCKCACHE_MB", "BNGE_BLOCK_NOTE_LOG", "BNGE_BUDGET",
