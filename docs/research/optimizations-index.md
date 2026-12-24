@@ -30,6 +30,7 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Far jobs start only when there is room | `BNGE_MEM_ADMIT` | part of the 8 GB setup | drive (3, together) | [06](server-ram-06-bounds.md) |
 | More caches dropped when over the limit | `BNGE_SHED_MORE` | part of the 8 GB setup | drive (3, together) | [06](server-ram-06-bounds.md) |
 | Late worker watched like the others | `BNGE_WATCH_LATE` | part of the 8 GB setup | drive (3, together) | [06](server-ram-06-bounds.md) |
+| Memory watch reads the cheap counters | `BNGE_MEMWATCH_LIGHT` | 16.65 -> 0.064 ms a reading | isolated | [cpu-03](server-cpu-03-shared-work.md) |
 | Three road workers kept instead of two block workers | `BNGE_LAYOUT=fit-roads` | ground 20-27 s later | worse | [06](server-ram-06-bounds.md) |
 
 ## Server: memory held
@@ -41,8 +42,8 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | One copy of fixed tables for all workers | `BNGE_SHARED_TABLES` | part of 17.1 -> 12.9 GB | drive (3, together) | [01](server-ram-01-what-fills-it.md) |
 | Freed memory given back after a job | `BNGE_TRIM_JOB_S=2` | part of 17.1 -> 12.9 GB | drive (3, together) | [06](server-ram-06-bounds.md) |
 | Map text without padding | `BNGE_LAZY_TAGS` | map loads -55 %, trees ~26 s instead of ~80-240 s | drive (3) | [07](server-ram-07-sharing-road-layers.md) |
-| Elevation tiles shared by all workers | `BNGE_SHARED_DEM` | ~50-150 MB (estimate) | isolated | 09, on `perf/shared-store` |
-| Finished road layers shared by all workers | `BNGE_SHARED_LAYERS` | ~200-350 MB private memory (estimate) | isolated | 09, on `perf/shared-store` |
+| Elevation tiles shared by all workers | `BNGE_SHARED_DEM` | ~50-150 MB (estimate) | isolated | [09](server-ram-09-shared-store.md) |
+| Finished road layers shared by all workers | `BNGE_SHARED_LAYERS` | ~200-350 MB private memory (estimate) | isolated | [09](server-ram-09-shared-store.md) |
 | Remembered answers counted in the map cache's limit | `BNGE_MAP_COUNT_MEMOS` | none, +6 % CPU | no gain | [01](server-ram-01-what-fills-it.md) |
 | Shared arrays not counted in the map cache's limit | `BNGE_MAP_MAPPED_FREE` | not measured alone | built | [07](server-ram-07-sharing-road-layers.md) |
 | Freed blocks returned at once / trim more often | `BNGE_MMAP_KB`, `BNGE_TRIM_S` | not measured alone | built | [06](server-ram-06-bounds.md) |
@@ -58,6 +59,11 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Road pieces before the traffic graph and signs | `BNGE_ROADS_AHEAD=nav,signs` | 8 GB setup: longest wait for the river bridge 41-44 -> 23-30 s, CPU 1,706 -> 1,590-1,614 core-s; the car still had to be set back | drive (2) | this line |
 | Neighbour cells' answers kept | `BNGE_NEAR_KEPT` | none | no gain (2) | [07](server-ram-07-sharing-road-layers.md) |
 | Traffic graph's bridge and tunnel solves kept on disk | | not known | design | [08](server-ram-08-warm-session.md) |
+| Road surfaces not rebuilt while the weather is missing | `BNGE_SKIN_STATE_HOLD` | 128 identical rebuilds, 42 of 1,675 core-s in one drive without weather | built | [cpu-03](server-cpu-03-shared-work.md) |
+| A road layer made by one process for all | `BNGE_ROADS_ONCE` | three processes at once, with the two below: 8-12 -> 3.5-3.9 s | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Neighbours' lane ends shared | `BNGE_LANE_JOINTS` | 56-61 -> 31-36 ms a cell in later processes | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Motorway lanes from the motorways' rows alone | `BNGE_LANE_ROWS` | 56-61 -> 41-50 ms a cell | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Teleport solves only the tunnels at the spot | `BNGE_TUNNEL_SPOT` | 11.7 s CPU -> 15 ms a teleport beside tunnels | isolated | [cpu-03](server-cpu-03-shared-work.md) |
 
 ## Server: terrain, photos, elevation
 
@@ -66,6 +72,10 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Plans wait up to 30 s for lidar, first ground does not | `BNGE_LIDAR_PLAN_WAIT=30` | 9,482 -> 765 core-s on a cold start; Manhattan's first ground 45 -> 7 s | drive (3) | [flight-perf-05](flight-perf-05-lidar-plan-wait.md) |
 | Runway smoother's matrix made once per shape | `BNGE_RUNWAY_DTD_MEMO` | far tiles -6 % CPU | drive (3) | [flight-perf-02](flight-perf-02-runway-dtd-memo.md) |
 | Same matrix written from its diagonals | `BNGE_RUNWAY_DTD_BAND` | airport start: first ground 18.3 -> 16.7 s | drive (3) | [flight-perf-08](flight-perf-08-runway-dtd-band.md) |
+| Tunnels under a ground question found by their boxes | `BNGE_COVER_BOXES` | 1 km block's ground 956-1,148 -> 114-121 ms (downtown) | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Lakes and rivers worked on in windows | `BNGE_SEA_WINDOWS` | 96 cells 10 -> 5 s | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| A water raster built by one process for all | `BNGE_SEA_ONCE` | four processes at once, with the line above: 31-34 -> 9 s | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Rivers' distance to roads kept per cell | `BNGE_RIVER_CLEAR` | 543-582 -> 72-82 ms per set-up | isolated | [cpu-03](server-cpu-03-shared-work.md) |
 
 ## Server: work saved between sessions
 
