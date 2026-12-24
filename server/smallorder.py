@@ -45,6 +45,12 @@ import jobtrace
 import pools as poolsmod
 
 NORMAL, LOW, FAR, SOON = "normal", "low", "far", "soon"
+# Fork experiment (earthd ROADS_AHEAD, BNGE_ROADS_AHEAD; unset: nothing is put here): long jobs no road tile needs (the
+# AI road graph, the signs) in a lane of their own, started when no normal job waits, or once the oldest waited BEHIND_S:
+# over waiting normal jobs one at a time. In a cold Chicago drive with 2 road processes a 23 s graph held one of them
+# while the river bridge's road tile waited 25 s.
+BEHIND = "behind"
+BEHIND_S = 45.0
 
 AGE_S = 120.0           # X: a low/far job waiting this long takes the next free slot (one at a time)
 AGE_EVERY = 8           # N: normal starts between two jobs so aged
@@ -106,8 +112,9 @@ class Lanes:
 
     def __init__(self, age_s=AGE_S, age_every=AGE_EVERY, soon_every=SOON_EVERY):
         self.age_s, self.age_every, self.soon_every = float(age_s), int(age_every), int(soon_every)
-        self._q = {NORMAL: collections.deque(), LOW: collections.deque(), SOON: collections.deque()}
-        self.running = {"soon": 0, "aged": 0}     # (soon: every trees batch running; aged: the low ones run early)
+        self._q = {NORMAL: collections.deque(), LOW: collections.deque(), SOON: collections.deque(),
+                   BEHIND: collections.deque()}
+        self.running = {"soon": 0, "aged": 0, "behind": 0}     # (soon: every trees batch running; aged: the low ones run early)
         self.since_soon = self.soon_every       # (normal starts since the last soon jump: the first may jump at once)
         self.since_aged = self.age_every        # (likewise the aging bound's)
         self.late_over_soon = 0                 # (expired low starts with no normal job while a trees batch waited)
@@ -128,7 +135,9 @@ class Lanes:
         return None
 
     def _choose(self, now):
-        normal, low, soon = self._q[NORMAL], self._q[LOW], self._q[SOON]
+        normal, low, soon, behind = self._q[NORMAL], self._q[LOW], self._q[SOON], self._q[BEHIND]
+        if behind and (not normal or (now - behind[0][1] >= BEHIND_S and not self.running["behind"])):
+            return behind, BEHIND
         expired = bool(low) and now - low[0][1] >= self.age_s
         if expired and normal and not self.running["aged"] and self.since_aged >= self.age_every:
             return low, "aged"          # (over waiting normal jobs: one at a time, AGE_EVERY normal starts apart)
@@ -172,7 +181,7 @@ class Lanes:
 
     # (soon-fall counts as a running trees batch: no other batch jumps waiting roads while it runs; late as the one
     # early low job: no aged jump over roads that arrive while it runs)
-    _RUNNING = {"soon": "soon", "soon-fall": "soon", "aged": "aged", "late": "aged"}
+    _RUNNING = {"soon": "soon", "soon-fall": "soon", "aged": "aged", "late": "aged", BEHIND: "behind"}
 
     def done(self, how):
         lane = self._RUNNING.get(how)
@@ -300,6 +309,10 @@ class ClassedSlotPool(poolsmod.SlotPool):
         when a teleport leaves tag. The tag is queue metadata only (not in fn's arguments)."""
         return self._put(fn, args, kwargs, None, FAR, tag)
 
+    def submit_behind(self, fn, *args, **kwargs):
+        """A long job no road tile needs (BEHIND): after the waiting normal jobs, for at most about BEHIND_S."""
+        return self._put(fn, args, kwargs, None, BEHIND)
+
     def submit_soon_lazy(self, fn, make_args, tag=None):
         """A trees batch (earthd._veg_geo_job; tag: its anchor id): the soon lane, its arguments made when it starts."""
         return self._put(fn, (), {}, make_args, SOON, tag)
@@ -390,6 +403,7 @@ class RoadsFirstSlotPool(ClassedSlotPool):
     submit_soon_lazy; stale prebuilds and the revisit fast lane: submit_low(_lazy)), no far lane (the far geotiles are
     in the far building pool there)."""
     submit_far = None
+    submit_behind = None        # (its _choose has no such lane)
 
     def __init__(self, sched, name, n, *args, clock=time.monotonic, **kwargs):
         super().__init__(sched, name, n, *args, clock=clock, lanes=roads_first_lanes(dead=_queued_cancelled),

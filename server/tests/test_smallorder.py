@@ -301,6 +301,38 @@ class LanesTest(unittest.TestCase):
         self.assertTrue(lanes.empty())
 
 
+class BehindLaneTest(unittest.TestCase):
+    """BNGE_ROADS_AHEAD: the AI road graph and the signs after the waiting road tiles, for a bounded time."""
+    B = smallorder.BEHIND
+
+    def test_after_waiting_roads(self):
+        st = simulate(smallorder.Lanes(), [(0.0, "r0", N, 5, None), (0.1, "nav", self.B, 20, None),
+                                           (0.2, "r1", N, 5, None), (0.3, "r2", N, 5, None)], slots=1)
+        self.assertEqual(sorted(st, key=lambda k: st[k][2]), ["r0", "r1", "r2", "nav"])
+
+    def test_at_once_with_no_road_waiting_and_before_far(self):
+        st = simulate(smallorder.Lanes(), [(0.0, "r0", N, 5, None), (0.1, "far", F, 5, 1), (0.2, "nav", self.B, 5, None)],
+                      slots=1)
+        self.assertLess(st["nav"][2], st["far"][2])
+
+    def test_bounded_and_one_at_a_time_under_a_road_stream(self):
+        script = [(i * 1.0, f"r{i}", N, 4, None) for i in range(120)]
+        script += [(5.5, "nav", self.B, 30, None), (5.6, "sign", self.B, 30, None)]     # (both slots busy, roads waiting)
+        st = simulate(smallorder.Lanes(), script)
+        self.assertGreaterEqual(st["nav"][0], 5.5 + smallorder.BEHIND_S)
+        self.assertLessEqual(st["nav"][0], 5.5 + smallorder.BEHIND_S + 4)
+        self.assertGreaterEqual(st["sign"][0], st["nav"][0] + 30)
+
+    def test_switch(self):
+        pool = SimpleNamespace(submit="s", submit_behind="b")
+        self.assertEqual(earthd.road_submit(pool, "nav"), "s")
+        with unittest.mock.patch.object(earthd, "ROADS_AHEAD", frozenset({"nav"})):
+            self.assertEqual(earthd.road_submit(pool, "nav"), "b")
+            self.assertEqual(earthd.road_submit(pool, "signs"), "s")
+            self.assertEqual(earthd.road_submit(SimpleNamespace(submit="s"), "nav"), "s")
+            self.assertEqual(earthd.road_submit(SimpleNamespace(submit="s", submit_behind=None), "nav"), "s")
+
+
 def roads_first():
     return smallorder.roads_first_lanes()
 
