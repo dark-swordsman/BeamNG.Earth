@@ -14482,6 +14482,9 @@ async def main_async(args, restart=None):
                     f"{os.path.basename(st.traceback[0].filename)}:{st.traceback[0].lineno} {st.size / 1e6:.0f} MB"
                     for st in top))
         threading.Thread(target=trace_mem, daemon=True, name="trace-mem").start()
+    import memprobe
+    if memprobe.ON:             # (BNGE_MEMPROBE, debug: this process's memory)
+        memprobe.start("main", lambda: [(f"server.{k}", v) for k, v in list(vars(server).items())])
     if os.environ.get("BNGE_MEMATTR_S"):        # debug: which of the Server's attributes hold this process's arrays
         blockworker._memattr_loop(float(os.environ["BNGE_MEMATTR_S"]),
                                   lambda: [(f"server.{k}", v) for k, v in list(vars(server).items())],
