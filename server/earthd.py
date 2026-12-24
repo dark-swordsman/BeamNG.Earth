@@ -177,6 +177,7 @@ import furniture as furnituremod  # noqa: E402
 import natural as naturalmod  # noqa: E402
 import development as developmentmod  # noqa: E402
 import townentry as townentrymod  # noqa: E402     (PR #597's town entry and exit signs)
+import tunnelspot  # noqa: E402       (BNGE_TUNNEL_SPOT)
 import heightmap  # noqa: E402
 import l0roads  # noqa: E402
 import staging  # noqa: E402
@@ -5446,6 +5447,11 @@ class Server:
                                                                 float(la.max()), float(lo.max()))]
             if not any(c is not None and any(s is not None for s in roadsmod.tunnel_specs(c)) for c in cells):
                 return None
+            near = {}
+            if tunnelspot.ON:           # (the tunnels whose line comes near the spot alone are solved: tunnelspot.py)
+                near = {"features": tunnelspot.features(cells, anchor.frame, e, n)}
+                if not near["features"]:
+                    return None
             g = self.grader_for(anchor)
 
             def elev(la, lo):
@@ -5453,7 +5459,7 @@ class Server:
                 return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
             self.tunnels_of(anchor, elev, g)
             box = (e - r, n - r, e + r, n + r)
-            return roadsmod.tunnel_floor_at(anchor.tunnels.parts(cells, box), e, n)
+            return roadsmod.tunnel_floor_at(anchor.tunnels.parts(cells, box, **near), e, n)
         except Exception:
             log.exception("tunnel floor at anchor %s", anchor.id)
             return None
