@@ -45,6 +45,7 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Elevation tiles shared by all workers | `BNGE_SHARED_DEM` | ~50-150 MB (estimate) | isolated | [09](server-ram-09-shared-store.md) |
 | Finished road layers shared by all workers | `BNGE_SHARED_LAYERS` | ~200-350 MB private memory (estimate) | isolated | [09](server-ram-09-shared-store.md) |
 | Remembered answers counted in the map cache's limit | `BNGE_MAP_COUNT_MEMOS` | none, +6 % CPU | no gain | [01](server-ram-01-what-fills-it.md) |
+| That counting held to 0.5 % of the time | `BNGE_MAP_COUNT_LEAN` | counting took ~50 of ~1,190 CPU-s in a profiled 8 GB drive | built | this line |
 | Shared arrays not counted in the map cache's limit | `BNGE_MAP_MAPPED_FREE` | not measured alone | built | [07](server-ram-07-sharing-road-layers.md) |
 | Freed blocks returned at once / trim more often | `BNGE_MMAP_KB`, `BNGE_TRIM_S` | not measured alone | built | [06](server-ram-06-bounds.md) |
 
@@ -70,6 +71,7 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Optimisation | Switch | Gain | State | More |
 |---|---|---|---|---|
 | Plans wait up to 30 s for lidar, first ground does not | `BNGE_LIDAR_PLAN_WAIT=30` | 9,482 -> 765 core-s on a cold start; Manhattan's first ground 45 -> 7 s | drive (3) | [flight-perf-05](flight-perf-05-lidar-plan-wait.md) |
+| First ground after a teleport from the cells under it alone | `BNGE_L0_OWN_CELLS` | 4.1 -> 1.7 CPU-s for downtown Chicago's first ground, same files; the ~9 s wait for neighbour cells on a first visit is being measured | isolated | this line |
 | Runway smoother's matrix made once per shape | `BNGE_RUNWAY_DTD_MEMO` | far tiles -6 % CPU | drive (3) | [flight-perf-02](flight-perf-02-runway-dtd-memo.md) |
 | Same matrix written from its diagonals | `BNGE_RUNWAY_DTD_BAND` | airport start: first ground 18.3 -> 16.7 s | drive (3) | [flight-perf-08](flight-perf-08-runway-dtd-band.md) |
 | Tunnels under a ground question found by their boxes | `BNGE_COVER_BOXES` | 1 km block's ground 956-1,148 -> 114-121 ms (downtown) | isolated | [cpu-03](server-cpu-03-shared-work.md) |
@@ -140,3 +142,10 @@ To measure: each feature off against on, CPU, RAM and frame time, first visit an
 
 - A whole-server suite run with everything together, other cities than Chicago with these switches, Windows, 16 threads, long drives.
 - "Together" above means the switch was only measured in a set, never alone.
+
+## Ideas with a known size, not built
+
+- Merged road plans take ~8 MB each, not the ~1 MB the code expects: 95-99 % of the rows of two of their columns (a third of the bytes) are
+  empty. Stored sparse (a change in the Rust kernels) more would fit in the cache; two thirds of the merges in 25 replayed road jobs were
+  repeats (75 against 23 with a large cache). Worth about 0.5-1 % of the CPU.
+- Each worker hashes the server's code at its start (~1 s each). Only when run from source: the packaged app carries the answer.
