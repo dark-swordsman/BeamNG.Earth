@@ -260,6 +260,17 @@ PAGES_UNREAD = {
 }
 
 
+# BNGE_BLOCK_PADS_PAINTED=1 (fork experiment, off by default): a block's pads are keyed by what they can paint in it
+# (surface.Surface.pad_digest_painted). Without it the key holds every pad within PAD_MARGIN_M of the block, in the order
+# the road tiles handed them in, which differs from run to run: 9 of 12 blocks a warm run built again differed from the
+# kept ones in that part alone (2026-12-24). In the key itself, as every BNGE_* output switch.
+PADS_PAINTED = "BNGE_BLOCK_PADS_PAINTED"
+
+
+def pads_painted():
+    return os.environ.get(PADS_PAINTED, "").strip().lower() in ("1", "on", "true", "yes")
+
+
 def key_stable():
     return os.environ.get(KEY_STABLE, "").strip().lower() in ("1", "on", "true", "yes")
 
@@ -479,7 +490,13 @@ class Build:
         tags = [roadsurf.area_tags(b[0], b[2], b[1], b[3]) for b in boxes]
         cpads = [(surf.pad_digest(*b, bus_only=True) if surf is not None else b"", tags[i])
                  for i, b in enumerate(boxes[:-1])]
-        bpad = (surf.pad_digest(*boxes[-1]) if surf is not None else b"", tags[-1])
+        if surf is None:
+            bpad = b""
+        elif pads_painted():
+            bpad = surf.pad_digest_painted(f, self.cx - self.size * s / 2, self.cy - self.size * s / 2, self.size * s)
+        else:
+            bpad = surf.pad_digest(*boxes[-1])
+        bpad = (bpad, tags[-1])
         self.chunk_keys = {k: _h(base, "heights", int(k[0]), int(k[1]), cpads[i]) for i, k in enumerate(ks)}
         seat_key = () if self.seat is None else (self.seat.key,)
         self.block_key = _h(base, *seat_key, "block", repr(float(self.cx)), repr(float(self.cy)), int(self.size), repr(float(self.q)),

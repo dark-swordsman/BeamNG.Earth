@@ -1270,6 +1270,7 @@ def paint_plazas(idx, lat, lon, feats_list, us_looks=None):
 # models, the photo (the paved roads' colour, under the roads) and the near tiles' asphalt mask
 FUEL_PAD_STATIONS = 4096        # stations' pads kept (a few small rings each)
 FRONTAGE_PAD_TILES = 512
+PAD_REACH_M = 8.0           # m round a block whose pads are in pad_digest_painted (the painters' affine grid: < 1 m off)
 FRONTAGE_PAD_PREFIX = "frontage:"
 FRONTAGE_GRASS_PREFIX = FRONTAGE_PAD_PREFIX + "grass:"
 
@@ -2037,6 +2038,39 @@ class Surface:
                     h.update(np.ascontiguousarray(la, np.float64).tobytes() + b"|"
                              + np.ascontiguousarray(lo, np.float64).tobytes() + b";")
             h.update(b"#")
+        return h.digest()
+
+    def pad_digest_painted(self, frame, x0, y0, side):
+        """A hash of what paint_ground_pads can draw in the square (x0, y0, side) of frame (blockcache.PADS_PAINTED):
+        the kept pads' rings that reach it, PAD_REACH_M round it, by painter (the asphalt pads, the frontages' grass,
+        their hard ground), each ring once, sorted. Each painter lays one material over the union of its rings (the
+        grass only on ground it never makes), so neither the order the road tiles handed them in, nor a ring's id, nor
+        one beside the block changes a sample. (The bus yards' levelling is in the chunks' keys,
+        pad_digest(bus_only=True); the runways, extra_pads, in the block's settings.)"""
+        import hashlib
+        m = PAD_REACH_M
+        xs, ys = np.array([x0 - m, x0 + side + m]), np.array([y0 - m, y0 + side + m])
+        la, lo, _ = frame.enu_to_geodetic(xs[[0, 1, 0, 1]], ys[[0, 0, 1, 1]], np.zeros(4))
+        groups = {"fuel": self.fuel_pad_items(la, lo), "grass": [], "hard": []}
+        for sid, rings in self.frontage_pad_items(la, lo):
+            groups["grass" if str(sid).startswith(FRONTAGE_GRASS_PREFIX) else "hard"].append((sid, rings))
+        h = hashlib.sha256(b"painted")
+        for name, items in groups.items():
+            found = set()
+            for _sid, rings in items:
+                for rla, rlo in rings:
+                    rla, rlo = np.asarray(rla, np.float64), np.asarray(rlo, np.float64)
+                    if not rla.size:
+                        continue
+                    e, n, _ = frame.geodetic_to_enu(rla, rlo, np.zeros(rla.size))
+                    e, n = np.asarray(e), np.asarray(n)
+                    # (not "outside": a ring with a NaN stays in)
+                    if e.max() < xs[0] or e.min() > xs[1] or n.max() < ys[0] or n.min() > ys[1]:
+                        continue
+                    found.add(rla.tobytes() + b"|" + rlo.tobytes())
+            h.update(name.encode() + b"\0" + len(found).to_bytes(8, "little"))
+            for r in sorted(found):
+                h.update(hashlib.sha256(r).digest())
         return h.digest()
 
     def paint_ground_pads(self, idx, lat, lon):

@@ -362,6 +362,7 @@ ENV_INVENTORY = {
     "BNGE_AERIAL_REQUEST_URL": (KEYED, "aerialpacks: where packs are requested (set by cdn.py); keyed as in 1.11.0"),
     "BNGE_BDTOPO_WAIT": (KEYED, _KEPT),
     "BNGE_BLOCK_KEY_STABLE": (KEYED, "fork experiment: a start's own values out of this key (test_block_key_stable); keys itself"),
+    "BNGE_BLOCK_PADS_PAINTED": (KEYED, "fork experiment: a block's pads keyed by what they paint (test_block_pads); keys itself"),
     "BNGE_BNWT_URL": (KEYED, "bnwt: the prebaked input tiles' source"),
     "BNGE_CHUNK_CELLS": (KEYED, "fork experiment: a chunk graded by its own map cells (test_chunkcells); keys itself"),
     "BNGE_COARSE_EOX": (KEYED, "earthd: the first photo ramp's sources (photos)"),
