@@ -218,5 +218,81 @@ class ZonesNearTest(unittest.TestCase):
         self.both(e, n, [(bad, hw)], 0.0)
 
 
+class LayerMemoTest(unittest.TestCase):
+    """BNGE_GROUND_LAYER_MEMO: polygons() and lines() the same arrays from what each layer keeps."""
+
+    def layers(self, rng, n=40):
+        """Three cells' land use, water, infrastructure and roads: features shared by the cells (the first copy wins,
+        in the square or not), many parts, holes, short rings, equal areas and ids that sort oddly."""
+        import json
+        import mapgeom
+        out = []
+        for c in range(3):
+            row = []
+            for layer in ("land_use", "water", "infrastructure", "roads"):
+                ids, geoms, tags, cls = [], [], [], []
+                for k in range(n):
+                    fid = f"{layer[:2]}{int(rng.integers(0, 60))}"
+                    at = rng.uniform(-300, 700, 2)
+                    ring = at + np.array([[0, 0], [40, 0], [40, 40], [0, 40], [0, 0]]) * rng.choice([1.0, 1.0, 6.0])
+                    if rng.random() < 0.3:
+                        ring = ring + rng.normal(0, 8, ring.shape)
+                    if layer == "roads" or (layer != "land_use" and k % 2):
+                        geoms.append((mapgeom.LINE, [[ring[:int(rng.integers(2, 6))]]]))
+                    else:
+                        parts = [[ring, ring[::-1] * 0.5 + at * 0.5]] if k % 3 else [[ring], [ring + 90.0]]
+                        geoms.append((mapgeom.POLYGON, parts))
+                    ids.append(fid)
+                    cls.append(str(rng.choice({"land_use": ["pitch", "park", "cemetery", "farmland", "none", "plaza"],
+                                               "water": ["river", "stream", "lake", "swimming_pool"],
+                                               "infrastructure": ["pier", "hedge", "parking", "x"],
+                                               "roads": ["footway", "track", "service", "path", "motorway"]}[layer])))
+                    tags.append(json.dumps({"sport": "tennis", "surface": "gravel", "width": "3 m"}) if k % 4 == 0
+                                else "")
+                la = [(kind, [[np.c_[r] / 111320.0 for r in part] for part in ps]) for kind, ps in geoms]
+                f = mapgeom.build(layer, np.array(ids), la)
+                f.attrs.update({"class": np.array(cls, object), "tags": np.array(tags, object),
+                                "osm_surface": np.array(["gravel"] * n, object)})
+                row.append(f)
+            out.append(row)
+        return out
+
+    def test_same_arrays(self):
+        import geodesy
+        import genground
+        frames = [geodesy.EnuFrame(0.0, 0.0), geodesy.EnuFrame(0.001, 0.001), geodesy.EnuFrame(0.002, 0.0)]
+        rng = np.random.default_rng(5)
+        some = [0, 0]
+        for trial in range(4):
+            cells = self.layers(rng)
+            polys = [(name, row[k], None) for row in cells for k, name in ((0, "land_use"), (1, "water"),
+                                                                             (2, "infrastructure"))]
+            for frame in frames + frames[:1]:       # (a third frame lets the first one's go)
+                for x0, y0, size, px in ((0.0, 0.0, 256.0, 128), (-200.0, 100.0, 512.0, 100), (9000.0, 0.0, 64.0, 64),
+                                         (0.0, 0.0, 256.0, 128)):
+                    roads_, water, infra = ([row[k] for row in cells] + [None] for k in (3, 1, 2))
+                    got = []
+                    for on in (False, True):
+                        with unittest.mock.patch.object(genground, "LAYER_MEMO", on):
+                            got.append((*genground.polygons(frame, x0, y0, size, px, polys),
+                                        *genground.lines(frame, x0, y0, size, px, roads_, water, infra)))
+                    for a, b in zip(*got):
+                        self.assertEqual((a.dtype, a.shape), (b.dtype, b.shape))
+                        self.assertEqual(a.tobytes(), b.tobytes())
+                    some[0] += len(got[0][1])
+                    some[1] += len(got[0][5])
+        self.assertGreater(min(some), 200)
+
+    def test_another_layer_is_another_answer(self):
+        import geodesy
+        import genground
+        frame = geodesy.EnuFrame(0.0, 0.0)
+        with unittest.mock.patch.object(genground, "LAYER_MEMO", True):
+            seen = {genground.polygons(frame, 0.0, 0.0, 400.0, 100,
+                                       [("land_use", self.layers(np.random.default_rng(k))[0][0], None)])[0].tobytes()
+                    for k in range(3)}
+        self.assertEqual(len(seen), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

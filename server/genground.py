@@ -611,6 +611,9 @@ def polygons(frame, x0, y0, size, px, feats_list, more=None):
     top = y0 + size
     items = []          # (order, -area, id, part, kind, [rings as texel (col, row)], (Features, row, cell))
     seen = set()
+    if LAYER_MEMO:
+        items = _poly_items(frame, x0, y0, size, feats_list)
+        feats_list = ()
     for entry in feats_list:
         layer, f = entry[0], entry[1]
         key = entry[2] if len(entry) > 2 else None
@@ -665,6 +668,8 @@ def polygons(frame, x0, y0, size, px, feats_list, more=None):
                 aring.append(aring[-1] + len(r))
         apoly.append(len(aring) - 1)
     pts = np.ascontiguousarray(np.concatenate(pts), np.float64)
+    if LAYER_MEMO:              # (the rings are the layers' own metres: to texels all at once, the same per point)
+        pts = _to_texels(pts, x0, top, t)
     ring_off = np.asarray(ring_off, np.int64)
     poly_off = np.asarray(poly_off, np.int64)
     fast._ef.gg_fill_polys(poly, pts, ring_off, poly_off, np.arange(1, len(kinds) + 1, dtype=np.uint32))
@@ -774,6 +779,8 @@ def lines(frame, x0, y0, size, px, roads_list, water_list, infra_list):
     t = size / px
     top = y0 + size
     pts, offs, halves, kinds, keys, seen = [], [0], [], [], [], set()
+    if LAYER_MEMO:
+        return _lines_kept(frame, x0, y0, size, px, roads_list, water_list, infra_list)
     items = sorted(line_items(roads_list, water_list, infra_list), key=lambda it: it[:2])
     xys = {}
     for order, fid, kind, half, f, i in items:
@@ -799,6 +806,135 @@ def lines(frame, x0, y0, size, px, roads_list, water_list, infra_list):
     fast._ef.gg_fill_lines(line, np.ascontiguousarray(np.concatenate(pts), np.float64), np.asarray(offs, np.int64),
                            np.asarray(halves, np.float64), np.arange(1, len(kinds) + 1, dtype=np.uint32))
     return line, np.asarray(kinds, np.uint8)
+
+
+# (fork experiment BNGE_GROUND_LAYER_MEMO: what polygons() and lines() decide about a map layer that no square changes,
+# kept on the layer: each polygon's kind (its tags' JSON was parsed again for every block and far square: 5,000 a block
+# downtown), and in the frame (feats.xy_in's own array, an anchor or two) each part's rings, box and area. A square then
+# tests the boxes at once and touches only what reaches it. The order, the first copy taken of a feature several cells
+# hold, and every number stay as polygons() / lines() make them.)
+LAYER_MEMO = bool(os.environ.get("BNGE_GROUND_LAYER_MEMO"))
+
+
+def _in_frame(f, name, frame, make):
+    """make(xy) kept on layer f under name for the frame's coordinates xy (f.xy_in's array itself; two frames)."""
+    xy = f.xy_in(frame)
+    d = getattr(f, "__dict__", None)
+    if d is None:
+        return make(xy)
+    kept = d.setdefault(name, [])
+    for was, got in list(kept):
+        if was is xy:
+            return got
+    got = make(xy)
+    kept.append((xy, got))
+    del kept[:-2]
+    return got
+
+
+def _to_texels(pts, x0, top, t):
+    return np.ascontiguousarray(np.stack([(pts[:, 0] - x0) / t, (top - pts[:, 1]) / t], 1), np.float64)
+
+
+def _box(r):
+    return r[:, 0].min(), r[:, 0].max(), r[:, 1].min(), r[:, 1].max()
+
+
+def _poly_rows(layer, f):
+    """[(row, kind, order, id)] of layer f's polygons that draw something (polygon_kind)."""
+    out = []
+    for i in np.flatnonzero(np.asarray(f.kind) == 3).tolist():
+        kind, order = polygon_kind(layer, f, i)
+        if kind != 255:
+            out.append((i, int(kind), order, str(f.ids[i])))
+    return out
+
+
+def _poly_parts(layer, f, xy):
+    """(entries [(order, id, part, kind, part's rings, row)], boxes (n, 4) w e s n, {(id, part)} of every part,
+    [area or None]) of f's drawn polygons in the frame coordinates xy, the first copy of each (id, part)."""
+    entries, boxes, seen = [], [], set()
+    for i, kind, order, fid in _memo(f, "_gg_poly_rows_" + layer, lambda: _poly_rows(layer, f)):
+        for pi, part in enumerate(f.parts(i, xy)):
+            if not part or (fid, pi) in seen:
+                continue
+            seen.add((fid, pi))
+            outer = np.asarray(part[0], np.float64)
+            if outer.shape[0] < 3:
+                continue
+            entries.append((order, fid, pi, kind, part, i))
+            boxes.append(_box(outer))
+    return entries, np.asarray(boxes, np.float64).reshape(-1, 4), seen, [None] * len(entries)
+
+
+def _poly_items(frame, x0, y0, size, feats_list):
+    """polygons()' items, their rings in the frame's metres (_to_texels)."""
+    items, before = [], {}
+    x1, top = x0 + size, y0 + size
+    for entry in feats_list:
+        layer, f = entry[0], entry[1]
+        key = entry[2] if len(entry) > 2 else None
+        if f is None or not len(f) or not _memo(f, "_gg_poly_rows_" + layer, lambda: _poly_rows(layer, f)):
+            continue
+        entries, b, seen, areas = _in_frame(f, "_gg_poly_parts_" + layer, frame, lambda xy: _poly_parts(layer, f, xy))
+        earlier = before.setdefault(layer, [])
+        for n in np.flatnonzero(~((b[:, 1] < x0) | (b[:, 0] > x1) | (b[:, 3] < y0) | (b[:, 2] > top))).tolist():
+            order, fid, pi, kind, part, i = entries[n]
+            if any((fid, pi) in s for s in earlier):    # (an earlier cell's copy, wherever it lies)
+                continue
+            area = areas[n]
+            if area is None:
+                outer = np.asarray(part[0], np.float64)
+                x, y = outer[:, 0], outer[:, 1]
+                area = areas[n] = abs(float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]) + x[-1] * y[0] - x[0] * y[-1])) / 2.0
+            rings = [np.asarray(r, np.float64)[:, :2] for r in part if len(r) >= 3]
+            items.append((order, -area, fid, pi, kind, rings, (layer, f, i, key)))
+        earlier.append(seen)
+    return items
+
+
+def _line_parts(layer, f, xy):
+    """(entries [(order, id, kind, half, ring)], boxes (n, 4), halves (n,), {(order, id)} of every item) of f's lines
+    (_line_rows) in the frame coordinates xy, the first copy of each (order, id)."""
+    entries, boxes, seen = [], [], set()
+    for order, fid, kind, half, i in _memo(f, "_gg_lines_v1", lambda: _line_rows(layer, f)):
+        if (order, fid) in seen:
+            continue
+        seen.add((order, fid))
+        for part in f.parts(i, xy):
+            for ring in part:
+                r = np.asarray(ring, np.float64)
+                if len(r) >= 2:
+                    entries.append((order, fid, kind, half, r))
+                    boxes.append(_box(r))
+    return (entries, np.asarray(boxes, np.float64).reshape(-1, 4), np.array([e[3] for e in entries], np.float64), seen)
+
+
+def _lines_kept(frame, x0, y0, size, px, roads_list, water_list, infra_list):
+    """lines() from what each layer keeps (_line_parts)."""
+    t = size / px
+    top = y0 + size
+    hits, before = [], []
+    for layer, fs in (("roads", roads_list), ("infrastructure", infra_list), ("water", water_list)):
+        for f in fs:
+            if f is None or not len(f) or not _memo(f, "_gg_lines_v1", lambda f=f, layer=layer: _line_rows(layer, f)):
+                continue
+            entries, b, h, seen = _in_frame(f, "_gg_line_parts", frame,
+                                            lambda xy, f=f, layer=layer: _line_parts(layer, f, xy))
+            out = (b[:, 1] < x0 - h) | (b[:, 0] > x0 + size + h) | (b[:, 3] < y0 - h) | (b[:, 2] > top + h)
+            for n in np.flatnonzero(~out).tolist():
+                e = entries[n]
+                if not any(e[:2] in s for s in before):
+                    hits.append(e)
+            before.append(seen)
+    line = np.zeros((px, px), np.uint32)
+    if not hits:
+        return line, np.zeros(0, np.uint8)
+    hits.sort(key=lambda e: e[:2])          # (stable: a line's rings in their order)
+    offs = np.cumsum([0] + [len(e[4]) for e in hits], dtype=np.int64)
+    fast._ef.gg_fill_lines(line, _to_texels(np.concatenate([e[4][:, :2] for e in hits]), x0, top, t), offs,
+                           np.array([e[3] / t for e in hits], np.float64), np.arange(1, len(hits) + 1, dtype=np.uint32))
+    return line, np.asarray([e[2] for e in hits], np.uint8)
 
 
 def canopy_grid(mx, my, rasters):
