@@ -316,10 +316,11 @@ def _call(fn, args, kwargs):
                 try:
                     budget.job_ended()
                     try:
-                        if maprelease.RELEASE or maprelease.COUNT:
+                        if maprelease.RELEASE or maprelease.counting():
                             maprelease.between_jobs()
                     finally:
-                        budget.maybe_shed()
+                        if not budget.maybe_shed():     # (a shed trims by itself)
+                            budget.trim_after_job()
                 except Exception:
                     pass
     finally:
@@ -996,6 +997,8 @@ class RespawningPool:
         not counted (the bounded wait). Always once the pool is being shut down."""
         if self._state != RUNNING:
             return True
+        if any(now - t < GATE_SLOT_S for t in self._handed.values()) and not memcaps.admit(self.name, now, budget.ROOM_MB):
+            return False            # (BNGE_MEM_ADMIT: no room for one more job; one of the pool's always runs)
         cap = self._cap()
         if cap is None:
             return True
@@ -1005,6 +1008,7 @@ class RespawningPool:
         """(under _L) A job counted as let through the gate at now: its token (_unhand)."""
         self._handed_n += 1
         self._handed[self._handed_n] = now
+        memcaps.admitted(self.name, now)
         return self._handed_n
 
     def _unhand(self, token):

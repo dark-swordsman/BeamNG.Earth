@@ -312,7 +312,7 @@ class Archive(unittest.TestCase):
                 lean._dec_bytes = 0
                 for k in keys:
                     lean.one(k, "m:water")
-                self.assertLessEqual(lean._dec_bytes, 0.7e6)
+                self.assertLessEqual(lean.held(), 1.3e6)
                 self.assertEqual(lean._dec_bytes, sum(lean._dec_sizes.values()))
             md = mapdata.MapData.__new__(mapdata.MapData)
             import threading
@@ -322,6 +322,12 @@ class Archive(unittest.TestCase):
             md.clear_memory()
             self.assertEqual((lean.held(), len(lean._dec), len(lean._mem)), (0, 0, 0))
             self.assertEqual(lean.one(keys[1], "m:water")["a"].tobytes(), want[keys[1]][0])
+        with mock.patch.object(cip, "LEAN", False), mock.patch.object(memcaps, "cap", lambda name: int(1.6e6)):
+            capped = reader("capped")       # (memcaps' cap holds without the switch too)
+            for k in keys:
+                self.assertEqual(capped.one(k, "m:water")["a"].tobytes(), want[k][0])
+            self.assertLessEqual(capped.held(), 1.6e6)
+            self.assertGreater(len(capped._dec), 1)
         # the parts of any range of tile ids: the list's own answer
         rng = np.random.default_rng(3)
         edges = np.unique(rng.integers(0, 5000, 400))

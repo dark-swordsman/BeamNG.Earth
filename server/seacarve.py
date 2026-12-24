@@ -31,6 +31,7 @@ import dnp
 from polygon import Path
 
 import mapcells
+import memcaps
 import natural
 import pacer
 import revisit
@@ -448,6 +449,34 @@ class SeaCarver:
         self._warm, self._warm_thread = [], None    # cells to build in the background (warm)
         self.warm_asked = 0             # warm() calls with cells: a lookup met a cell not at hand (earthd's water plans)
         self._warm_cv = threading.Condition()
+        memcaps.track("sea", self.held_memory)
+
+    def _within_cap(self):
+        """(under self._lock) The rasters kept cut to memcaps' cap, the least recently used first, the last one always
+        kept. Only cells that are whole, so on disk: one still without its sea floor would be asked of the server again."""
+        cap = memcaps.cap("sea")
+        if cap is None:
+            return
+        sizes = [(k, memcaps.held_bytes(hit[0])) for k, hit in self._mem.items()]
+        total = sum(b for _, b in sizes)
+        for k, b in sizes[:-1]:
+            if total <= cap:
+                break
+            if b and self._mem[k][1]:
+                del self._mem[k]
+                total -= b
+
+    def held_memory(self):
+        """The bytes of every raster and unfinished cell kept (memcaps' log)."""
+        with self._lock:
+            return memcaps.held_bytes(self._mem, self._land, self._pre, self.__dict__.get("_band_memo"))
+
+    def clear_memory(self):
+        """Drop the whole cells' rasters (on disk: a memory shed); the unfinished ones stay."""
+        with self._lock:
+            for k in [k for k, hit in self._mem.items() if hit[1]]:
+                del self._mem[k]
+            self.__dict__.get("_band_memo", {}).clear()
 
     # --- rasters --------------------------------------------------------------------------------
     def _water(self, key):
@@ -486,6 +515,7 @@ class SeaCarver:
         with self._lock:
             hit = self._mem.get(k)
             if hit is not None and (hit[1] or now - hit[2] < BATHY_RETRY_S):
+                memcaps.hit("sea")
                 self._mem.move_to_end(k)
                 return _short(hit)
             lock = self._cell_locks.setdefault(k, threading.Lock())
@@ -494,6 +524,7 @@ class SeaCarver:
                 hit = self._mem.get(k)
                 if hit is not None and (hit[1] or now - hit[2] < BATHY_RETRY_S):
                     return _short(hit)
+            memcaps.miss("sea")
             r, complete, short = self._load(x, y)
             if not complete:
                 _short((r, False))
@@ -502,6 +533,7 @@ class SeaCarver:
                 self._mem.move_to_end(k)
                 while len(self._mem) > MEM_CELLS:
                     self._mem.popitem(last=False)
+                self._within_cap()
                 self._land.pop(k, None)
                 self._full_asked.discard(k)
                 self._mark_short(k, short)
@@ -534,6 +566,7 @@ class SeaCarver:
         with self._lock:
             hit = self._mem.get(k)
             if hit is not None and (hit[1] or now - hit[2] < BATHY_RETRY_S):
+                memcaps.hit("sea")
                 self._mem.move_to_end(k)
                 self._replay(k)
                 return hit[0], bool(hit[1])     # (without its bathymetry: not full, water() asks raster() by the sea)
@@ -566,6 +599,7 @@ class SeaCarver:
                     self._mem.move_to_end(k)
                     while len(self._mem) > MEM_CELLS:
                         self._mem.popitem(last=False)
+                    self._within_cap()
                     return r, True
                 self._land[k] = r
                 while len(self._land) > LAND_CELLS:

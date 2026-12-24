@@ -253,8 +253,7 @@ class Reader(bnwt.Reader):
         self._dec_lock = threading.Lock()
         self._noted = set()
         self._heads = {}                    # cell -> its tile's section names (has_section)
-        if LEAN:
-            memcaps.track("cip", self.held)
+        memcaps.track("cip", self.held)
 
     def held(self):
         """The bytes kept in memory: the cells' files and the decoded sections."""
@@ -272,19 +271,27 @@ class Reader(bnwt.Reader):
 
     def mem_put(self, k, b):
         super().mem_put(k, b)
-        if LEAN:
+        limit = self._tile_cap()
+        if limit is not None:
             with self._lock:
-                while self._mem_bytes > LEAN_TILE_MB * 1e6 and len(self._mem) > 1:
+                while self._mem_bytes > limit and len(self._mem) > 1:
                     _, o = self._mem.popitem(last=False)
                     self._mem_bytes -= len(o)
 
     @staticmethod
-    def _decoded_cap():
-        """The bytes of decoded sections kept."""
-        if not LEAN:
-            return DECODED_MB * 1e6
+    def _tile_cap():
+        """The bytes of cell files kept, or None (pmtiles.MEM_TILES_MB alone): a quarter of memcaps' cap at most."""
         got = memcaps.cap("cip")
-        return LEAN_DECODED_MB * 1e6 if got is None else max(0.0, got - LEAN_TILE_MB * 1e6)
+        own = LEAN_TILE_MB * 1e6 if LEAN else None
+        return own if got is None else got / 4 if own is None else min(own, got / 4)
+
+    @classmethod
+    def _decoded_cap(cls):
+        """The bytes of decoded sections kept: memcaps' cap less the files' part, never more than DECODED_MB."""
+        got = memcaps.cap("cip")
+        if got is None:
+            return (LEAN_DECODED_MB if LEAN else DECODED_MB) * 1e6
+        return min(DECODED_MB * 1e6, got - cls._tile_cap())
 
     def _resolve(self, kind):
         """The build in use (BNE_V2_CIP_BUILD, else latest.json of the release), or Unavailable."""

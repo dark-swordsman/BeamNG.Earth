@@ -34,6 +34,7 @@ import os
 import threading
 from collections import OrderedDict
 import time
+import weakref
 from runtimeprofiler import ThreadPoolExecutor
 
 import numpy as np
@@ -43,6 +44,7 @@ import dnp
 import bumps
 import drivefeat
 import mapcells
+import memcaps
 import racedig
 import railways as railwaysmod
 import roads as roadsmod
@@ -7745,8 +7747,10 @@ class _Planner:
         with self.lock:
             hit = memo.get(mk)
         if hit is not None:
+            _SETS.used(self, mk)
             self._short_read(keys)
             return hit
+        _SETS.missed()
         got = {}
         import revisit
         gaps = getattr(_GAPS, "n", 0)
@@ -7765,6 +7769,8 @@ class _Planner:
         # in the order of their keys: grade_points' sums run in plan order, so every caller (the block, a road
         # tile, a far tile) gets the same heights at a point whatever other cells its points reached
         plans = [got[k] for k in sorted(got)]
+        cap = _SETS.cap()
+        cells_own = None if cap is None else list(plans)        # (before merge_plan_set replaces some, for its size)
         # (the pieces of one road a cell edge cut apart meet at one height too, WELD_ON; a side road starts at the
         # main's painted edge, not in its middle, TRIM_SIDE_MOUTHS_ON)
         out = (plans, merge_plan_set(plans))
@@ -7775,9 +7781,13 @@ class _Planner:
             read = self.__dict__.get("_road_kept", {})
             if (not (roads_only and (b.n or b.lidar)) and getattr(_GAPS, "n", 0) == gaps
                     and all(k in self.cells or (roads_only and (k in stages or k in read)) for k in keys)):
-                if len(memo) >= PLAN_SETS_MAX:
+                if cap is None and len(memo) >= PLAN_SETS_MAX:
                     memo.pop(next(iter(memo)))
                 memo[mk] = out
+            else:
+                cap = None
+        if cap is not None:         # (kept: within the bytes this process may hold, whatever their count)
+            _SETS.kept(self, mk, out, cells_own, cap)
         return out
 
     def _pin_field(self, lat, lon, e, n, z, lift=ROAD_LIFT):
@@ -8372,6 +8382,109 @@ def mapped_plan(p, fn):
     q.surface_width = getattr(p, "surface_width", False)
     set_widen(q, getattr(p, "widen", None))
     return q
+
+
+def _pack_bytes(pack):
+    """The bytes of a PlanPack's arrays, its last slope window's (_batter_window) with them."""
+    return memcaps.held_bytes(pack)
+
+
+def _new_plan_bytes(plans, cells_own):
+    """The bytes a merged set's plans hold that the cells' own plans do not: those welded or trimmed (merge_plan_set
+    puts a new Plan in their place), each array not the cell plan's own, and ~300 for the object."""
+    n = 8 * len(plans)
+    for p, q in zip(plans, cells_own):
+        if p is q:
+            continue
+        n += 300
+        for name in ("xy", "z", "cut", "bank", "widen"):
+            v = getattr(p, name, None)
+            if isinstance(v, np.ndarray) and v is not getattr(q, name, None):
+                n += v.nbytes
+    return n
+
+
+class _PlanSets:
+    """The merged plan sets kept by every planner of the process (_Planner._plan_set's memo), held together to the
+    bytes memcaps.cap("plans") gives (None, the default: nothing here, PLAN_SETS_MAX sets a planner as before): the
+    least recently used go first, whichever planner's. The set just made always stays. A set let go is merged again
+    from its cells' plans when asked: the same set, as one dropped at PLAN_SETS_MAX always was."""
+
+    def __init__(self):
+        self.lock = threading.Lock()            # (never held while a planner's lock is taken)
+        self.order = OrderedDict()              # (planner's id, cells) -> (weak planner, bytes of its new plans)
+
+    @staticmethod
+    def cap():
+        return memcaps.cap("plans")
+
+    @staticmethod
+    def missed():
+        memcaps.miss("plans")
+
+    def used(self, planner, mk):
+        memcaps.hit("plans")
+        with self.lock:
+            k = (id(planner), mk)
+            if k in self.order:
+                self.order.move_to_end(k)
+
+    def _sizes(self):
+        """(self.lock held) [(key, planner, bytes)], the oldest first; planners and sets gone are dropped."""
+        out = []
+        for k, (ref, own) in list(self.order.items()):
+            pl = ref()
+            got = pl.__dict__.get("_plan_sets", {}).get(k[1]) if pl is not None else None
+            if got is None:
+                del self.order[k]
+            else:
+                out.append((k, pl, own + _pack_bytes(got[1])))
+        return out
+
+    def kept(self, planner, mk, out, cells_own, cap):
+        own = _new_plan_bytes(out[0], cells_own)
+        with self.lock:
+            k = (id(planner), mk)
+            self.order[k] = (weakref.ref(planner), own)
+            self.order.move_to_end(k)
+            sizes = self._sizes()               # (each time: a set's slope window comes after it, and changes)
+            total = sum(b for _, _, b in sizes)
+            for k2, pl, b in sizes:
+                if total <= cap or k2 == k:
+                    break
+                pl.__dict__.get("_plan_sets", {}).pop(k2[1], None)
+                del self.order[k2]
+                total -= b
+
+    def held(self):
+        """The bytes of every kept set now (memcaps' log: with no cap too, the new plans' part left out then)."""
+        with self.lock:
+            n = sum(own for _, own in self.order.values())
+        store = _ACTIVE_STORE
+        for pl in list(store.planners.values()) if store is not None else ():
+            n += sum(_pack_bytes(got[1]) for got in list(pl.__dict__.get("_plan_sets", {}).values()))
+        return n
+
+
+_SETS = _PlanSets()
+memcaps.track("plans", _SETS.held)
+
+
+def clear_plan_sets():
+    """Every planner's merged plan sets dropped (a memory shed); the cells' own plans stay. -> how many."""
+    n = 0
+    store = _ACTIVE_STORE
+    if store is None:
+        return 0
+    with store.lock:
+        planners = list(store.planners.values())
+    for pl in planners:
+        with pl.lock:
+            memo = pl.__dict__.get("_plan_sets")
+            if memo:
+                n += len(memo)
+                memo.clear()
+    return n
 
 
 class PlanStore:

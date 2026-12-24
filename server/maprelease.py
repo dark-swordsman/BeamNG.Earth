@@ -10,7 +10,8 @@ BNGE_MAP_RELEASE=1:
     by a later job; one that still could (a caller that kept the old layer itself) is made again, the same.
 BNGE_MAP_COUNT_MEMOS=1:
   - between two jobs a kept layer counts as what it and its memos hold when that is more than the estimate, so MEM_MB
-    bounds both. Fewer layers are kept at the same MEM_MB: more decodes.
+    bounds both. Fewer layers are kept at the same MEM_MB: more decodes. On by itself where memcaps gives the map data
+    a cap (the server's total is held only by what is counted); BNGE_MAP_COUNT_MEMOS=0: never.
 
 Neither changes what is made, only what is kept."""
 import gc
@@ -20,8 +21,10 @@ import threading
 import time
 import weakref
 
+import memcaps
+
 RELEASE = os.environ.get("BNGE_MAP_RELEASE", "0") == "1"
-COUNT = os.environ.get("BNGE_MAP_COUNT_MEMOS", "0") == "1"
+COUNT = {"1": True, "0": False}.get(os.environ.get("BNGE_MAP_COUNT_MEMOS", ""))      # None: with a cap
 MAIN_AGE_S = 30.0       # the server's own process has no jobs to sweep between: a layer dropped this long ago
 COUNT_S = 0.03          # recount's time between two jobs (at least one layer; the rest at the next)
 HOLDERS = ("roads", "roadcorners")      # modules with release_layers({id: layer}) -> entries dropped
@@ -34,8 +37,12 @@ stats = {"noted": 0, "entries": 0, "recounts": 0}
 
 def register(md):
     """A map data whose kept layers recount measures."""
-    if COUNT:
-        _maps.add(md)
+    _maps.add(md)
+
+
+def counting():
+    """Whether kept layers count with their memos in this process."""
+    return memcaps.cap("mapdata") is not None if COUNT is None else COUNT
 
 
 def note(layers):
@@ -84,7 +91,7 @@ def alive():
 
 def between_jobs():
     """pools._call, after a job (its job lock held: no other job of this process runs)."""
-    if COUNT:
+    if counting():
         for md in list(_maps):
             md.recount(COUNT_S)
     if RELEASE:

@@ -13,6 +13,9 @@ BNGE_MEM_CAP_MB=...   "plans=48,dem=64": those caches' caps in MB in every proce
 BNGE_MEM_ADMIT=1      a far job starts only where its room is there (admit_mb, pools.RespawningPool._open).
 BNGE_CACHE_LOG_S=s    a log line per process every s: each cache's MB held, its cap, hits and misses since the last.
 
+BNGE_SHED_MORE=1      more caches answer a memory shed: the merged plan sets and the sea rasters in every process, the
+                      photos in the server's own (register_sheds).
+
 Caps change what is kept, never what is made. The tables below are first guesses from one snapshot of a cold downtown
 drive (docs/research/server-ram-06-bounds.md): not tuned."""
 import json
@@ -36,7 +39,7 @@ HEADROOM = 0.08                     # of the limit, left for the jobs' peaks
 WEIGHT = {"main": 1.0, "block": 1.2, "road": 1.4, "far": 1.0, "farbld": 0.7, "late": 0.8, "photo": 0.5}
 # Each role's part of its process's cache room (each row adds up to 100)
 SHARES = {
-    "main": dict(mapdata=35, cip=5, dem=15, plans=5, chunks=5, photo=30, sea=5),
+    "main": dict(mapdata=35, cip=5, dem=15, plans=5, chunks=0, photo=35, sea=5),
     "block": dict(mapdata=35, cip=10, dem=20, plans=15, chunks=10, photo=5, sea=5),
     "road": dict(mapdata=48, cip=12, dem=15, plans=20, chunks=0, photo=0, sea=5),
     "far": dict(mapdata=35, cip=10, dem=30, plans=10, chunks=0, photo=10, sea=5),
@@ -45,7 +48,7 @@ SHARES = {
     "photo": dict(mapdata=30, cip=5, dem=20, plans=0, chunks=0, photo=40, sea=5),
 }
 # MB under which a cache no longer holds what one job reads: never less, whatever the limit
-FLOOR_MB = dict(mapdata=96, cip=16, dem=24, plans=24, chunks=16, photo=12, sea=10)
+FLOOR_MB = dict(mapdata=96, cip=16, dem=24, plans=24, chunks=64, photo=12, sea=10)
 # MB a job of a held pool may add before the next look at the server's memory (admit_mb)
 JOB_MB = {"far tile": 300, "far building": 300}
 ADMIT_FRESH_S = 15.0                # s a started job's MB is still set aside: memwatch looks every 5 s
@@ -131,6 +134,50 @@ def cap(name):
     return got.get(name)
 
 
+def held_bytes(*objs):
+    """The private bytes of the numpy arrays in objs (arrays, tuples, lists, dicts, objects of them), each once,
+    counted by what it keeps alive (a view: its whole base). A memory-mapped file's array counts 0: its pages are the
+    system's file cache, shared by every process and dropped at need."""
+    import mmap
+    import numpy as np
+    seen, n, stack = set(), 0, list(objs)
+    while stack:
+        o = stack.pop()
+        if isinstance(o, np.ndarray):
+            while isinstance(o.base, np.ndarray):
+                o = o.base
+            if id(o) in seen or isinstance(o.base, mmap.mmap):
+                continue
+            seen.add(id(o))
+            n += o.nbytes
+        elif isinstance(o, (tuple, list)):
+            stack.extend(o)
+        elif isinstance(o, dict):
+            stack.extend(list(o.values()))
+        elif hasattr(o, "__dict__"):
+            stack.extend(list(vars(o).values()))
+        elif hasattr(type(o), "__slots__"):
+            stack.extend(getattr(o, s, None) for s in type(o).__slots__)
+    return n
+
+
+SHED_MORE = os.environ.get("BNGE_SHED_MORE", "") == "1"
+
+
+def register_sheds(sea=None, photos=None):
+    """(BNGE_SHED_MORE) What a memory shed drops besides the caches registered before: the merged plan sets, sea's
+    rasters that are on disk (SeaCarver.clear_memory), photos() -> [Imagery]'s tiles."""
+    if not SHED_MORE:
+        return
+    import budget
+    import grading
+    budget.register_shed(grading.clear_plan_sets)
+    if sea is not None:
+        budget.register_shed(sea.clear_memory)
+    if photos is not None:
+        budget.register_shed(lambda: [im.clear_memory() for im in photos()])
+
+
 # --- the debug log -----------------------------------------------------------------------------------------------------
 def _log_s():
     try:
@@ -173,6 +220,8 @@ def line():
         c = cap(name)
         h, m = _hits.pop(name, 0), _misses.pop(name, 0)
         parts.append(f"{name} {held}/{'-' if c is None else f'{c / 2 ** 20:.0f}'} MB, {h} hits {m} misses")
+    import budget
+    parts.append(f"{budget.trims} trims {budget.trim_s:.2f} s")
     return f"cache stats: {role} pid {os.getpid()}: " + "; ".join(parts)
 
 
