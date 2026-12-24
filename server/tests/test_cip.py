@@ -290,26 +290,29 @@ class Archive(unittest.TestCase):
         def reader(name):
             return cip.Reader(os.path.join(self.tmp, name), netfetch.Fetcher(offline=True), release,
                               base=os.path.join(self.tmp, "out"))
-        plain = reader("plain")
-        with mock.patch.object(cip, "LEAN", True), mock.patch.object(cip, "LEAN_TILE_MB", 0.1):
+        with mock.patch.object(cip, "LEAN", False):
+            plain = reader("plain")
+            want = {k: (plain.one(k, "m:water")["a"].tobytes(), plain.one(k, "t:rail")) for k in keys}
+            plain.archive()             # (its index read as a list)
+        self.assertGreater(plain._mem_bytes, 1e6)
+        self.assertEqual(len(plain._mem), len(keys))
+        with mock.patch.object(cip, "LEAN", True), mock.patch.object(cip, "LEAN_TILE_MB", 0.6):
             lean = reader("lean")
             for _ in range(2):
                 for k in keys:
-                    self.assertEqual(lean.one(k, "m:water")["a"].tobytes(), plain.one(k, "m:water")["a"].tobytes())
-                    self.assertEqual(lean.one(k, "t:rail"), plain.one(k, "t:rail"))
-            self.assertLessEqual(lean._mem_bytes, 0.1e6)
+                    self.assertEqual((lean.one(k, "m:water")["a"].tobytes(), lean.one(k, "t:rail")), want[k])
+            self.assertLessEqual(lean._mem_bytes, 0.6e6)
             self.assertEqual(lean._mem_bytes, sum(map(len, lean._mem.values())))
-            self.assertGreater(plain._mem_bytes, 0.2e6)
             self.assertEqual(lean.data_builds(), plain.data_builds())
             self.assertNotIn("parts", lean.manifest())
-            with mock.patch.object(memcaps, "cap", lambda name: int(0.8e6)):
+            with mock.patch.object(memcaps, "cap", lambda name: int(1.3e6)):
                 lean.one(keys[0], "t:rail")
                 lean.one(mapcells.CellKey(14, 4705, 6244), "m:water")
                 lean._dec.clear(), lean._dec_sizes.clear()
                 lean._dec_bytes = 0
                 for k in keys:
                     lean.one(k, "m:water")
-                self.assertLessEqual(lean._dec_bytes, 0.7e6)
+                self.assertLessEqual(lean.held(), 1.3e6)
                 self.assertEqual(lean._dec_bytes, sum(lean._dec_sizes.values()))
             md = mapdata.MapData.__new__(mapdata.MapData)
             import threading
@@ -318,7 +321,13 @@ class Archive(unittest.TestCase):
             md.rail_tags = md.lane_tags = None
             md.clear_memory()
             self.assertEqual((lean.held(), len(lean._dec), len(lean._mem)), (0, 0, 0))
-            self.assertEqual(lean.one(keys[1], "m:water")["a"].tobytes(), plain.one(keys[1], "m:water")["a"].tobytes())
+            self.assertEqual(lean.one(keys[1], "m:water")["a"].tobytes(), want[keys[1]][0])
+        with mock.patch.object(cip, "LEAN", False), mock.patch.object(memcaps, "cap", lambda name: int(1.6e6)):
+            capped = reader("capped")       # (memcaps' cap holds without the switch too)
+            for k in keys:
+                self.assertEqual(capped.one(k, "m:water")["a"].tobytes(), want[k][0])
+            self.assertLessEqual(capped.held(), 1.6e6)
+            self.assertGreater(len(capped._dec), 1)
         # the parts of any range of tile ids: the list's own answer
         rng = np.random.default_rng(3)
         edges = np.unique(rng.integers(0, 5000, 400))

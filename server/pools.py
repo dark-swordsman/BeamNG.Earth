@@ -316,7 +316,7 @@ def _call(fn, args, kwargs):
                 try:
                     budget.job_ended()
                     try:
-                        if maprelease.RELEASE or maprelease.COUNT:
+                        if maprelease.RELEASE or maprelease.counting():
                             maprelease.between_jobs()
                     finally:                            # (after the release, so the trim gives its memory back too)
                         if not budget.maybe_shed():     # (a shed trims by itself)

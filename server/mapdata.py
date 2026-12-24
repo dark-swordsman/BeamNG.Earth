@@ -78,6 +78,7 @@ import mapcells
 import mapgeom
 import maprasters
 import maprelease
+import memcaps
 import bnwt
 import cip
 import netfetch
@@ -710,6 +711,7 @@ class MapData:
         self._mem_bytes = 0
         self._mem_lock = threading.Lock()
         maprelease.register(self)
+        memcaps.track("mapdata", self.held)
         self._loading = {}                 # (cell, layer) -> shared Future, including decode; guarded by _mem_lock
         self._cell_stats = dict(memory_hits=0, loads=0, coalesced=0, wait_s=0.0, load_s=0.0, decode_s=0.0)
         if jobtrace.ON:                 # (BNGE_JOBTRACE, tq473: this instance's counters go into "mapstats")
@@ -2281,6 +2283,7 @@ class MapData:
                     self._mem.move_to_end(k)
                     mem[layer] = got
                     self._cell_stats["memory_hits"] += 1
+                    memcaps.hit("mapdata")
                 else:
                     # a load already under way is shared when it is at least as urgent; a more urgent request
                     # loads at its own priority (its downloads' lane: xproc.KIND_RANK, netfetch) and takes its place
@@ -2299,6 +2302,7 @@ class MapData:
                                                cd.versions if g is not None else None)
                         self._loading[k] = (fut, rank, token, g)
                         self._cell_stats["loads"] += 1
+                        memcaps.miss("mapdata")
                         if cur is not None:
                             self._cell_stats["urgent_over"] = self._cell_stats.get("urgent_over", 0) + 1
                     futs.append((layer, fut, shared))
@@ -2456,13 +2460,21 @@ class MapData:
             maprelease.note(out)
 
     def _over(self):
-        """The least recently used layers past MEM_MB dropped: [layer]. Under _mem_lock."""
-        out = []
-        while self._mem_bytes > MEM_MB * 1e6 and len(self._mem) > 1:
+        """The least recently used layers past MEM_MB, or past memcaps' cap for the layers and the slim places together,
+        dropped: [layer]. Under _mem_lock."""
+        out, limit = [], MEM_MB * 1e6
+        cap = memcaps.cap("mapdata")
+        if cap is not None:
+            limit = min(limit, max(0, cap - self.__dict__.get("_slim_bytes", 0)))
+        while self._mem_bytes > limit and len(self._mem) > 1:
             _, (f, _, n) = self._mem.popitem(last=False)
             self._mem_bytes -= n
             out.append(f)
         return out
+
+    def held(self):
+        """The bytes counted against memcaps' cap: the kept layers and the slim places."""
+        return self._mem_bytes + self._slim_bytes
 
     def recount(self, budget_s):
         """Each kept layer whose memos changed since it was last measured counts as what it holds when that is more than

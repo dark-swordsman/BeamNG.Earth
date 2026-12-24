@@ -156,6 +156,23 @@ class Count(Base):
         self.assertEqual(md._mem_bytes, md._mem[("b", "roads")][2])
         self.assertIs(maprelease.alive()[0], a)
 
+    def test_memcaps_cap_holds_layers_slim_places_and_memos(self):
+        import memcaps
+        md, a, b = make_md(), crossing(), crossing()
+        md._slim_bytes = 150_000
+        maprelease.register(md)
+        with mock.patch.object(maprelease, "COUNT", None), mock.patch.object(mapdata, "MEM_MB", 1):
+            self.assertFalse(maprelease.counting(), "no cap: the estimate alone, as before")
+            with mock.patch.object(memcaps, "cap", lambda name: 400_000 if name == "mapdata" else None):
+                self.assertTrue(maprelease.counting())
+                md._remember(("a", "roads"), (a, None, 100_000))
+                md._remember(("b", "roads"), (b, None, 100_000))
+                self.assertEqual((len(md._mem), md.held()), (2, 350_000))
+                b.__dict__["_xy_in"] = {1: np.zeros(20_000)}
+                maprelease.between_jobs()
+                self.assertEqual(list(md._mem), [("b", "roads")])
+                self.assertLessEqual(md.held(), 400_000)
+
     def test_view_counts_its_buffer_once(self):
         f, big = crossing(), np.zeros(100_000)
         base = maprelease.held_bytes(f)
