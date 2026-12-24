@@ -84,6 +84,14 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Unchanged road surfaces left alone | `roads.KEEP_SAME_SKIN` | 25 % fewer rebuilds, no smoother | no gain | [game-smooth-03](game-smooth-03-memory-setup-in-game.md) |
 | Bridge collision asked for earlier | `roads.AHEAD_LEAD_S` | none proven | no gain | [game-smooth-02](game-smooth-02-bridge-and-resends.md) |
 | Terrain refresh held while driving | `refreshhold.ON` | held 0-1 times | no gain | [game-smooth-01](game-smooth-01-whats-left.md) |
+| Solid trees and furniture stay solid behind the car | `trees.KEEP_SOLID` | items made -18 to -24 % on a route | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Resent tile: only changed trees and furniture made again; fixes missing and doubled items | `trees.MATCH_RESEND` | nothing made for an identical resend | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Deadline for items made solid far ahead (a safety fix, needed when rebuilds get rarer) | `trees.LATE_POINTS` | none; may add rebuilds | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| No garbage when choosing each tree's shape | `trees.LEAN_ITEMS` | 404 -> 0 bytes, 356 -> ~80 ns an item | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Tiles looked at again only for distances that matter to them | `trees.BAND_OWN` | rows looked at -66 %, time within noise | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Collider check reads the car once | `roads.CAR_ONCE` | engine calls 53 -> 1.4 a frame | isolated | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Road tiles keep only what is needed later | `roads.TRIM_DATA` | memory not measured | built | [mod-cpu-01](mod-cpu-01-frame-work.md) |
+| Longer wait between rebuilds while driving | `roads.ROLL_DEFER_S` = 60-90 | rebuilds halved in the bench, but the car reaches items that are not solid | worse | [mod-cpu-01](mod-cpu-01-frame-work.md) |
 
 **One change has no switch:** the server's road surface message carries a digest of its content, which `KEEP_SAME_SKIN` reads.
 
