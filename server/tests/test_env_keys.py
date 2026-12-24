@@ -114,7 +114,7 @@ NO_OUTPUT = {
     "BNGE_MEMPROBE": "memory attribution (memprobe.py)",
     "BNGE_MEMPROBE_LIGHT": "memprobe.py: counters only",
     "BNGE_NO_THP": "huge pages off (memory test)",
-    "BNGE_ROAD_PROCS_ASIS": "--road-processes 2 taken as given (memory test)",
+    "BNGE_ROAD_PROCS_ASIS": "--road-processes 2 and --workers taken as given, no far burst (memory test)",
     "BNGE_SAMPLE": "a sampling profiler",
     "BNGE_STACK_DUMP_S": "stack dumps",
     "BNGE_TRACEMALLOC": "memory tracing",

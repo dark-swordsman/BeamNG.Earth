@@ -14904,7 +14904,7 @@ def machine_profile(args, small):
     # (settings page; BNGE_SERVER_CORES, cpupin.split), two per core: a server set to a few cores still had the far-tile
     # processes of all the machine's CPUs (2026-12-02)
     args.far_max = args.workers
-    if not small and (budget.total_gb() or 0) >= 24:
+    if not small and (budget.total_gb() or 0) >= 24 and os.environ.get("BNGE_ROAD_PROCS_ASIS") != "1":   # (debug: no burst)
         sizes = budget.desktop_sizes()
         args.far_max = max(args.workers, min((os.cpu_count() or 4) - 4, FAR_MAX_DESKTOP, sizes[5] if sizes else 99,
                                              FAR_PER_CORE * _chosen_cores() or 99))
