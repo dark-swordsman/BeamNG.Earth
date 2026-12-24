@@ -1,25 +1,35 @@
 # Server memory 06: caches held to a limit before they fill
 
-Date: 2026-12-23. Branch `perf/ram-bounds`. Every switch is off by default and the old path is kept. Nothing here has
-run in a server yet: the numbers below are from one earlier snapshot (Auto, 11 processes, 16,390 MiB), from small
-local timings, or worked out. Each is marked.
+Date: 2026-12-23. Branch `perf/ram-bounds`. Every switch is off by default and the old path is kept. The first version
+has run on the test PC (one run a setup). **The new division and the layouts below have not run in a server yet.**
 
 ## In short
 
-- Every cache asked for here can now be held to a byte cap, and **one limit is divided among all caches of all
-  processes** when they start. Nothing has to be dropped later, so nothing fills up again.
-- **At 8 GB the large layout does not fit, even with every cache at its smallest useful size**: 8,677 MB planned of
-  8,192 (WORKED OUT from guessed working memory). The server says so in its log. With five processes it fits, and
-  each road process gets ~920 MB for its caches.
-- Merged plan sets are the easy win: 1,300 MiB held, and merging one again costs milliseconds, not the 1.6 s that the
-  memo was made for.
+- One limit is divided among all caches of all processes when they start.
+- MEASURED, one cold drive each, whole server:
+
+| Setup | Peak MiB | CPU s |
+|---|---|---|
+| Auto, all off | 17,200 | 1,231 |
+| Auto, plan sets 64, elevation 64, trim after jobs, other branch's map switches | 12,623 | 1,226 |
+| 8 GB, first division, 12 processes at most | 8,820 | 1,520 |
+| Same, `--workers 1` (which did not take effect) | 9,082 | 1,462 |
+
+- At 8 GB the first division gave map layers 96-105 MB a process, and blocks read them 5.4 times as often. So the
+  division now follows the measured cost of a miss, and `BNGE_LAYOUT=fit` starts fewer processes, each with room.
+- At 8 GB, `fit` gives 7 processes in place of 11-12: main, 1 block, 3 road, 1 far, 1 late. WORKED OUT: 7,793 MB needed
+  of 8,192, and 353 MB of map layers in the block process, 297 in each road process.
 
 ## Switches
 
 | Switch | What it does |
 |---|---|
 | `BNGE_MEM_CAPS=1` | Divides the server's limit (`--max-ram-gb`) over its processes and their caches |
-| `BNGE_MEM_CAP_MB=plans=48,dem=64` | Sets single caps by hand, in every process, with or without the first |
+| `BNGE_MEM_CAP_MB=plans=48,block.mapdata=192` | Sets caps by hand, in every process or in one kind, with or without the first. With the first, the rest is divided round them |
+| `BNGE_LAYOUT=fit` | Fewer processes where the limit has no room for all (section 6) |
+| `BNGE_LAYOUT=asis` | `--workers` and `--road-processes` taken as written; `--workers` written also means no far burst |
+| `BNGE_LAYOUT=block=1,road=2,far=1,farbld=0,late=1` | As `asis`, and these counts by hand |
+| `BNGE_WATCH_LATE=1` | The watchdog may also replace the late process |
 | `BNGE_MEM_ADMIT=1` | A far tile or far building job starts only when there is room for it |
 | `BNGE_SHED_MORE=1` | A memory shed also drops plan sets and sea rasters, and in the main process its photos |
 | `BNGE_MMAP_KB=1024` | Linux: freed blocks of this size go back to the system at once |
@@ -27,9 +37,8 @@ local timings, or worked out. Each is marked.
 | `BNGE_TRIM_S=5` | Linux: the regular trim every 5 s instead of 20 |
 | `BNGE_CACHE_LOG_S=30` | A log line per process: each cache's size, cap, hits and misses, and the time spent trimming |
 
-Cache names: `mapdata`, `cip`, `dem`, `plans`, `chunks`, `photo`, `sea`. **`mapdata` and `cip` have a cap but do not
-read it yet**: their owner calls `memcaps.cap("mapdata")`. Until then the total is not held, as map layers were the
-largest part (5,264 MiB).
+Cache names: `mapdata`, `cip`, `dem`, `plans`, `chunks`, `photo`, `sea`. Kinds of process: `main`, `block`, `road`,
+`far`, `farbld`, `late`, `photo`.
 
 ## 1. Merged plan sets
 
@@ -88,22 +97,56 @@ dropped already. Sea cells still waiting for their sea floor stay, as dropping t
 
 ## 5. One limit for all caches
 
-Per process: its working memory (a guess, 300-900 MB by kind) and 8 % of the limit for peaks are set aside. The rest is
-shared by kind of process, then by cache. No cache goes under the size one job needs.
+Per process, its working memory is set aside, and 8 % of the limit for peaks. Then:
 
-Caps worked out for 8,192 MB, in MB:
+1. **Small caches get a fixed size:** cell archive 8 MB (it hits 1-9 % outside road processes, whatever its size),
+   elevation 32 (95-96 % hits at ~30 in block and road), plan sets 24-40 (98 % at 33 in road), sea 8, photos 16, height
+   chunks 64 in block processes.
+2. **Map layers get the rest**, up to 384 MB each. Least: 192 in block processes, 96 elsewhere. A miss costs 38-72 ms.
+3. What is still left grows the small caches, to at most 64 MB each.
 
-| Process | Map | CIP | Elevation | Plans | Chunks | Photos | Sea |
-|---|---|---|---|---|---|---|---|
-| Large layout, road (x3) | 105 | 26 | 33 | 44 | - | - | 11 |
-| Large layout, main | 96 | 16 | 24 | 24 | - | 55 | 10 |
-| Five processes and a photo process, road (x2) | 443 | 111 | 138 | 185 | - | - | 46 |
-| Same, main | 231 | 33 | 99 | 33 | - | 231 | 33 |
+How strongly each kind pulls: block 3, road 2.5, main, far and far building 1, late 0.7. The base is the misses that the
+96 MB cap added (MEASURED, one run each): block ~6.5 for each MB taken, main ~3.8, far building ~2.2, far ~1.9. Road and
+main are set by hand: road tiles are waited for and their hit rate fell from 83 to 61 %; main's work mostly is not.
 
-- The far burst is not in the plan; it already starts only when there is room.
-- A cap only ever lowers a cache's old bound, but for plan sets, where it replaces the count.
-- **Admission:** the watchdog's last reading of free room, less 300 MB for each far or far building job started in the
-  last 15 s. One job of each pool may always run. Blocks and roads never wait. The 300 MB is a guess.
+Working memory (process memory and swap, less the caches held), MEASURED in the two 8 GB runs, MiB:
+
+| Process | Median | 90th percentile | Most | Set aside |
+|---|---|---|---|---|
+| main | 992-1,022 | 1,310-1,389 | 1,577 | 1,350 |
+| block | 707-800 | 974-985 | 1,190 | 950 |
+| road | 434-478 | 680-692 | 1,032 | 700 |
+| far | 137-204 | 353-376 | 501 | 350 |
+| far building | 200-211 | 312-336 | 437 | 330 |
+| late | 206-227 | 280-349 | 566 | 350 |
+
+A photo process did not run: its 300 is a guess. If several processes peak at once, the total still passes the limit
+for a while, and the watchdog acts.
+
+Map layers a process, WORKED OUT for 8,192 MB:
+
+| Layout | Main | Block | Road | Far | Late | Planned |
+|---|---|---|---|---|---|---|
+| All 11 | 96 | 192 | 96 | 96 | 96 | 10,055: does not fit |
+| `fit`: 1 block, 3 road, 1 far | 176 | 353 | 297 | 176 | 152 | 8,192 |
+| By hand: 2 block, 2 road, 1 far | 144 | 288 | 216 | 144 | 130 | 8,192 |
+
+**Admission:** the watchdog's last reading of free room, less 300 MB (a guess) for each far or far building job started
+in the last 15 s. One job of each pool may always run. Blocks and roads never wait.
+
+## 6. The number of processes (`BNGE_LAYOUT`)
+
+- Before, a low limit kept all processes and starved them. One block process was only possible on the small memory tier,
+  which also turns off shadow removal and colour matching. `fit` leaves the tier alone: those stay on.
+- **Steps, in order, until it fits:** one late process, two block processes, no photo process, two far, far buildings
+  in the road processes (after the road tiles), three road, one far, one block, two road, one road. The order is my judgement.
+- At 10 GB it stops at two block and two far processes. At Auto on the test PC nothing changes.
+- One late process always stays: it completes what was built before its lidar arrived.
+- **Risk:** with one block process, a block's photo is drawn in the process that also makes the ground, so ground can
+  wait for a photo. Upstream moved the photos apart for that reason. The layout with 2 block and 2 road processes avoids
+  it, but by the same sum needs 8,215 MB, 23 too many for `fit`. Measure both.
+- An option written on the command line is never changed by `fit`; the log warns when the result does not fit.
+- The lean and small tiers keep their own layouts.
 
 ## How to measure each
 
@@ -116,20 +159,22 @@ late tiles, and hashes of the output.
 | B | `BNGE_MEM_CAP_MB=plans=64` | up to ~600 MiB less (1,300 to at most 704); plan misses show the CPU cost |
 | C | `BNGE_MEM_CAP_MB=dem=64` | up to ~1,490 MiB less (2,190 to at most 704) |
 | D | `BNGE_TRIM_JOB_S=2`, then `BNGE_MMAP_KB=1024` | up to ~1,000 MiB less; trim seconds in the log |
-| E | `--max-ram-gb 8 BNGE_MEM_CAPS=1 BNGE_MEM_ADMIT=1 BNGE_SHED_MORE=1` | does the limit hold with 11 processes? I expect not |
-| F | E with `--workers 1 --road-processes 2 BNGE_LATE=off` | the same with fewer processes |
+| E | `--max-ram-gb 8 BNGE_MEM_CAPS=1 BNGE_MEM_ADMIT=1 BNGE_SHED_MORE=1 BNGE_WATCH_LATE=1`, and the switches of the Auto row | the new division alone, 11 processes |
+| F | E with `BNGE_LAYOUT=fit` | fewer processes, each with room |
+| G | E with `BNGE_LAYOUT=block=2,road=2,far=1,farbld=0,late=1` | whether two block processes beat three road |
+| H | the first 8 GB setup with `BNGE_MEM_CAP_MB=block.mapdata=192` | the block processes' map layers alone |
 
-**What would prove this wrong:** if hits fall sharply in E or F and CPU rises by more than ~5 %, the caps are too small
-and the division needs the measured working sets, not my tables. E and F mean little until map layers and CIP read
-their caps.
+**What would prove this wrong:** in F, block map loads still far over 802, or road and far tiles later than in the
+12-process run at 8 GB. Then CPU cores, not cache room, were the limit, and fewer processes cost more than they save.
 
 ## Not verified
 
-- No server run, no Windows run, no output comparison on a real place. Only unit tests: the new ones and the existing
-  ones for the budget, watchdog, pools, elevation, sea, chunks, photos and workers.
-- The working memory, weights, shares, floors and 300 MB a job are guesses from one snapshot.
-- A cap on sea rasters can make a cell be read a second time sooner, which writes its ~9 MB fast copy to disk. Watch the
-  disk writes on a coast.
+- The new division and layouts: unit tests only. No server started with them, no Windows run, no comparison of output.
+- That the picture is the same at 8 GB: from reading the code (tier, shadow removal, colour matching and late work do
+  not change). Not seen in the game.
+- The measured inputs are one run each, and the runs did not do the same amount of work.
+- The saved areas' fast mode starts road processes by free memory, up to 24, outside this plan. It can pass the limit.
+- A cap on sea rasters can make a cell be read a second time sooner, which writes its ~9 MB fast copy to disk.
 - The dividing rule is in Python, though the project wants new server logic in Rust: this machine may not build. Move it
   beside `membudget.rs` if it proves useful.
-- The late pool is still not known to the watchdog, and its shed share is still 1.25.
+- The shed share is still 1.25.
