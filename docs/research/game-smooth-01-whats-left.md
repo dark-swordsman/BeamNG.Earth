@@ -235,6 +235,19 @@ behaviour, set through `PRE_LUA`. New server switches are `BNGE_*` variables, of
 
 Steps 1-5 need almost no product code and decide most of the rest.
 
+Ready on branch `perf/game-smooth` (2026-12-23, not run in the game yet), all off by default and switchable in the running game:
+
+- `require('beamngEarth/rebuildlog').set(true)`: step 1's reasons, and step 6's count of unchanged resent parts. It
+  hashes every arriving file, so its runs are not for timing.
+- `require('beamngEarth/refreshhold').ON = true`: step 7 (C1). With about two refreshes a run, three runs a side will hardly
+  show it in the totals: read `rebuilds.json`'s `refresh` counts (dropped, slot) and the swap frames themselves.
+- `require('beamngEarth/roads').AHEAD_LEAD_S = 20` (or 30): step 5, no new code.
+- `tools/perfcap/probe_reload.lua`: step 4. perfcap also records the patches' state, so a run says what it ran with.
+
+MEASURED since, from the game's own log of three earlier test sessions (2026-12-22): the engine's physics part of a rebuild takes 15-16 ms
+on average (max 32-50), 200 rebuilds, ~1,440 instances, ~6.2 MB. That is well under the 65 ms of the slow rebuild frames: most of such a
+frame is elsewhere, so smaller collision meshes alone (D1) can win less than the frame suggests.
+
 ## 8. Visual pass for dark
 
 Same place, same time of day, one switch at a time:
