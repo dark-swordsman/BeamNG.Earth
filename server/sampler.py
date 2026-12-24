@@ -105,9 +105,36 @@ def start(path):
     return th
 
 
+JOBS = [None]               # (the CPU mode: this process's job list, <path>.jobs; pools._call writes it)
+
+
+def job(fn, args, kwargs):
+    """fn(*args, **kwargs), and a line of it in the job list: when, its CPU (this thread's, the process's), wall,
+    its name and arguments, and a digest of the arrays it returned (the same work done twice shows)."""
+    import hashlib
+    t0, c0, p0 = time.time(), time.thread_time(), time.process_time()
+    out = None
+    try:
+        out = fn(*args, **kwargs)
+        return out
+    finally:
+        t1, c1, p1 = time.time(), time.thread_time(), time.process_time()
+        h = hashlib.sha1()
+        for v in out if isinstance(out, tuple) else ():
+            if hasattr(v, "tobytes") and hasattr(v, "shape"):
+                h.update(v.tobytes())
+        try:
+            JOBS[0].write(f"{t0:.3f}\t{c1 - c0:.3f}\t{p1 - p0:.3f}\t{t1 - t0:.3f}\t{h.hexdigest()[:10]}\t"
+                          f"{getattr(fn, '__name__', fn)}\t{repr(args)[:400]}\t{repr(kwargs)[:200]}\n")
+            JOBS[0].flush()
+        except (OSError, ValueError):
+            pass
+
+
 def start_cpu(path):
     """start()'s CPU mode: every stack with the CPU its thread used up to it. CPU of threads Python does not know (a
     kernel's own helpers) is the line "[native threads]"."""
+    JOBS[0] = open(path + ".jobs", "a")
     spent = collections.Counter()
     last, names = {}, {}
     page = os.sysconf("SC_PAGE_SIZE")

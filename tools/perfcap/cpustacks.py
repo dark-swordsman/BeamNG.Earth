@@ -25,7 +25,7 @@ def main():
     a = ap.parse_args()
     roles = collections.defaultdict(lambda: [0, 0.0, collections.Counter()])
     for p in sorted(glob.glob(os.path.join(a.folder, "*"))):
-        if p.endswith(".tmp"):
+        if p.endswith((".tmp", ".jobs")):
             continue
         rows = open(p, errors="replace").read().splitlines()
         head = [r[1:].split(" ", 1) for r in rows if r.startswith("#")]
