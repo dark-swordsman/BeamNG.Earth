@@ -331,6 +331,10 @@ def run(a):
         _name, proc, _paths = pick(a.capture, a.kind, a.proc)
         env = {**{k: v for k, v in os.environ.items() if not k.startswith(("BNGE_", "BNE_"))},
                **{k: remap(v, [(proc["initargs"][0], cache)]) for k, v in proc["env"].items() if k not in SKIP_ENV}}
+        # (the map cells' build, which the server asks the network for: the one the cache holds for the run's release)
+        builds = glob.glob(os.path.join(cache, "mapdata", "raw", "cip", env.get("BNGE_OVERTURE_RELEASE", "?"), "*", "cells"))
+        if len(builds) == 1:
+            env.setdefault("BNE_V2_CIP_BUILD", os.path.basename(os.path.dirname(builds[0])))
         for kv in a.env:
             k, _, v = kv.partition("=")
             env[k] = v
