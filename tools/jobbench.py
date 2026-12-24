@@ -97,7 +97,7 @@ def feed(h, v, pairs, seen):
         h.update(b"D%d" % len(v))
         for k, x in v.items():
             feed(h, k, pairs, seen)
-            if k == "stages":       # (a block build's own times, in seconds: never two runs alike)
+            if k == "stages" or (k in ("started", "finished") and "stages" in v):      # (a block build's own times)
                 continue
             feed(h, x, pairs, seen)
     elif isinstance(v, (list, tuple)):
