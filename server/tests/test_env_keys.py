@@ -59,6 +59,7 @@ NO_OUTPUT = {
     "BNGE_FACTS_LOG": "a log line per cell's facts",
     "BNGE_SKIN_KEY_SHOWN": "fork experiment: a road skin found again under the key of the road state it is drawn with",
     "BNGE_JOB_CPU": "blockworker: log lines of each job kind's CPU",
+    "BNGE_ROADS_AHEAD": "fork experiment: the order of the road processes' jobs, the same jobs",
     "BNGE_NAV_STATS": "navgraph: log lines per AI road graph build",
     "BNGE_DEC_STATS": "tq557 D3 S10: the decision archive's counters as a log line (decisions, mapdata's decode "
                       "counts, railtags' token counts); nothing made, kept or keyed reads it",
@@ -234,6 +235,7 @@ ENV_INVENTORY = {
     "BNGE_SHED_MORE": (ROUTE, "memcaps: more caches dropped by a memory shed (memory)"),
     # --- route-only: the fork's diagnostics ---
     "BNGE_BLOCK_VERIFY": (ROUTE, "blockcache: kept blocks built again and compared, log lines"),
+    "BNGE_ROADS_AHEAD": (ROUTE, "earthd: the AI road graph and signs jobs after the waiting road tiles (order only)"),
     "BNGE_NAV_STATS": (ROUTE, "navgraph: each AI road graph build's trigger and CPU, log lines"),
     "BNGE_PIN_HOLD_DAYS": (ROUTE, "pagesdata: when a newer weekly build is taken, never what a build gives (in the keys)"),
     "BNGE_SKIN_KEY_SHOWN": (ROUTE, "a road skin looked up under the road state it shows, the same bytes (test_roadstate)"),
@@ -497,7 +499,7 @@ NEW_ROUTE = frozenset({"BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BN
                        "BNGE_LAYOUT", "BNGE_WATCH_LATE",
                        "BNGE_MMAP_KB", "BNGE_TRIM_S", "BNGE_TRIM_JOB_S", "BNGE_SHED_MORE",
                        "BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
-                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_PIN_HOLD_DAYS", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_SKIN_KEY_SHOWN", "BNGE_JOB_CPU", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
+                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_PIN_HOLD_DAYS", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_SKIN_KEY_SHOWN", "BNGE_JOB_CPU", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE", "BNGE_ROADS_AHEAD",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.

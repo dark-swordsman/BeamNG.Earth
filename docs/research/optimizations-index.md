@@ -55,7 +55,7 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Only bus stations read from the places layer | `BNGE_PLACES_BUS` | part of the best setups | drive (3, together) | [07](server-ram-07-sharing-road-layers.md) |
 | Road specs kept when lidar is missing | `BNGE_SPECS_KEEP_RULE` | flight route -13 % CPU; car route none | drive (3) | [flight-perf-01](flight-perf-01-specs-on-ruled-layers.md) |
 | Road surface found again without weather | `BNGE_SKIN_KEY_SHOWN` | return visit without weather: road CPU 166 -> 46 s | drive (1) | [08](server-ram-08-warm-session.md) |
-| Road pieces before the traffic graph and signs | `BNGE_ROADS_AHEAD=nav,signs` | late river bridge, being measured | built | `perf/roads-ahead` |
+| Road pieces before the traffic graph and signs | `BNGE_ROADS_AHEAD=nav,signs` | 8 GB setup: longest wait for the river bridge 41-44 -> 23-30 s, CPU 1,706 -> 1,590-1,614 core-s; the car still had to be set back | drive (2) | this line |
 | Neighbour cells' answers kept | `BNGE_NEAR_KEPT` | none | no gain (2) | [07](server-ram-07-sharing-road-layers.md) |
 | Traffic graph's bridge and tunnel solves kept on disk | | not known | design | [08](server-ram-08-warm-session.md) |
 
@@ -116,7 +116,7 @@ To measure: each feature off against on, CPU, RAM and frame time, first visit an
 ## Diagnostics (change nothing)
 
 `BNGE_CACHE_LOG_S`, `BNGE_MAP_STATS`, `BNGE_KEY_WHY`, `BNGE_NAV_STATS`, `BNGE_BLOCK_VERIFY`, `BNGE_JOB_CPU`, `BNGE_JOB_CAPTURE` (with
-`tools/jobbench.py`, on `perf/jobbench`: real worker jobs and single functions recorded once, run again alone, output compared).
+`tools/jobbench.py`: real worker jobs and single functions recorded once, run again alone, output compared).
 
 ## Not covered by any test yet
 

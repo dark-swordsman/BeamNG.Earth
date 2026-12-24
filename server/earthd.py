@@ -941,6 +941,14 @@ ROAD_SLOTS = os.environ.get("BNGE_ROAD_SLOTS", "on").lower() not in ("off", "0",
 # trees batch queued with them (a 0.5 s grace). Default off (unset: a plain SlotPool, as before); set by no start, to
 # be measured with tq529 D1 before its default changes. Read once here; keyed in the terrain blocks' env_key when set.
 ROAD_ORDER = os.environ.get("BNGE_ROAD_ORDER", "").strip().lower()
+# Fork experiment (default off): these jobs of the road processes ("nav": the AI road graph, "signs"; comma separated)
+# after the waiting road tiles (smallorder.BEHIND). Only where the pool takes its jobs by class, else as before.
+ROADS_AHEAD = frozenset(k.strip() for k in os.environ.get("BNGE_ROADS_AHEAD", "").lower().split(",") if k.strip())
+
+
+def road_submit(pool, kind):
+    """pool's submit for jobs of kind ("nav", "signs"): behind the road tiles where ROADS_AHEAD names it."""
+    return (getattr(pool, "submit_behind", None) if kind in ROADS_AHEAD else None) or pool.submit
 
 
 def v2_pool(name, n, cls, lane=None, slots=False, classed=False, **kwargs):
@@ -2941,7 +2949,7 @@ class Server:
             cla, clo, _ = anchor.frame.enu_to_geodetic(x, y, 0.0)
             rules = navgraphmod.road_rules(navgraphmod.country_at(self.airports_db, float(cla), float(clo), _borders(self)))
             rules["de_junctions"] = designsmod.enabled(self.dej_on)
-            path, n_nodes, n_edges = self.road_pool.submit(
+            path, n_nodes, n_edges = road_submit(self.road_pool, "nav")(
                 blockworker.navgraph, aid, anchor.lat, anchor.lon, anchor.zooms[0], x, y, self.out_dir,
                 self.vfs_dir, serial, self.left_hand(anchor), self.mph(anchor), rules).result()
             log.debug("navgraph %d of anchor %d: %d nodes in %.2f s (queue + build)", serial, aid, n_nodes,
@@ -3143,7 +3151,7 @@ class Server:
     def _signs_in_pool(self, aid, anchor, tx, ty):
         """build_signs_tile in the sign process (pools.Abandoned when a teleport leaves aid while it is queued)."""
         st = Server.stale_of(self, anchor)      # (an older version's signs with its roads, where there are)
-        return poolsmod.result_running(self.sign_pool.submit(
+        return poolsmod.result_running(road_submit(self.sign_pool, "signs")(
             revisitmod.StaleJob(blockworker.signs_tile, st) if st else blockworker.signs_tile,
             aid, anchor.lat, anchor.lon, anchor.zooms[0], tx, ty, self.out_dir,
             self.vfs_dir, self.left_hand(anchor), self.mph(anchor), self.country(anchor), dirsignsmod.enabled(self),
