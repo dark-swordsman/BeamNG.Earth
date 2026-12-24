@@ -2976,6 +2976,13 @@ def _tile_seat(aid, lat, lon, zoom, tile, q):
     return _seat_for(frame, cell_fn, tunnels, pre.elev, box, q)
 
 
+# BNGE_SKIN_KEY_SHOWN=1 (fork experiment, off): a skin drawn with another road state than its tile's own (roads_geo's
+# display_snow) is looked up under the key of the state it is drawn with, which names every level the skin reads
+# (snowroad.skin_key); one drawn for want of any state (no weather: the bare road's) is also kept there. Off: neither,
+# so with the weather's host away every tile's skin is built again at each of the short tile's retries (3, 6, 12 .. s).
+SKIN_KEY_SHOWN = os.environ.get("BNGE_SKIN_KEY_SHOWN", "").strip().lower() in ("1", "on", "true", "yes")
+
+
 def _skin_key(ckey, lat, lon, zoom, sidewalks, lift, q, wear=None, seat=None):
     """The revisit key of an anchor's skin of the geotile whose content has key ckey (_geo_skin); winter's roads
     (snowroad.skin_key of the wear's "snow": nothing without it) last."""
@@ -3312,12 +3319,12 @@ def _clip_mesh(mesh, origin, quad):
     return P2[used], remap[T2], UV2[used], mats, np.asarray(M)[src]
 
 
-def _geo_skin(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, lift, q, content, ckey=None, wear=None, input_dir=None):
+def _geo_skin(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, lift, q, content, ckey=None, wear=None, input_dir=None, keep_new=True):
     """_geo_skin_build, kept in the revisit cache (kind "rskin", since 2026-11-13: keyed by its content's key ckey, the
     anchor and the skin's own settings; teleport anchors are snapped, so a place visited again asks for the same
     skins): a revisit no longer drapes every tile again, and an older generation's skin is shown with the content and
     block of that generation (revisit.stale). Its info has "h": the digest of its files (the server sends a skin
-    again only when it changed)."""
+    again only when it changed). keep_new: False reads the cache and keeps nothing (a passing state, SKIN_KEY_SHOWN)."""
     import hashlib
     import json
     import geotiles
@@ -3371,7 +3378,7 @@ def _geo_skin(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, lift, q,
                 dg.update(n_.encode() + b"\0" + blobs[n_])
             res[1]["h"] = dg.hexdigest()[:16]
             keep, until = f0.kept_until()
-            if use_cache and keep and (seat is None or seat.cacheable):
+            if use_cache and keep_new and keep and (seat is None or seat.cacheable):
                 revisit.store(_s.cache_dir, "rskin", k, blobs, {"h": res[1]["h"]}, until=until)
         except pools.Abandoned:
             raise
@@ -4052,14 +4059,18 @@ def roads_geo(aid, lat, lon, zoom, gx, gy, gzoom, out_dir, vfs_dir, sidewalks, l
                                     models_dir=os.path.dirname(out_dir), de_junctions=de_junctions, towns_on=towns_on,
                                     wear=wear)
             import revisit
-            skin_wear = wear
+            skin_wear, skin_kw = wear, {}
             if isolated and "display_snow" in wear:
                 # An intermediate presentation never enters the persistent cache.
                 if revisit.stale_only():
                     raise revisit.StaleMiss("rskin")
-                skin_wear, ckey = dict(wear, snow=wear["display_snow"]), None
+                skin_wear = dict(wear, snow=wear["display_snow"])
+                if SKIN_KEY_SHOWN:      # (the key follows skin_wear; an eased step between two states is not kept)
+                    skin_kw["keep_new"] = wear.get("road_state_complete") is False and not wear["display_snow"]
+                else:
+                    ckey = None
             out["skin"] = _geo_skin(aid, lat, lon, zoom, gx, gy, private, vfs_dir, sidewalks, lift, q, build_content,
-                                    ckey, skin_wear, input_dir=out_dir)
+                                    ckey, skin_wear, input_dir=out_dir, **skin_kw)
             if out["skin"] is not None and isolated and wear.get("road_state_complete") is False:
                 out["skin"][1]["complete"] = False
             out["stages"]["skin"] = last_tile_stages()

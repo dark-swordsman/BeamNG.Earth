@@ -174,6 +174,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_BLOCK_VERIFY",    # (VERIFY: a block kept under its key is built again and compared; the same bytes kept)
     "BNGE_NAV_STATS",       # (navgraph.STATS: log lines)
     "BNGE_PIN_HOLD_DAYS",   # (pagesdata: when a newer weekly build is taken; the builds a run uses are in the keys)
+    "BNGE_SKIN_KEY_SHOWN",  # (blockworker: when a road skin is found again; its key names what it shows)
     "BNGE_KEY_WHY",         # (keywhy.py: a log line and a note of its own beside the caches)
     "BNGE_STALE_ANY_SWITCHES",
     # (tq384 stage 0's opt-in job trace and its run id: records only, jobtrace.py; through BNGE_SERVER_ENV too, env_key)

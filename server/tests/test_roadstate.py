@@ -570,6 +570,55 @@ class SkinWorkers(unittest.TestCase):
             self.assertEqual(self.read_skin(self.build(wear))[1], bytes([3]*fast._ef.ROADSTATE_NL))
             self.assertEqual(len(self.saved), 1)
 
+    def shown_builds(self):
+        """BNGE_SKIN_KEY_SHOWN on, the mesh naming the levels it was made with; the mock counting the meshes made."""
+        import blockworker
+        def make(aid, lat, lon, zoom, gx, gy, where, vfs, sidewalks, lift, q, content, wear, **kw):
+            return self.mesh(where, vfs, bytes(snowroad.rs_of(snowroad.snow_of(wear)) or [0]*fast._ef.ROADSTATE_NL))
+        for p in (mock.patch.object(blockworker, "SKIN_KEY_SHOWN", True),
+                  mock.patch.object(blockworker, "_geo_skin_build", side_effect=make)):
+            got = p.start()
+            self.addCleanup(p.stop)
+        return got
+
+    def test_shown_key_keeps_the_skin_drawn_without_weather(self):
+        nl = fast._ef.ROADSTATE_NL
+        builds = self.shown_builds()
+        unknown = {"local_skin": True, "display_snow": None, "road_state_complete": False}
+        first, again = self.build(dict(unknown)), self.build(dict(unknown))
+        self.assertEqual(builds.call_count, 1)
+        self.assertEqual(self.read_skin(first)[:2], self.read_skin(again)[:2])
+        self.assertEqual(self.read_skin(again)[1], bytes(nl))
+        for r in (first, again):            # (still short: asked again until the weather is there)
+            self.assertIs(r["skin"][1]["complete"], False)
+        dry = self.build({"local_skin": True})      # (the weather there, the road bare: the same skin, now whole)
+        self.assertEqual(builds.call_count, 1)
+        self.assertEqual(self.read_skin(dry)[1], bytes(nl))
+        self.assertIsNot(dry["skin"][1].get("complete"), False)
+
+    def test_shown_key_never_serves_another_state(self):
+        nl = fast._ef.ROADSTATE_NL
+        builds = self.shown_builds()
+        self.build({"local_skin": True, "display_snow": None, "road_state_complete": False})
+        for level in (1, 3):                # (snow came: neither the bare road's skin nor the other level's)
+            self.assertEqual(self.read_skin(self.build(self.wear(level)))[1], bytes([level]*nl))
+        self.assertEqual((builds.call_count, len(self.saved)), (3, 3))
+        eased = dict(self.wear(3), display_snow=self.wear(2)["snow"])
+        self.assertEqual(self.read_skin(self.build(eased))[1], bytes([2]*nl))
+        self.assertEqual((builds.call_count, len(self.saved)), (4, 3))      # (a passing state: built, not kept)
+        eased["display_snow"] = self.wear(1)["snow"]
+        self.assertEqual(self.read_skin(self.build(eased))[1], bytes([1]*nl))
+        self.assertEqual(builds.call_count, 4)                              # (found under the state it shows)
+
+    def test_shown_key_off_builds_every_time(self):
+        import blockworker
+        builds = self.shown_builds()
+        unknown = {"local_skin": True, "display_snow": None, "road_state_complete": False}
+        with mock.patch.object(blockworker, "SKIN_KEY_SHOWN", False):
+            self.build(dict(unknown))
+            self.build(dict(unknown))
+        self.assertEqual((builds.call_count, len(self.saved)), (2, 0))
+
     def test_off_exact_skips_deck_digest(self):
         import blockworker, geotiles
         names = blockworker.geo_names(self.key)
