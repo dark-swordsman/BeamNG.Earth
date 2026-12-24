@@ -8,6 +8,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fast  # noqa: E402
+import genground  # noqa: E402
 import railprofile  # noqa: E402
 import railways  # noqa: E402
 import revisit  # noqa: E402
@@ -292,6 +294,99 @@ class LayerMemoTest(unittest.TestCase):
                                        [("land_use", self.layers(np.random.default_rng(k))[0][0], None)])[0].tobytes()
                     for k in range(3)}
         self.assertEqual(len(seen), 3)
+
+
+EF = fast._ef
+
+
+def both(f, bits):
+    """f() with the kernels' plain forms, then with their faster ones (bits)."""
+    before = EF.set_fast_kernels(0)
+    try:
+        a = f()
+        EF.set_fast_kernels(bits)
+        return a, f()
+    finally:
+        EF.set_fast_kernels(before)
+
+
+def blobs(rng, n, values, cell):
+    """(n, n) of values in blocks of ragged edges, some texels alone."""
+    r, c = np.mgrid[0:n, 0:n]
+    j = rng.integers(-2, 3, (2, n, n))
+    g = rng.choice(values, (n // cell + 3, n // cell + 3))
+    out = g[(r + j[0]).clip(0) // cell, (c + j[1]).clip(0) // cell]
+    return np.where(rng.random((n, n)) < 0.01, rng.choice(values, (n, n)), out)
+
+
+@unittest.skipUnless(hasattr(EF, "set_fast_kernels"), "a kernel module without the faster forms (fastk.rs)")
+class FastKernelTest(unittest.TestCase):
+    def same(self, f, bits):
+        a, b = both(f, bits)
+        for x, y in zip(a, b):
+            if x is None:
+                self.assertIsNone(y)
+                continue
+            self.assertEqual((x.shape, x.dtype, x.tobytes()), (y.shape, y.dtype, y.tobytes()))
+
+    def test_generated_ground(self):
+        rng = np.random.default_rng(5)
+        for case in range(14):
+            n = int(rng.choice([1, 7, 40, 97, 130]))
+            kind = blobs(rng, n, np.arange(29), int(rng.choice([5, 16, 40]))).astype(np.uint8)
+            region = kind.astype(np.uint32) + 64 * blobs(rng, n, np.arange(4), 30).astype(np.uint32)
+            region |= np.where(blobs(rng, n, np.arange(6), 9) == 0, 0x40000000, 0).astype(np.uint32)
+            region |= np.where(blobs(rng, n, np.arange(9), 9) == 0, genground.LOST, 0).astype(np.uint32)
+            s2 = blobs(rng, n, np.arange(256), 11)[..., None] // np.array([1, 2, 3]) + rng.integers(0, 60, (n, n, 3))
+            s2 = s2.clip(0, 255).astype(np.uint8)
+            canopy = blobs(rng, n, np.array([0, 2, 5, 9, 30, 255]), 12).astype(np.uint8)
+            poly = blobs(rng, n, np.arange(4), 25).astype(np.uint32)
+            a = rng.random(3) * 7
+            dirs, ph = np.stack([np.cos(a), np.sin(a)], 1), rng.random(3)
+            t = float(rng.choice([1.0, 2.0, 0.7]))
+            ox, oy = (rng.integers(-3000, 3000, 2) + rng.choice([0, 0.5])).tolist()
+            gr, gc = rng.integers(-5000, 5000, 2).tolist()
+            floor = rng.integers(0, 256, (n, n)).astype(np.uint8)
+            for mode, gaps in ((0, False), (1, False), (2, False), (2, True)):
+                with self.subTest(case=case, mode=mode, gaps=gaps):
+                    self.same(lambda: EF.gen_ground_pair(s2, kind, region, canopy, poly, dirs, ph, ox, oy, t, gr, gc,
+                                                         floor if mode == 2 else None, mode, gaps), 1)
+            self.same(lambda: (EF.gen_ground(s2, kind, region, canopy, poly, dirs, ph, ox, oy, t, gr, gc, None, 0),), 1)
+
+    def test_road_corridors(self):
+        rng = np.random.default_rng(6)
+        for case in range(60):
+            h, w = rng.integers(1, 90, 2)
+            k = int(rng.integers(0, 40))
+            segs = rng.uniform(-15, 100, (k, 4))
+            if case % 2:                # (whole and half pixels: distances of exactly the half width)
+                segs = np.round(segs * 2) / 2
+            if k > 3:
+                segs[0, 2:] = segs[0, :2]       # (a segment of no length)
+            hws = np.round(rng.uniform(0, 9, k) * 2) / 2
+            mask = rng.random((h, w)) < 0.1
+            push = np.full((3, h, w), np.inf, np.float32) if case % 3 == 0 else None
+
+            def run():
+                m, p = mask.copy(), None if push is None else push.copy()
+                EF.road_corridors(m, p, segs, hws)
+                return m, p
+            with self.subTest(case=case):
+                self.same(run, 2)
+
+    def test_disc_max(self):
+        rng = np.random.default_rng(7)
+        for case in range(60):
+            a = rng.integers(0, 6, rng.integers(1, 40, 2)).astype(np.float32) * 1.5 - (case % 3)
+            if case % 5 == 0:
+                a[rng.random(a.shape) < 0.1] = np.nan
+            if case % 5 == 1:
+                a[rng.random(a.shape) < 0.1] = -0.0
+            if case % 5 == 2:
+                a[rng.random(a.shape) < 0.1] = -np.inf
+            for r in range(0, 11):
+                with self.subTest(case=case, r=r):
+                    self.same(lambda: (EF.disc_max(a, r),), 2)
 
 
 if __name__ == "__main__":

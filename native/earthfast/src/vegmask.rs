@@ -181,6 +181,11 @@ pub fn disc_max<'py>(py: Python<'py>, a: numpy::PyReadonlyArray2<'py, f32>, r: u
     let (n, m) = (arr.shape()[0], arr.shape()[1]);
     let src: Vec<f32> = arr.iter().copied().collect();
     let out = py.detach(|| {
+        // (quick: small discs of plain numbers; a NaN or a -0.0 keeps to the form below, whose order of taking decides)
+        if crate::fastk::on(crate::fastk::TREES) && (1..=8).contains(&r) && n > 0 && m > 0
+            && src.iter().all(|v| !v.is_nan() && (*v != 0.0 || v.is_sign_positive())) {
+            return disc_max_small(&src, n, m, r);
+        }
         let ri = r as i64;
         // half width of the disc's span on row offset dj: the largest di with dj^2 + di^2 <= r^2 + r
         let half: Vec<usize> = (-ri..=ri).map(|dj| {
@@ -245,6 +250,49 @@ pub fn disc_max<'py>(py: Python<'py>, a: numpy::PyReadonlyArray2<'py, f32>, r: u
         out
     });
     numpy::ndarray::Array2::from_shape_vec((n, m), out).unwrap().into_pyarray(py)
+}
+
+/// disc_max for a small radius: a row's run of half width w from w - 1's (two shifted rows more), only the rows a disc
+/// reaches held at a time, each step a plain elementwise maximum over whole rows.
+fn disc_max_small(src: &[f32], n: usize, m: usize, r: usize) -> Vec<f32> {
+    #[inline(always)]
+    fn take(o: &mut [f32], s: &[f32]) {
+        for (a, &b) in o.iter_mut().zip(s) {
+            *a = if b > *a { b } else { *a };
+        }
+    }
+    let ri = r as i64;
+    let half: Vec<usize> = (0..=ri).map(|dj| {
+        let mut w = 0i64;
+        while (w + 1) * (w + 1) + dj * dj <= ri * ri + ri {
+            w += 1;
+        }
+        w as usize
+    }).collect();
+    let mut out = vec![f32::NEG_INFINITY; n * m];
+    let mut run = vec![0f32; m];
+    for y in 0..n {
+        let row = &src[y * m..(y + 1) * m];
+        run.copy_from_slice(row);
+        let mut have = 0;
+        // (the disc's farthest rows have its narrowest runs: from there in, each run grown from the last)
+        for dj in (0..=r).rev() {
+            while have < half[dj] {
+                have += 1;
+                if have < m {
+                    take(&mut run[have..], &row[..m - have]);
+                    take(&mut run[..m - have], &row[have..]);
+                }
+            }
+            if y >= dj {
+                take(&mut out[(y - dj) * m..(y - dj + 1) * m], &run);
+            }
+            if dj > 0 && y + dj < n {
+                take(&mut out[(y + dj) * m..(y + dj + 1) * m], &run);
+            }
+        }
+    }
+    out
 }
 
 /// vegetation._thin: non-maximum suppression of tree tops (jj, ii pixel rows / columns, h their heights, float32):

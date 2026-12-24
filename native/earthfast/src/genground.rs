@@ -22,6 +22,7 @@
 use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, PyReadwriteArray2};
 use pyo3::prelude::*;
 
+use crate::fastk;
 use crate::groundpaint::noise_hash;
 use crate::par;
 
@@ -258,6 +259,52 @@ fn vnoise(x: f64, y: f64, seed: u64) -> f64 {
     let top = (b - a) * fx + a;
     let bot = (d - c) * fx + c;
     (bot - top) * fy + top
+}
+
+/// vnoise along one row of texels (y fixed, x ascending slowly): the lattice cell's corners kept while x stays in it.
+/// Each value is vnoise's own arithmetic on the same numbers.
+#[derive(Clone, Copy)]
+struct RowNoise {
+    row: bool,          // (iy, fy) are this row's
+    iy: i64,
+    fy: f64,
+    ix: i64,            // the cell whose corners a, b (north row iy), c, d (iy + 1) are: valid with `cell`
+    cell: bool,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+}
+
+const NO_NOISE: RowNoise =
+    RowNoise { row: false, iy: 0, fy: 0.0, ix: 0, cell: false, a: 0.0, b: 0.0, c: 0.0, d: 0.0 };
+
+impl RowNoise {
+    #[inline(always)]
+    fn at(&mut self, x: f64, y: f64, seed: u64) -> f64 {
+        if !self.row {
+            let (iy, y0) = fastk::floor_i(y);
+            let fy = y - y0;
+            (self.iy, self.fy, self.row) = (iy, fy * fy * (3.0 - 2.0 * fy), true);
+        }
+        let (ix, x0) = fastk::floor_i(x);
+        let fx = x - x0;
+        let fx = fx * fx * (3.0 - 2.0 * fx);
+        if !self.cell || ix != self.ix {
+            if self.cell && ix == self.ix + 1 {
+                (self.a, self.c) = (self.b, self.d);
+            } else {
+                self.a = noise_hash(ix, self.iy, seed);
+                self.c = noise_hash(ix, self.iy + 1, seed);
+            }
+            self.b = noise_hash(ix + 1, self.iy, seed);
+            self.d = noise_hash(ix + 1, self.iy + 1, seed);
+            (self.ix, self.cell) = (ix, true);
+        }
+        let top = (self.b - self.a) * fx + self.a;
+        let bot = (self.d - self.c) * fx + self.c;
+        (bot - top) * self.fy + top
+    }
 }
 
 /// Cellular crowns: a dome (0 at a crown's rim and between crowns, 1 at its top) round one jittered point per cell of
@@ -751,6 +798,182 @@ fn region_mean(s2: &[u8], kind: &[u8], region: &[u32], dist: &[u32], dirty: &[bo
     }
 }
 
+/// The texels a window of step `step` samples (the global grid's multiples of step), gathered: a window is then a
+/// block of neighbours in memory. pure: 2 a pure texel (min_d pure3), 1 a fairly pure one (semi3), 0 neither, or dirty.
+struct Samples {
+    step: usize,
+    r0: usize,
+    c0: usize,
+    nc: usize,
+    pure: Vec<u8>,
+    kind: Vec<u8>,
+    region: Vec<u32>,
+    rgb: Vec<[u8; 3]>,
+}
+
+impl Samples {
+    #[allow(clippy::too_many_arguments)]
+    fn new(s2: &[u8], kind: &[u8], region: &[u32], dist: &[u32], dirty: &[bool], n: usize, w: &Windows,
+           step: usize) -> Samples {
+        let (r0, c0) = (aligned(0, w.g.0, step), aligned(0, w.g.1, step));
+        let nr = if n > r0 { (n - 1 - r0) / step + 1 } else { 0 };
+        let nc = if n > c0 { (n - 1 - c0) / step + 1 } else { 0 };
+        let mut o = Samples { step, r0, c0, nc, pure: Vec::with_capacity(nr * nc), kind: Vec::with_capacity(nr * nc),
+                              region: Vec::with_capacity(nr * nc), rgb: Vec::with_capacity(nr * nc) };
+        for a in 0..nr {
+            for b in 0..nc {
+                let i = (r0 + a * step) * n + c0 + b * step;
+                o.pure.push(if dirty[i] { 0 } else { (dist[i] >= w.semi3) as u8 + (dist[i] >= w.pure3) as u8 });
+                o.kind.push(kind[i]);
+                o.region.push(region[i]);
+                o.rgb.push([s2[i * 3], s2[i * 3 + 1], s2[i * 3 + 2]]);
+            }
+        }
+        o
+    }
+
+    /// The samples' rows and columns (first, last + 1) within rad texels of (r, c): window_sum's.
+    #[inline]
+    fn span(&self, r: usize, c: usize, rad: usize, n: usize, g: (i64, i64)) -> (usize, usize, usize, usize) {
+        let ya = (aligned(r.saturating_sub(rad), g.0, self.step) - self.r0) / self.step;
+        let xa = (aligned(c.saturating_sub(rad), g.1, self.step) - self.c0) / self.step;
+        let (r1, c1) = ((r + rad).min(n - 1), (c + rad).min(n - 1));
+        let yb = if r1 >= self.r0 { (r1 - self.r0) / self.step + 1 } else { 0 };
+        let xb = if c1 >= self.c0 { (c1 - self.c0) / self.step + 1 } else { 0 };
+        (ya, yb, xa, xb)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Sum {
+    s: [u32; 3],
+    k: u32,
+}
+
+impl Sum {
+    #[inline(always)]
+    fn add(&mut self, c: [u8; 3]) {
+        self.s[0] += c[0] as u32;
+        self.s[1] += c[1] as u32;
+        self.s[2] += c[2] as u32;
+        self.k += 1;
+    }
+
+    fn mean(&self) -> [f32; 3] {
+        let k = self.k as f32;
+        [self.s[0] as f32 / k, self.s[1] as f32 / k, self.s[2] as f32 / k]
+    }
+}
+
+/// region_mean on the gathered samples: the far window's four tries (the region's pure, its fairly pure, the kind's
+/// pure, its fairly pure texels) summed in one pass, the first that has any taken, as the tries in turn. Integer sums:
+/// no order in them. Water (its second look at the brightness) by region_mean itself.
+#[allow(clippy::too_many_arguments)]
+fn region_mean_fast(near: &Samples, far: &Samples, s2: &[u8], kind: &[u8], region: &[u32], dist: &[u32],
+                    dirty: &[bool], n: usize, r: usize, c: usize, w: &Windows, px: [f32; 3]) -> ([f32; 3], f32) {
+    let i = r * n + c;
+    let (k, reg, own) = (kind[i], region[i], !dirty[i]);
+    if k == WATER || w.semi3 > w.pure3 {
+        return region_mean(s2, kind, region, dist, dirty, n, r, c, w, px);
+    }
+    if own {
+        let mut sum = Sum::default();
+        let (ya, yb, xa, xb) = near.span(r, c, w.near_r, n, w.g);
+        for y in ya..yb {
+            let (a, b) = (y * near.nc + xa, y * near.nc + xb.max(xa));
+            for ((&p, &q), &v) in near.pure[a..b].iter().zip(&near.region[a..b]).zip(&near.rgb[a..b]) {
+                if p == 2 && q == reg {
+                    sum.add(v);
+                }
+            }
+        }
+        if sum.k > 0 {
+            return (sum.mean(), 3.0);
+        }
+    }
+    let mut sums = [Sum::default(); 4];     // the region's fairly pure, pure; the kind's fairly pure, pure (exclusive)
+    let (ya, yb, xa, xb) = far.span(r, c, w.far_r, n, w.g);
+    for y in ya..yb {
+        let (a, b) = (y * far.nc + xa, y * far.nc + xb.max(xa));
+        for (((&p, &q), &h), &v) in
+            far.pure[a..b].iter().zip(&far.region[a..b]).zip(&far.kind[a..b]).zip(&far.rgb[a..b]) {
+            if p == 0 {
+                continue;
+            }
+            if q == reg {
+                sums[p as usize - 1].add(v);
+            }
+            if h == k {
+                sums[p as usize + 1].add(v);
+            }
+        }
+    }
+    let both = |x: Sum, y: Sum| Sum { s: [x.s[0] + y.s[0], x.s[1] + y.s[1], x.s[2] + y.s[2]], k: x.k + y.k };
+    for (use_, sum, support) in [(own, sums[1], 3.0), (own, both(sums[0], sums[1]), 2.0), (true, sums[3], 1.0),
+                                 (true, both(sums[2], sums[3]), 1.0)] {
+        if use_ && sum.k > 0 {
+            return (sum.mean(), support);
+        }
+    }
+    if own {
+        let (s, k) = window_sum(s2, n, r, c, w.near_r, 1, w.g, |j| !dirty[j] && region[j] == reg);
+        if k > 0 {
+            return (Sum { s, k }.mean(), 1.0);
+        }
+    }
+    let p = PALETTE[k as usize];
+    if p[0] > 0.0 {
+        ([px[0] + (p[0] - px[0]) * 0.25, px[1] + (p[1] - px[1]) * 0.25, px[2] + (p[2] - px[2]) * 0.25], 0.0)
+    } else {
+        (px, 0.0)
+    }
+}
+
+/// hsm of gen_ground: the 3 x 3 sums from the three rows' column sums.
+fn canopy_smooth(canopy: &[u8], n: usize) -> Vec<f32> {
+    let mut out = vec![f32::NAN; n * n];
+    let (mut cs, mut ck) = (vec![0u32; n + 2], vec![0u32; n + 2]);      // (column c at c + 1: no edges to test)
+    for r in 0..n {
+        let row = &canopy[r * n..(r + 1) * n];
+        if row.iter().all(|&v| v == CANOPY_NODATA) {
+            continue;
+        }
+        cs.fill(0);
+        ck.fill(0);
+        for y in r.saturating_sub(1)..=(r + 1).min(n - 1) {
+            for ((s, k), &v) in cs[1..].iter_mut().zip(&mut ck[1..]).zip(&canopy[y * n..(y + 1) * n]) {
+                let some = (v != CANOPY_NODATA) as u32;
+                *s += v as u32 * some;
+                *k += some;
+            }
+        }
+        for c in 0..n {
+            let k = ck[c] + ck[c + 1] + ck[c + 2];
+            if row[c] != CANOPY_NODATA && k >= 5 {
+                out[r * n + c] = (cs[c] + cs[c + 1] + cs[c + 2]) as f32 / k as f32;
+            }
+        }
+    }
+    out
+}
+
+/// Per coarse cell: whether one of the 3 x 3 cells round it holds a barrier (barrier_colour's first question).
+fn barriers_near(cg: &Coarse) -> Vec<bool> {
+    let mut out = vec![false; cg.nr * cg.nc];
+    for a in 0..cg.nr {
+        for b in 0..cg.nc {
+            if cg.barrier[a * cg.nc + b] != (0, 0) {
+                for y in a.saturating_sub(1)..(a + 2).min(cg.nr) {
+                    for x in b.saturating_sub(1)..(b + 2).min(cg.nc) {
+                        out[y * cg.nc + x] = true;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 // ---- stage 3 step 2: Sentinel-2 field-edge barriers (bounded, local) ----
 
 /// Coarse analysis cell (texels, on the global grid's multiples) for the field-edge barriers: about the photo's own
@@ -1151,6 +1374,7 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
     if floor.as_ref().is_some_and(|f| f.len() != n * n) {
         return Err(pyo3::exceptions::PyValueError::new_err("gen_ground: bad floor shape"));
     }
+    let quick = fastk::on(fastk::GROUND);
     let out = py.detach(move || {
         let tx = |m: f64| -> usize { ((m / t).round() as usize).max(1) };
         let dist = border_distance(&region, n);
@@ -1160,8 +1384,8 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
                             pure3, semi3: (SEMI_M / t * 3.0).round() as u32, g: (gr, gc) };
         // the canopy heights smoothed over 3 x 3 (the 1.2 m pixels resampled to the texels: their stairs); none where
         // a texel or most of its neighbours have none
-        let mut hsm = vec![f32::NAN; n * n];
-        for r in 0..n {
+        let mut hsm = if quick { canopy_smooth(&canopy, n) } else { vec![f32::NAN; n * n] };
+        for r in 0..if quick { 0 } else { n } {
             for c in 0..n {
                 if canopy[r * n + c] == CANOPY_NODATA {
                     continue;
@@ -1237,6 +1461,15 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
         let nac = if n > pc { (n - 1 - pc) / LATTICE + 1 } else { 0 };
         let need = |i: usize| kind[i] != NONE && !dirty[i] && ((dist[i] as f64) < blend3 + 3.0 * 1.5 * LATTICE as f64
                                                    || flat(kind[i]));
+        let samples = quick.then(|| {
+            let of = |step| Samples::new(&s2, &kind, &region, &dist, &dirty, n, &win, step);
+            (of(win.near_s), of(win.far_s))
+        });
+        let mean_at = |r: usize, c: usize, px: [f32; 3]| match &samples {
+            Some((near, far)) => region_mean_fast(near, far, &s2, &kind, &region, &dist, &dirty, n, r, c, &win, px),
+            None => region_mean(&s2, &kind, &region, &dist, &dirty, n, r, c, &win, px),
+        };
+        let edges = if quick { barriers_near(&cg) } else { Vec::new() };
         let mut lat = vec![[0f32; 4]; nar * nac];
         par::rows(&mut lat, nac.max(1), threads, |a, row| {
             for (b, v) in row.iter_mut().enumerate() {
@@ -1244,7 +1477,7 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
                 let i = r * n + c;
                 if need(i) {
                     let px = [s2[i * 3] as f32, s2[i * 3 + 1] as f32, s2[i * 3 + 2] as f32];
-                    let (m, sup) = region_mean(&s2, &kind, &region, &dist, &dirty, n, r, c, &win, px);
+                    let (m, sup) = mean_at(r, c, px);
                     *v = [m[0], m[1], m[2], 1.0 + sup];
                 }
             }
@@ -1253,6 +1486,8 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
         let stride = if dual { 6 } else { 3 };
         let mut col = vec![0f32; n * n * stride];
         par::rows(&mut col, n * stride, threads, |r, row| {
+            // (quick: the row's noises, one per kind and octave, the tint's last)
+            let mut noise = [NO_NOISE; NKINDS * 3 + 1];
             for c in 0..n {
                 let i = r * n + c;
                 let k = kind[i];
@@ -1315,7 +1550,7 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
                     let mean = if wsum > 1e-4 {
                         [acc[0] / wsum, acc[1] / wsum, acc[2] / wsum]
                     } else {
-                        let (m, s_) = region_mean(&s2, &kind, &region, &dist, &dirty, n, r, c, &win, px);
+                        let (m, s_) = mean_at(r, c, px);
                         sup = s_;
                         m
                     };
@@ -1352,14 +1587,26 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
                 }
                 // (stage 3) a field's edge the photo shows inside one region (two unmapped fields of one class): each
                 // side its own colour, sampled BARRIER_PROBE cells off the edge, the step at the edge's line
-                let side = barrier_colour(&cg, r, c, n, t, &region);
+                let side = if quick && r >= cg.pr && c >= cg.pc && {
+                    let (a, b) = ((r - cg.pr) / COARSE, (c - cg.pc) / COARSE);
+                    a < cg.nr && b < cg.nc && !edges[a * cg.nc + b]
+                } {
+                    None
+                } else {
+                    barrier_colour(&cg, r, c, n, t, &region)
+                };
                 // the kind's fine detail, world-locked
                 let det = &DETAIL[k as usize];
                 let (wx, wy) = (ox + c as f64 * t, oy - r as f64 * t);
                 let mut f = 1.0f32;
                 for (o, &(size, amp)) in det.octaves.iter().enumerate() {
                     if size > 0.0 && amp > 0.0 {
-                        f += amp * vnoise(wx / size, wy / size, 101 + 16 * k as u64 + o as u64) as f32;
+                        let seed = 101 + 16 * k as u64 + o as u64;
+                        f += amp * if quick {
+                            noise[k as usize * 3 + o].at(wx / size, wy / size, seed)
+                        } else {
+                            vnoise(wx / size, wy / size, seed)
+                        } as f32;
                     }
                 }
                 if k == TREE || k == SHRUB {
@@ -1399,7 +1646,15 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
                 } else {
                     None
                 };
-                let tn = if det.tint > 0.0 { det.tint * vnoise(wx / 24.0, wy / 24.0, 977) as f32 } else { 0.0 };
+                let tn = if det.tint > 0.0 {
+                    det.tint * if quick {
+                        noise[NKINDS * 3].at(wx / 24.0, wy / 24.0, 977)
+                    } else {
+                        vnoise(wx / 24.0, wy / 24.0, 977)
+                    } as f32
+                } else {
+                    0.0
+                };
                 // (the steps from here on the texel's base: the barrier's colour, the detail, the rows, the tint)
                 let finish = |mut base: [f32; 3]| -> [f32; 3] {
                     if let Some((sc, w)) = side {
@@ -1448,7 +1703,7 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
                         } else {
                             col[i * stride + off + ch]
                         };
-                        row[c * 3 + ch] = v.round().clamp(0.0, 255.0) as u8;
+                        row[c * 3 + ch] = if quick { fastk::round_u8(v) } else { v.round().clamp(0.0, 255.0) as u8 };
                     }
                 }
             });

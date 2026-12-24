@@ -218,6 +218,7 @@ mod par;
 mod bc1fast;
 mod l0roads;
 mod groundphoto;
+mod fastk;
 mod genground;
 mod ggshapes;
 mod ggshade;
@@ -4823,6 +4824,7 @@ fn road_corridors<'py>(py: Python<'py>, mut mask: numpy::PyReadwriteArray2<'py, 
     let mut m = mask.as_array_mut();
     let mut p = push.as_mut().map(|a| a.as_array_mut());
     let (n_r, n_c) = (m.shape()[0] as i64, m.shape()[1] as i64);
+    let quick = fastk::on(fastk::TREES);
     py.detach(|| {
         for k in 0..s.shape()[0] {
             let (a0, a1, b0, b1, hwk) = (s[[k, 0]], s[[k, 1]], s[[k, 2]], s[[k, 3]], h[k]);
@@ -4839,13 +4841,38 @@ fn road_corridors<'py>(py: Python<'py>, mut mask: numpy::PyReadwriteArray2<'py, 
             let (nx, ny) = (-ab1, ab0);
             let nl0 = nx.dhypot(ny);
             let nl = if nl0 != 0.0 { nl0 } else { 1.0 };
+            // (quick: a texel whose squared distance is past the corridor's by more than any rounding of the exact
+            // distance is out, one as far within is in: the exact distance only between, and where push needs it)
+            let near = quick && hwk > 1e-100 && hwk < 1e100;
+            let (d2_in, d2_out) = (hwk * hwk * (1.0 - 1e-12), hwk * hwk * (1.0 + 1e-12));
             for r in r0..r1 {
                 let gr = r as f64 + 0.5;
                 for c in c0..c1 {
+                    if near && p.is_none() && m[[r as usize, c as usize]] {
+                        continue;
+                    }
                     let gc = c as f64 + 0.5;
                     let t = (((gc - a0) * ab0 + (gr - a1) * ab1) / l2).clamp(0.0, 1.0);
                     let ox = gc - (a0 + t * ab0);
                     let oy = gr - (a1 + t * ab1);
+                    if near {
+                        let d2 = ox * ox + oy * oy;
+                        if d2 > d2_out {
+                            continue;
+                        }
+                        if d2 < d2_in {
+                            m[[r as usize, c as usize]] = true;
+                            match p.as_ref() {
+                                None => continue,
+                                Some(pa) => {
+                                    let was = pa[[2, r as usize, c as usize]] as f64;
+                                    if d2 > was * was * (1.0 + 1e-12) {
+                                        continue;       // (another road is nearer)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let d = ox.dhypot(oy);
                     let inside = d <= hwk;
                     if inside {
@@ -7429,6 +7456,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 306: genground::gg_fill_polys / gg_regions / gen_ground (the generated ground, BNE_GEN_GROUND: a block's 1 m base
     // colour from Sentinel-2 and the map's regions instead of a 1 m aerial photo; server/genground.py)
     genground::register(m)?;
+    m.add_function(wrap_pyfunction!(fastk::set_fast_kernels, m)?)?;
     host::register(m)?;
     netfetch::register(m)?;
     // 307: gen_ground(..., gr, gc): its sampling lattices on the global texel grid, the caller's square with a halo

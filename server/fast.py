@@ -17,6 +17,12 @@ except ImportError:         # no binary for this platform / Python: require() sa
 
 AVAILABLE = _ef is not None
 
+# (fork experiment BNGE_FAST_KERNELS: the kernels' faster forms, fastk.rs, the same bytes; 1: all of them, any other
+# number: its bits, GROUND 1, TREES 2, PHOTO 4. A module without set_fast_kernels runs as it always did)
+FAST_KERNELS = os.environ.get("BNGE_FAST_KERNELS", "0").strip() or "0"
+if FAST_KERNELS.isdigit() and int(FAST_KERNELS) and hasattr(_ef, "set_fast_kernels"):
+    _ef.set_fast_kernels(0xFF if int(FAST_KERNELS) == 1 else int(FAST_KERNELS) & 0xFF)
+
 # --- the exit: no thread on top of the kernels' Rust frames while the interpreter finalizes -------------------------
 # CPython before 3.14 (the packaged app's 3.12) ends every other thread that takes the GIL during finalization with
 # pthread_exit(), on Linux a forced unwind through all the thread's frames. A background thread in a kernel then (the
