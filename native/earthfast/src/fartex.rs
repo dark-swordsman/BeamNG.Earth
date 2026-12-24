@@ -640,6 +640,54 @@ pub(crate) fn resize_bilinear_rgb(a: ArrayView3<u8>, ow: usize, oh: usize) -> Ar
     resize_rgb(a, ow, oh, 1.0, bilinear_filter)
 }
 
+/// Each output index's two source indices and the quarters the first takes, where every weight is a whole number of
+/// quarters over at most two neighbours (an exact doubling's 1/4, 3/4 and the ends' 1), else None.
+fn quarters(c: &Coeffs, k: &[i32]) -> Option<Vec<(u32, u32, u16)>> {
+    const Q: i32 = 1 << (PRECISION_BITS - 2);
+    c.bounds.iter().enumerate().map(|(xx, &(xmin, n))| {
+        let k = &k[xx * c.ksize..xx * c.ksize + n];
+        let lo = k.iter().position(|&w| w != 0)?;
+        let hi = k.iter().rposition(|&w| w != 0)?;
+        if hi > lo + 1 || k[lo] % Q != 0 || k[hi] % Q != 0 || k[lo] < 0 || k[hi] < 0 {
+            return None;
+        }
+        let (a, b) = (k[lo] / Q, if hi > lo { k[hi] / Q } else { 0 });
+        (a + b == 4).then_some(((xmin + lo) as u32, (xmin + hi) as u32, a as u16))
+    }).collect()
+}
+
+/// resize_rgb for weights in quarters: (a w + b (4 - w) + 2) >> 2 is clip8 of the 22-bit fixed-point sum, exactly;
+/// the rows between are made as they are asked for (two kept), not the whole image between the passes.
+fn resize_quarters(src: &[u8], iw: usize, ow: usize, oh: usize, tx: &[(u32, u32, u16)], ty: &[(u32, u32, u16)])
+                   -> Array3<u8> {
+    let wide = |y: usize, out: &mut Vec<u8>| {
+        let row = &src[y * iw * 3..(y + 1) * iw * 3];
+        for (o, &(a, b, w)) in out.chunks_exact_mut(3).zip(tx) {
+            let (pa, pb) = (&row[a as usize * 3..a as usize * 3 + 3], &row[b as usize * 3..b as usize * 3 + 3]);
+            for c in 0..3 {
+                o[c] = ((pa[c] as u16 * w + pb[c] as u16 * (4 - w) + 2) >> 2) as u8;
+            }
+        }
+    };
+    let mut kept = [(usize::MAX, vec![0u8; ow * 3]), (usize::MAX, vec![0u8; ow * 3])];
+    let mut out = vec![0u8; oh * ow * 3];
+    for (orow, &(a, b, w)) in out.chunks_exact_mut(ow * 3).zip(ty) {
+        let (a, b) = (a as usize, b as usize);
+        for y in [a, b] {
+            if kept[y % 2].0 != y {
+                let k = &mut kept[y % 2];
+                wide(y, &mut k.1);
+                k.0 = y;
+            }
+        }
+        let (ra, rb) = (&kept[a % 2].1, &kept[b % 2].1);
+        for ((o, &p), &q) in orow.iter_mut().zip(ra).zip(rb) {
+            *o = ((p as u16 * w + q as u16 * (4 - w) + 2) >> 2) as u8;
+        }
+    }
+    Array3::from_shape_vec((oh, ow, 3), out).expect("sized")
+}
+
 fn resize_rgb(a: ArrayView3<u8>, ow: usize, oh: usize, support: f64, filter: fn(f64) -> f64) -> Array3<u8> {
     let (ih, iw) = (a.shape()[0], a.shape()[1]);
     let own = a.as_standard_layout();
@@ -647,6 +695,11 @@ fn resize_rgb(a: ArrayView3<u8>, ow: usize, oh: usize, support: f64, filter: fn(
     let ch = pil_coeffs(iw, ow, support, filter);
     let cv = pil_coeffs(ih, oh, support, filter);
     let (kh, kv) = (coeffs_8bpc(&ch), coeffs_8bpc(&cv));
+    if crate::fastk::on(crate::fastk::PHOTO) {
+        if let (Some(tx), Some(ty)) = (quarters(&ch, &kh), quarters(&cv, &kv)) {
+            return resize_quarters(src, iw, ow, oh, &tx, &ty);
+        }
+    }
     let y0 = cv.bounds[0].0;
     let y1 = cv.bounds[oh - 1].0 + cv.bounds[oh - 1].1;
     let mut tmp = vec![0u8; (y1 - y0) * ow * 3];

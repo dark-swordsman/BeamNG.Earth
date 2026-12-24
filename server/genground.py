@@ -943,6 +943,10 @@ def canopy_grid(mx, my, rasters):
     out = np.full(mx.shape, CANOPY_NODATA, np.uint8)
     if not rasters:
         return out
+    if fast.FAST_GROUND and mx.ndim == 2 and all(r is None or (r.data.ndim == 2 and r.data.dtype == np.uint8)
+                                                 for r in rasters):
+        return fast._ef.gg_canopy(mx, my, [(r.data, float(r.x0), float(r.y0), float(r.dx), float(r.dy),
+                                            int(r.nodata or 0)) for r in rasters if r is not None], CANOPY_NODATA)
     for r in rasters:
         if r is None:
             continue
@@ -1494,22 +1498,32 @@ def shade(rgb, frame, x0, y0, size, px, kind, region, canopy, md, dem, imagery, 
     mx, my = fields["mx"], fields["my"]
     nz = 1 << mapcells.ZOOM
     span = 2 * np.pi * R_MERC
-    tx = np.clip(np.floor((mx + np.pi * R_MERC) / span * nz), 0, nz - 1).astype(np.int64)
-    ty = np.clip(np.floor((np.pi * R_MERC - my) / span * nz), 0, nz - 1).astype(np.int64)
-    code = tx * nz + ty
-    cells = np.unique(code)
-    cellmap = np.full((px, px), 255, np.uint8)
+    got = fast._ef.gg_cells(mx, my, np.pi * R_MERC, span, nz) if fast.FAST_GROUND else None
+    if got is not None:         # (the cells' codes and each texel's number among them, in one pass)
+        cells, number = got
+        lut = np.full(256, 255, np.uint8)
+    else:
+        tx = np.clip(np.floor((mx + np.pi * R_MERC) / span * nz), 0, nz - 1).astype(np.int64)
+        ty = np.clip(np.floor((np.pi * R_MERC - my) / span * nz), 0, nz - 1).astype(np.int64)
+        code = tx * nz + ty
+        cells = np.unique(code).tolist()
+        cellmap = np.full((px, px), 255, np.uint8)
     rows = []
     dem = _usable_dem(dem)
-    for cd in cells.tolist():
+    for q, cd in enumerate(cells):
         key = mapcells.CellKey(mapcells.ZOOM, int(cd // nz), int(cd % nz))
         row, _info = cell_sun(key, imagery, md, dem, pending, missing)
         if row is None or len(rows) >= 254:
             continue
-        cellmap[code == cd] = len(rows)
+        if got is not None:
+            lut[q] = len(rows)
+        else:
+            cellmap[code == cd] = len(rows)
         rows.append(row)
     if not rows:
         return rgb, region
+    if got is not None:
+        cellmap = lut[number]
     suns = np.ascontiguousarray(np.stack(rows), np.float32)
     t = size / px
     dn, r0, c0, step, steps = None, 0, 0, SHADE_NODE, int(SHADE_PAD_M / (SHADE_NODE * t))

@@ -271,6 +271,32 @@ pub(crate) fn value_noise(x: f64, y: f64, seed: u64) -> f64 {
     (bot - top) * fy + top
 }
 
+/// value_noise with the last lattice cell's four corners kept: points that follow one another mostly share a cell.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CellNoise {
+    at: Option<(i64, i64)>,
+    corners: [f64; 4],
+}
+
+impl CellNoise {
+    #[inline(always)]
+    pub(crate) fn at(&mut self, x: f64, y: f64, seed: u64) -> f64 {
+        let ((ix, x0), (iy, y0)) = (crate::fastk::floor_i(x), crate::fastk::floor_i(y));
+        let (fx, fy) = (x - x0, y - y0);
+        let fx = fx * fx * (3.0 - 2.0 * fx);
+        let fy = fy * fy * (3.0 - 2.0 * fy);
+        if self.at != Some((ix, iy)) {
+            self.at = Some((ix, iy));
+            self.corners = [noise_hash(ix, iy, seed), noise_hash(ix + 1, iy, seed), noise_hash(ix, iy + 1, seed),
+                            noise_hash(ix + 1, iy + 1, seed)];
+        }
+        let [a, b, c, d] = self.corners;
+        let top = (b - a) * fx + a;
+        let bot = (d - c) * fx + c;
+        (bot - top) * fy + top
+    }
+}
+
 /// surface._value_noises: smooth value noise in [-1, 1] at the points (x, y) (lattice units, flat arrays of one
 /// length) for each seed, one array per seed. The Python's arithmetic in its order (smoothstep fx * fx * (3 - 2 fx),
 /// top = (b - a) fx + a, bot = (d - c) fx + c, (bot - top) fy + top): the same values bit for bit.

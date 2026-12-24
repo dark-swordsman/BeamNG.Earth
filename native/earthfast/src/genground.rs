@@ -645,7 +645,8 @@ pub fn gg_regions<'py>(py: Python<'py>, base: PyReadonlyArray2<'py, u8>, poly: P
         };
         let big = u32::MAX / 4;
         let mut sd: Vec<u32> = (0..h * w).map(|i| if chm_tree[i] { 0 } else { big }).collect();
-        for pass in 0..2 {
+        // (quick: with no skirt to grow the distances are asked by nobody)
+        for pass in 0..if fastk::on(fastk::GROUND) && !skirt { 0 } else { 2 } {
             let order: Box<dyn Iterator<Item = usize>> = if pass == 0 { Box::new(0..h * w) } else {
                 Box::new((0..h * w).rev())
             };
@@ -1815,8 +1816,28 @@ pub fn gg_grid<'py>(py: Python<'py>, origin: PyReadonlyArray1<'py, f64>, rot: Py
     const R_MERC: f64 = 6378137.0;
     let rad = std::f64::consts::PI / 180.0;
     let (lat, lon, mx, my) = py.detach(move || {
-        let mut ll = vec![[0.0f64; 4]; rows * cols];
         let threads = par::threads_for(rows * cols, 65536);
+        if fastk::on(fastk::GROUND) {
+            // (straight into the four arrays: no fifth copy of them all beside)
+            let mut out = [(); 4].map(|_| vec![0.0f64; rows * cols]);
+            let [la, lo, mx, my] = &mut out;
+            let parts: Vec<_> = la.chunks_mut(cols).zip(lo.chunks_mut(cols)).zip(mx.chunks_mut(cols))
+                .zip(my.chunks_mut(cols)).enumerate().collect();
+            par::run_parts(parts, threads, |(i, (((la, lo), mx), my))| {
+                let n = top - (i as f64 + 0.5) * t;
+                for j in 0..cols {
+                    let e = x0 + (j as f64 + 0.5) * t;
+                    let (a, b, _) = crate::e2g_one(e, n, 0.0, &o, &r);
+                    la[j] = a;
+                    lo[j] = b;
+                    mx[j] = R_MERC * (b * rad);
+                    my[j] = R_MERC * libm::log(libm::tan(std::f64::consts::PI / 4.0 + a * rad / 2.0));
+                }
+            });
+            let [la, lo, mx, my] = out;
+            return (la, lo, mx, my);
+        }
+        let mut ll = vec![[0.0f64; 4]; rows * cols];
         par::rows(&mut ll, cols, threads, |i, row| {
             let n = top - (i as f64 + 0.5) * t;
             for (j, v) in row.iter_mut().enumerate() {

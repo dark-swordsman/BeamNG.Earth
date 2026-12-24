@@ -170,6 +170,15 @@ pub fn line_cover_sparse(h: usize, w: usize, k: usize, segs: &[[f64; 4]], hw: &[
     Cover { planes, rows: (r0.min(r1), r1) }
 }
 
+/// Pixels looked at together for a stretch no road covers.
+const SKIP: usize = 16;
+
+/// Whether no pixel of a stretch of a coverage plane is covered.
+#[inline]
+fn none(v: &[f32]) -> bool {
+    !v.iter().fold(false, |a, &c| a | (c != 0.0))
+}
+
 // --- the tone paint ----------------------------------------------------------------------------------------------
 
 /// roadtone::tone_paint of img in place from sparse planes: the gather per row of tone cells, the blend per pixel
@@ -177,6 +186,7 @@ pub fn line_cover_sparse(h: usize, w: usize, k: usize, segs: &[[f64; 4]], hw: &[
 pub fn tone_paint_sparse(img: &mut Array3<u8>, cover: &Cover, st: &Tone) {
     const ROBUST_LUMA: f32 = 22.0;
     const LIGHT_RAMP: f32 = 20.0;
+    let quick = crate::fastk::on(crate::fastk::PHOTO);
     let (h, w) = (img.shape()[0], img.shape()[1]);
     let (col, tn) = (st.colors, st.tone);
     let k = col.nrows();
@@ -200,14 +210,53 @@ pub fn tone_paint_sparse(img: &mut Array3<u8>, cover: &Cover, st: &Tone) {
     type Tones = Vec<Option<[Vec<f32>; 4]>>;
     let tones = {
         let src = img.as_slice().expect("a contiguous photo");
+        // (quick: the samples the first pass takes are listed, the second pass goes over the list)
+        let listed: Vec<std::sync::Mutex<Vec<(u32, u32)>>> = if quick {
+            (g0..g1).map(|_| std::sync::Mutex::new(Vec::new())).collect()
+        } else {
+            Vec::new()
+        };
         let gather = |first: Option<&Tones>| -> Tones {
             // acc: per row of cells (g0..g1), per kind, (n, r, g, b) per cell
             let row_len = k * 4 * gw;
             let mut acc = vec![0f32; (g1 - g0) * row_len];
             crate::par::rows(&mut acc, row_len, threads, |gi, row| {
                 let gy = g0 + gi;
+                if let (true, Some(first)) = (quick, first) {
+                    let list = std::mem::take(&mut *listed[gi].lock().unwrap_or_else(|e| e.into_inner()));
+                    for (p, top) in list {
+                        let (p, top) = (p as usize, top as usize);
+                        let (r, g, b) = (src[p * 3] as f32, src[p * 3 + 1] as f32, src[p * 3 + 2] as f32);
+                        let cx = (p % w) / f;
+                        if let Some(t) = &first[top] {
+                            let c = gy * gw + cx;
+                            if t[0][c].is_finite() {
+                                let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                                let l0 = 0.299 * t[0][c] + 0.587 * t[1][c] + 0.114 * t[2][c];
+                                if (luma - l0).abs() > ROBUST_LUMA {
+                                    continue;
+                                }
+                            }
+                        }
+                        let o = (top * 4) * gw + cx;
+                        row[o] += 1.0;
+                        row[o + gw] += r;
+                        row[o + 2 * gw] += g;
+                        row[o + 3 * gw] += b;
+                    }
+                    return;
+                }
+                let mut list = Vec::new();
                 for j in (gy * f).max(row0)..((gy + 1) * f).min(row1) {
-                    for i in 0..w {
+                    let mut i0 = 0;
+                    while i0 < w {
+                    let i1 = if quick { (i0 + SKIP).min(w) } else { w };
+                    let here = i0..i1;
+                    i0 = i1;
+                    if quick && used.iter().all(|&q| none(&planes[q].as_ref().unwrap()[j * w + here.start..j * w + here.end])) {
+                        continue;
+                    }
+                    for i in here {
                         let p = j * w + i;
                         let mut top = usize::MAX;
                         for &q in used.iter().rev() {
@@ -228,6 +277,9 @@ pub fn tone_paint_sparse(img: &mut Array3<u8>, cover: &Cover, st: &Tone) {
                             continue;
                         }
                         let cx = i / f;
+                        if quick {
+                            list.push((p as u32, top as u32));
+                        }
                         if let Some(first) = first {
                             if let Some(t) = &first[top] {
                                 let c = gy * gw + cx;
@@ -245,6 +297,10 @@ pub fn tone_paint_sparse(img: &mut Array3<u8>, cover: &Cover, st: &Tone) {
                         row[o + 2 * gw] += g;
                         row[o + 3 * gw] += b;
                     }
+                    }
+                }
+                if quick {
+                    *listed[gi].lock().unwrap_or_else(|e| e.into_inner()) = list;
                 }
             });
             let mut tones: Tones = Vec::with_capacity(k);
@@ -308,20 +364,56 @@ pub fn tone_paint_sparse(img: &mut Array3<u8>, cover: &Cover, st: &Tone) {
         }
         if wsum > 1e-6 { Some(([acc[0] / wsum, acc[1] / wsum, acc[2] / wsum], wsum)) } else { None }
     };
+    // (quick: each column's tone cells and weight once, not per pixel; tone_at's own numbers)
+    let across: Vec<(usize, usize, f32)> = if !quick { Vec::new() } else {
+        (0..w).map(|i| {
+            let gx = ((i as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (gw - 1) as f32);
+            let x0 = gx.floor() as usize;
+            (x0, (x0 + 1).min(gw - 1), gx - x0 as f32)
+        }).collect()
+    };
+    let tone_quick = |t: &[Vec<f32>; 4], (y0, y1, fy): (usize, usize, f32), i: usize| -> Option<([f32; 3], f32)> {
+        let (x0, x1, fx) = across[i];
+        let mut acc = [0f32; 3];
+        let mut wsum = 0f32;
+        for (c, wt) in [(y0 * gw + x0, (1.0 - fy) * (1.0 - fx)), (y0 * gw + x1, (1.0 - fy) * fx),
+                        (y1 * gw + x0, fy * (1.0 - fx)), (y1 * gw + x1, fy * fx)] {
+            if wt > 0.0 && t[0][c].is_finite() {
+                acc[0] += t[0][c] * wt;
+                acc[1] += t[1][c] * wt;
+                acc[2] += t[2][c] * wt;
+                wsum += wt;
+            }
+        }
+        if wsum > 1e-6 { Some(([acc[0] / wsum, acc[1] / wsum, acc[2] / wsum], wsum)) } else { None }
+    };
     let out = img.as_slice_mut().expect("a contiguous photo");
     crate::par::rows(&mut out[row0 * w * 3..row1 * w * 3], w * 3, threads, |jj, row| {
         let j = row0 + jj;
+        let down = {
+            let gy = ((j as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (gh - 1) as f32);
+            let y0 = gy.floor() as usize;
+            (y0, (y0 + 1).min(gh - 1), gy - y0 as f32)
+        };
         for &q in &used {
             let pl = planes[q].as_ref().unwrap();
             let flat = [col[[q, 0]], col[[q, 1]], col[[q, 2]]];
             let alpha = col[[q, 3]];
             let (lmin, lmax, smax, share) = (tn[[q, 0]], tn[[q, 1]], tn[[q, 2]], tn[[q, 3]]);
-            for i in 0..w {
+            let mut i = 0;
+            while i < w {
+                if quick && i % SKIP == 0 && none(&pl[j * w + i..j * w + (i + SKIP).min(w)]) {
+                    i += SKIP;
+                    continue;
+                }
+                let at = i;
+                i += 1;
+                let i = at;
                 let a = pl[j * w + i] * alpha;
                 if a <= 0.0 { continue; }
                 let mut c = flat;
                 if let Some(tq) = &tones[q] {
-                    if let Some((mut t, cover)) = tone_at(tq, j, i) {
+                    if let Some((mut t, cover)) = if quick { tone_quick(tq, down, i) } else { tone_at(tq, j, i) } {
                         let luma = 0.299 * t[0] + 0.587 * t[1] + 0.114 * t[2];
                         let (mut lmax, mut smax) = (lmax, smax);
                         if tn.ncols() >= 9 && tn[[q, 7]] > lmax {

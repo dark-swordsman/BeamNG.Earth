@@ -13,6 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fast  # noqa: E402
 import genground  # noqa: E402
 import heightmap  # noqa: E402
+import maprasters  # noqa: E402
+import paintlist  # noqa: E402
 import railprofile  # noqa: E402
 import railways  # noqa: E402
 import revisit  # noqa: E402
@@ -391,6 +393,79 @@ class FastKernelTest(unittest.TestCase):
             for r in range(0, 11):
                 with self.subTest(case=case, r=r):
                     self.same(lambda: (EF.disc_max(a, r),), 2)
+
+
+    def test_photo_kernels(self):
+        rng = np.random.default_rng(11)
+        for case in range(16):
+            n = int(rng.choice([2, 33, 64, 150]))
+            rgb = rng.integers(0, 256, (n, n, 3)).astype(np.uint8)
+            u = np.cumsum(rng.normal(0, [0.01, 1, 6, 40][case % 4], (17, 17)), 0)
+            if case % 5 == 0:
+                u[3:] += 60.0           # (one cliff across a flat)
+            area = (10.5, -20.0, 160.0, 10.5, -20.0, 10.0, 41.0, -87.0)
+            mask = blobs(rng, n, np.arange(4), 9) < [0, 1, 3, 4][case // 4]
+            with self.subTest(case=case):
+                self.same(lambda: (EF.rock(rgb, u, area),), 4)
+                self.same(lambda: (EF.fill_photo(rgb, mask, 2.5),), 4)
+                for px in (2 * n, n + 7, n // 2 + 1, 3 * n):
+                    self.same(lambda: (EF.photo_resize(rgb, px),), 4)
+
+    def test_tone_paint(self):
+        """The square's roads in the photo's tone (paintpar.rs), with kinds over one another, gaps and an empty side."""
+        rng = np.random.default_rng(12)
+        lines = [np.cumsum(rng.normal(0, 25, (6, 2)), 0) + rng.uniform(-60, 60, 2) for _ in range(14)]
+        roads = [features([[tuple(p) for p in ln.tolist()] for ln in lines],
+                          rng.choice(["residential", "primary", "track", "service"], 14).tolist())]
+        for px in (64, 200, 401):
+            for base in (rng.integers(60, 200, (px, px, 3)), np.full((px, px, 3), 120), np.full((px, px, 3), 255)):
+                rgb = base.astype(np.uint8)
+                with self.subTest(px=px):
+                    self.same(lambda: (paintlist.paint(rgb, FRAME, -100.0, -100.0, 200.0, roads, []),), 4)
+        self.assertFalse((paintlist.paint(rgb, FRAME, -100.0, -100.0, 200.0, roads, []) == rgb).all())
+
+    def test_lookups(self):
+        """gg_regions, gg_grid, the lawns, the land cover's warp, the canopy and the data cells against numpy's."""
+        rng = np.random.default_rng(13)
+        o, r = np.asarray(FRAME.origin, np.float64), np.asarray(FRAME.rot, np.float64)
+        for x0, top, t, h, w in ((-300.0, 200.0, 1.0, 90, 130), (-4000.0, 5000.0, 60.0, 100, 80), (0.5, 0.0, 2.0, 1, 1)):
+            self.same(lambda: EF.gg_grid(o, r, x0, top, t, h, w), 1)
+            lat, lon, mx, my = EF.gg_grid(o, r, x0, top, t, h, w)
+            self.same(lambda: EF.landcover_warp(lat.ravel(), lon.ravel(), surface.WARP_OCTAVES), 1)
+            self.same(lambda: (EF.landcover_lawns(lat.ravel(), lon.ravel(), (surface.LAWN_PATCH_M,
+                               surface.LAWN_SHARE_DRY, surface.LAWN_SHARE_HUMID)),), 1)
+            rasters = [None]
+            for q in range(3):
+                d = rng.integers(0, 256, (50, 70)).astype(np.uint8)
+                a, b = mx.ravel()[rng.integers(mx.size)], my.ravel()[rng.integers(my.size)]     # (an edge on a texel)
+                rasters.append(maprasters.Raster(d, "EPSG:3857", a, b, 1.194, 1.3 + q * 40, [None, 0, 255][q]))
+            got = []
+            for on in (False, True):
+                with unittest.mock.patch.object(fast, "FAST_GROUND", on, create=True):
+                    got.append(genground.canopy_grid(mx, my, rasters))
+            np.testing.assert_array_equal(*got)
+            self.assertEqual(got[0].dtype, got[1].dtype)
+            half, span = np.pi * genground.R_MERC, 2 * np.pi * genground.R_MERC
+            for nz in (1, 1 << 14, 1 << 16):
+                tx = np.clip(np.floor((mx + half) / span * nz), 0, nz - 1).astype(np.int64)
+                ty = np.clip(np.floor((half - my) / span * nz), 0, nz - 1).astype(np.int64)
+                codes, at = np.unique(tx * nz + ty, return_inverse=True)
+                got = EF.gg_cells(mx, my, half, span, nz)
+                if got is None:
+                    self.assertGreater((np.ptp(tx) + 1) * (np.ptp(ty) + 1), 256)
+                    continue
+                self.assertEqual(got[0], codes.tolist())
+                np.testing.assert_array_equal(got[1], at.reshape(mx.shape))
+        n = 80
+        for case in range(6):
+            args = [blobs(rng, n, np.arange(31), 12).astype(np.uint8), blobs(rng, n, np.arange(4), 20).astype(np.uint32),
+                    rng.integers(0, 29, 3).astype(np.uint8), blobs(rng, n, np.arange(9), 6).clip(0, 3).astype(np.uint32),
+                    rng.integers(0, 29, 3).astype(np.uint8),
+                    blobs(rng, n, np.array([0, 1, 3, 9, 255]), 8).astype(np.uint8),
+                    blobs(rng, n, np.array([0, 0, 0, 1, 2, 4, 6]), 9).astype(np.uint8), 1.0,
+                    None if case % 2 else blobs(rng, n, np.array([0, 90]), 7).astype(np.uint8)]
+            for skirt in (False, True):
+                self.same(lambda: EF.gg_regions(*args, skirt), 1)
 
 
 @unittest.skipUnless(hasattr(EF, "png_grey16"), "a kernel module without the quick PNG encoder (fastpng.rs)")

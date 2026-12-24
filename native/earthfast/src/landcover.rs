@@ -1,5 +1,5 @@
 //! WorldCover sampling coordinates and material classification on the block lattice.
-use crate::{dm::Dm, groundpaint::value_noise};
+use crate::{dm::Dm, groundpaint::{value_noise, CellNoise}};
 use numpy::{
     ndarray::{Array2, ArrayView2},
     IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2,
@@ -26,8 +26,23 @@ pub fn landcover_warp<'py>(
             8192,
             crate::par::threads_for(lat.len(), 32768),
             |part, row| {
+                let quick = crate::fastk::on(crate::fastk::GROUND)
+                    && octaves.len() <= 4 && octaves.iter().all(|o| o.0 > 1e-3);
+                let mut cells = [CellNoise::default(); 8];
                 for (j, pos) in row.iter_mut().enumerate() {
                     let i = part * 8192 + j;
+                    if quick && lat[i].abs() < 1e6 && lon[i].abs() < 1e6 {
+                        let m = M_PER_DEG * lat[i].to_radians().dcos();
+                        let (xm, ym) = (lon[i] * m, lat[i] * M_PER_DEG);
+                        let (mut dx, mut dy) = (0., 0.);
+                        for (k, &(size, amp)) in octaves.iter().enumerate() {
+                            let (x, y) = (xm / size, ym / size);
+                            dx += amp * cells[2 * k].at(x, y, 2 * k as u64 + 1);
+                            dy += amp * cells[2 * k + 1].at(x, y, 2 * k as u64 + 2);
+                        }
+                        *pos = (lat[i] + dy / M_PER_DEG, lon[i] + dx / m.max(1e-6));
+                        continue;
+                    }
                     let m = M_PER_DEG * lat[i].to_radians().dcos();
                     let (xm, ym) = (lon[i] * m, lat[i] * M_PER_DEG);
                     let (mut dx, mut dy) = (0., 0.);
@@ -86,6 +101,24 @@ pub fn landcover_lawns<'py>(
     }
     Ok(py
         .detach(|| {
+            if crate::fastk::on(crate::fastk::GROUND) && settings.0 > 1e-3 {
+                let (size, dry_share, humid_share) = settings;
+                let (mut n5, mut n6) = (CellNoise::default(), CellNoise::default());
+                return lat
+                    .iter()
+                    .zip(lon)
+                    .map(|(&a, &b)| {
+                        if !(a.abs() < 1e6 && b.abs() < 1e6) {
+                            return lawn(a, b, settings);
+                        }
+                        let x = b * M_PER_DEG * a.to_radians().dcos();
+                        let y = a * M_PER_DEG;
+                        let n = 0.65 * n5.at(x / size, y / size, 5)
+                            + 0.35 * n6.at(x / (size / 3.), y / (size / 3.), 6);
+                        n > (0.5 - if dry_west(a, b) { dry_share } else { humid_share }) * 1.1
+                    })
+                    .collect::<Vec<_>>();
+            }
             lat.iter()
                 .zip(lon)
                 .map(|(&a, b)| lawn(a, *b, settings))
