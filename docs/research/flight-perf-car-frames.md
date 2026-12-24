@@ -3,6 +3,11 @@
 Where a car player's slow frames come from on a drive through downtown Chicago, warm and cold, and what each one costs.
 The two fixes it led to: [06](flight-perf-06-one-photo-rebind.md) and [07](flight-perf-07-water-near-bores.md).
 
+> **Correction (2026-12-24): most cold numbers here are not valid past km 2.06.** In c1 and c3 (and cr2, cr3 of
+> [06](flight-perf-06-one-photo-rebind.md)) the test driver went on under the terrain after the State Street bridge; that is where the
+> "higher fps because less scenery is there" came from. Only c2 and cr1 are whole cold drives. The warm runs are fine.
+> See [game-smooth-02](game-smooth-02-bridge-and-resends.md).
+
 ## In short
 
 - **Warm: 13.0 frames over 50 ms a minute, cold: 9.4.** The game's normal frame is ~13 ms. The rest of the time the drive

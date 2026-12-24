@@ -17,6 +17,9 @@ Switch: **`terrain.ONE_REBIND`** (`terrain.lua`, default `false`). To try it in 
 
 Route, machine and method as in [car frames](flight-perf-car-frames.md). 3 runs each side, off and on alternating.
 
+> Correction (2026-12-24): c1, c3, cr2 and cr3 drove under the terrain from km 2.06
+> ([game-smooth-02](game-smooth-02-bridge-and-resends.md)); of the cold columns only c2 against cr1 is a fair pair. Warm is not affected.
+
 | | warm, off (w1-3) | warm, on (wr1-3) | cold, off (c1-3) | cold, on (cr1-3) |
 |---|---|---|---|---|
 | `setBase` (ms, median) | 76.4 / 77.1 / 78.1 | **7.8 / 7.8 / 7.8** | 78.1 / 76.5 / 77.4 | **7.9 / 8.2 / 8.3** |
