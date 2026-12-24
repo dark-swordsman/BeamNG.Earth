@@ -284,7 +284,7 @@ def summarize(polls, profile, label=None, visual=False):
         "reason": drive.get("reason"), "error": drive.get("error"),
         "falls": drive.get("falls"), "resets": drive.get("resets"), "rebases": drive.get("rebases"),
         "headingResyncs": drive.get("resyncs"),
-        "pathJumps": drive.get("jumps"),
+        "pathJumps": drive.get("jumps"), "groundSinks": drive.get("sinks"),
         "rayFallbacks": drive.get("rayFallbacks"), "climbHits": drive.get("climbHits"),   # tq 562: see drive_driver.lua
         "fpsMean": _r(len(frames) / (sum(frames) / 1000.0), 1) if frames and sum(frames) > 0 else None,
         "p50": _r(_pct(frames, 0.5)), "p95": _r(_pct(frames, 0.95)), "p99": _r(_pct(frames, 0.99)),
@@ -322,6 +322,8 @@ def summarize(polls, profile, label=None, visual=False):
         fails.append(f"driver stopped: {drive.get('reason')} {drive.get('error') or ''}".strip())
     if drive.get("reason") is None:
         fails.append("driver did not finish")
+    if drive.get("sinks"):
+        fails.append(f"the ground fell away {drive['sinks']} times (driven under the terrain?): the run is void")
     summary["fails"] = fails
     summary["pass"] = not fails
     try:                                            # what each frame over 50 ms went to (core.lua hitches)

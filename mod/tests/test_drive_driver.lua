@@ -14,9 +14,14 @@ local DRIVER = dir .. '/../../tools/drive_driver.lua'
 
 local function ground(x, y) return 100 + 0.02 * x - 0.01 * y end
 local MISS_X = 5000 -- no static collision beyond x = 5000 (off the terrain block)
+local world0, river = false, nil
 local deck = nil    -- { x0, x1, top }: an overpass deck over the ground (its top surface; hit from above only)
 function castRayStatic(pos, dirv, len)
   if pos.x > MISS_X then return len end
+  if world0 then      -- (a river bed at x river[1] .. river[2], 8 m down, and something at z 0 under everything)
+    local g = (river and pos.x >= river[1] and pos.x <= river[2]) and 92 or 100
+    return pos.z >= g and pos.z - g or pos.z
+  end
   if deck and pos.x >= deck[1] and pos.x <= deck[2] and pos.z >= deck[3] and pos.z - deck[3] <= len then
     return pos.z - deck[3]
   end
@@ -462,5 +467,42 @@ do
   la, lo = D.pathAt(path, 10)
   T.near(la, 40.0 + 10 / 110540, 1e-12, 'back on the first leg after a later point (the search walks back)')
   T.check(D.makePath({ { 40, -74 } }) == nil, 'one point: no path')
+end
+
+-- a car the deck guard set back from a river gap (its bridge not solid yet) drives on at the bank's height: the ray
+-- starts from where the car was set down, not from the river bed (2026-12-24: under the terrain, at z 0, to the end)
+do
+  world0, river = true, { 60, 80 }
+  local lonOf = function(x) return x / 111320 end
+  beamngEarth_core._state = function()
+    return { anchor = { geodeticToEnu = function(_, la, lo) return lo * 111320, la * 110540, 0 end } }
+  end
+  local function drive(sink)
+    veh.pos, veh.vel, veh.heading = vec3(0, 0, 100.6), vec3(0, 0, 0), 90
+    river = { 60, 80 }
+    D = load()
+    if sink then D.PATH_JUMP_M = 1e9; D.JUMP_M = 1e9 end      -- (no set-back noticed: the old low ground stays)
+    D.install({ points = { { s = 0, speed = 20 } }, km = 0.3, path = { { 0, 0 }, { 0, lonOf(400) } } })
+    local low, set, after = 1e9, false, 1e9
+    for _ = 1, 1000 do
+      frame()
+      if D.state.done then break end
+      if not set and veh.pos.x > 66 then
+        T.near(veh.pos.z, 92.6, 1e-6, 'in the river gap')
+        veh.pos, veh.vel, river, set = vec3(40, 0, 100.6), vec3(0, 0, 0), nil, true
+        if sink then D.state.s = 40 end
+      elseif set then after = math.min(after, veh.pos.z) end
+    end
+    local d = D.pollTable().drive
+    D.uninstall()
+    return d, after
+  end
+  local d, after = drive(false)
+  T.check(d.reason == 'end' and d.jumps == 1, 'set back once, driven to the end: ' .. tostring(d.reason))
+  T.near(after, 100.6, 1e-6, 'at the height of the bank after the set-back')
+  T.check(d.sinks == 0, 'no sink counted')
+  d, after = drive(true)
+  T.check(after < 1 and d.sinks >= 1, 'a drive under the terrain is counted')
+  world0, river = false, nil
 end
 T.done('test_drive_driver')

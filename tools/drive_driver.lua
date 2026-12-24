@@ -62,6 +62,8 @@ D.RAY_LEN = 3000         -- m of ray (a miss: castRayStatic returns >= the lengt
 D.MAX_VZ = 30            -- m/s; |vz| clamp of a ground profile (slope changes, rebase frames)
 D.JUMP_M = 500           -- m between the placed and the actual position that is not a rebase: stop
 D.PATH_JUMP_M = 15       -- ... on a path: this far off, the mod's guards set the car back (a deck or a block not there yet)
+D.SINK_M = 20            -- ... and the ground this much lower than a frame before: counted (drive.sinks), the run is void (a
+                         -- ray from under the terrain found something far below the world, and the car drives there)
 D.REBASE_GRACE = 5       -- frames after a rebase in which the actual position may still be the old one
 D.RESYNC_DEG = 5         -- the measured heading this far from the commanded one (collision): resync
 D.RESYNC_EVERY = 30      -- frames between heading checks
@@ -336,6 +338,9 @@ function D.tick(dtReal, dtSim)
       return
     end
     s.s, s.x, s.y, s.jumps = back, p.x, p.y, s.jumps + 1
+    -- (the ground under the car as it was set down, not the last one driven on: from a river bed under a late bridge the
+    -- next ray started below the bank's terrain, hit something at z 0 and the car went on 180 m under the city)
+    s.z, s.ground = p.z, p.z - s.clearance
     s.placed = 0              -- (the jump reads as a velocity of hundreds of m/s for a frame or two: not a blow-up)
   end
 
@@ -371,6 +376,7 @@ function D.tick(dtReal, dtSim)
       local g, viaFallback = groundNear(s.x, s.y, s.ground, ds)
       if viaFallback then s.rayFallbacks = s.rayFallbacks + 1 end
       if g then
+        if s.path and s.ground - g > D.SINK_M then s.sinks = s.sinks + 1 end
         local cap = s.maxClimb > 0 and s.maxClimb or D.CLIMB_COUNT_M
         if g - s.ground > cap then
           s.climbHits = s.climbHits + 1
@@ -522,7 +528,7 @@ function D.install(cfg)
     prof = prof, km = tonumber(cfg.km), x = sx, y = sy, z = p.z, s = 0, t = 0, path = path,
     ground = g, base = g, clearance = tonumber(cfg.clearance) or max(0.05, min(5, p.z - g)),
     cmd = h0, hOff = 0, frame = 0, lastTick = D.clock(), installMs = D.clock(), lastPoll = D.clock(),
-    falls = 0, rayFallbacks = 0, climbHits = 0, maxClimb = tonumber(cfg.maxClimb) or 0, resets = 0, rebases = 0, resyncs = 0, jumps = 0, vSum = 0, vProfSum = 0, vN = 0, placed = 0, lastSpeed = 0,
+    falls = 0, rayFallbacks = 0, climbHits = 0, maxClimb = tonumber(cfg.maxClimb) or 0, resets = 0, rebases = 0, resyncs = 0, jumps = 0, sinks = 0, vSum = 0, vProfSum = 0, vN = 0, placed = 0, lastSpeed = 0,
     vehId = veh:getID(), done = false, reason = nil, skip = false, rebaseFrame = nil,
   }
   -- from here on uninstall() undoes every step, also when one of them fails
@@ -576,7 +582,7 @@ function D.pollTable()
     wallMs = D.clock and s.installMs and (D.clock() - s.installMs) or 0,
     frames = { ms = f.ms, flags = f.flags, under = f.under, dropped = f.dropped },
     drive = { s = s.s, t = s.t, x = s.x, y = s.y, z = s.z, heading = s.cmd, done = s.done, reason = s.reason,
-      error = s.error, endMs = s.endMs, falls = s.falls, rayFallbacks = s.rayFallbacks, climbHits = s.climbHits, resets = s.resets, rebases = s.rebases, resyncs = s.resyncs, jumps = s.jumps,
+      error = s.error, endMs = s.endMs, falls = s.falls, rayFallbacks = s.rayFallbacks, climbHits = s.climbHits, resets = s.resets, rebases = s.rebases, resyncs = s.resyncs, jumps = s.jumps, sinks = s.sinks,
       vSum = s.vSum, vProfSum = s.vProfSum, vN = s.vN },
   }
   -- the terrain under the car (a bridge: the car well above it; a tunnel: well below; tools/bridgefps.py)
