@@ -24,6 +24,7 @@ import roads
 import signstates
 import deautobahn
 import dirsigns
+import exitsigns
 import speedsigns
 import roadsigns
 import staging
@@ -86,6 +87,8 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
             if len(ring) >= 2:
                 pts = np.column_stack(frame.geodetic_to_enu(ring[:, 1], ring[:, 0], 0.))
                 decks.append({'deck': True, 'n': pts, 'w': spec.width})
+    if exitsigns.BOXES:
+        decks = exitsigns.Decks(decks)
     # German Autobahn signs: a tile in Germany (real borders, behind a box) whose shards carry the German block
     german = _german(source, frame, tx, ty)
     autobahn = _autobahn(md, frame, tx, ty, elev, context, left_hand) if german else None

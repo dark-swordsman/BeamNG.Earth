@@ -9,6 +9,7 @@ from collections import defaultdict
 from functools import lru_cache
 import json
 import math
+import os
 from pathlib import Path
 import re
 import unicodedata
@@ -395,7 +396,50 @@ def _ground_z(frame, elev, point):
     return float(frame.geodetic_to_enu(la, lo, h)[2])
 
 
+# BNGE_SIGN_BOXES=1 (fork experiment, off): the decks' boxes tested before their distances (Decks), and the exit signs
+# whose whole slide along the roadside misses the tile left out before their clearances are tested. The same signs.
+BOXES = os.environ.get('BNGE_SIGN_BOXES', '').strip().lower() in ('1', 'on', 'true', 'yes')
+BOX_EPS = 1e-3                   # m: added to every box test (far above the rounding of the distances)
+SLIDE_STEPS = 12
+
+
+class Decks(list):
+    """Deck chunks with their lines' boxes grown by half their width (lo, hi: (n, 2)), for _on_deck."""
+
+    def __init__(self, chunks):
+        super().__init__(chunks)
+        lo, hi = np.full((len(self), 2), np.inf), np.full((len(self), 2), -np.inf)
+        for i, chunk in enumerate(self):
+            if chunk.get('deck') and len(chunk.get('n', ())) >= 2:
+                xy = np.asarray(chunk['n'], float)[:, :2]
+                half = float(chunk.get('w', 0.)) / 2 + BOX_EPS
+                lo[i], hi[i] = xy.min(0) - half, xy.max(0) + half
+        self.lo, self.hi = lo, hi
+
+    def near(self, point, radius):
+        """The chunks whose box lies within radius of point (no other can be that near), in order."""
+        x, y = float(point[0]), float(point[1])
+        lo, hi = self.lo, self.hi
+        return [self[i] for i in np.flatnonzero((x + radius >= lo[:, 0]) & (x - radius <= hi[:, 0])
+                                                & (y + radius >= lo[:, 1]) & (y - radius <= hi[:, 1]))]
+
+
+def decks(chunks):
+    """chunks for many _on_deck tests (BNGE_SIGN_BOXES)."""
+    return Decks(chunks) if BOXES and not isinstance(chunks, Decks) else chunks
+
+
+def _slide_misses(centre, step, box):
+    """Do all SLIDE_STEPS stations centre, centre + step, ... lie outside box?"""
+    end = centre + step * (SLIDE_STEPS - 1)
+    x0, y0, x1, y1 = box
+    return bool(max(centre[0], end[0]) < x0 - BOX_EPS or min(centre[0], end[0]) > x1 + BOX_EPS
+                or max(centre[1], end[1]) < y0 - BOX_EPS or min(centre[1], end[1]) > y1 + BOX_EPS)
+
+
 def _on_deck(point, chunks, radius):
+    if isinstance(chunks, Decks):
+        chunks = chunks.near(point, radius)
     for chunk in chunks:
         if not chunk.get('deck') or len(chunk.get('n', ())) < 2:
             continue
@@ -438,6 +482,7 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
     """
     import signroads as roadlanes
     x0, y0, x1, y1 = box
+    chunks = decks(chunks)
     links = set(link_ids)
     if pavements is None:
         pavements = []
@@ -500,8 +545,10 @@ def place(frame, objects, roads, box, elev, chunks=(), left_hand=False, mph=True
             # Never put a panel in a nearby road's pavement or on a bridge deck (a ramp still mapped as a bridge where it
             # comes down: not in the ground pavements; an EXIT 3 panel stood in the Fallsway's lane where the Jones
             # Falls Expressway's Guilford Avenue ramp lands, Baltimore 2026-10-29). Advance panels too.
+            if BOXES and _slide_misses(centre, right*side, box):
+                continue
             polygons = _outlines(pavements)
-            for _ in range(12):
+            for _ in range(SLIDE_STEPS):
                 if _clear(centre, width/2+.5, polygons) and not _on_deck(centre, chunks, width/2+1.):
                     break
                 centre += right*side
