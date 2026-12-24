@@ -53,6 +53,16 @@ NO_OUTPUT = {
     "BNGE_LAZY_TAGS": "fork experiment: the map layers' tags column without its padding, the same values",
     "BNGE_PLACES_BUS": "fork experiment: the bus stations read their few rows of a cell's places, the same stations",
     "BNGE_ROADS_SPLIT_KEPT": "fork experiment: the split roads layers kept on disk as the others, the same layers",
+    "BNGE_TUNNEL_SPOT": "fork experiment: a teleport's tunnel floor solves the tunnels over the spot alone, the same floor",
+    "BNGE_COVER_BOXES": "fork experiment: the tunnels over a query's points found by their boxes first, the same points",
+    "BNGE_RIVER_CLEAR": "fork experiment: the rivers' distance to the roads from kept arrays, the same distances",
+    "BNGE_MEMWATCH_LIGHT": "fork experiment: how often the memory watch reads a process's whole page count (when sheds come)",
+    "BNGE_LANE_ROWS": "fork: rows of lane-tagged motorways alone for the lane geometry",
+    "BNGE_LANE_JOINTS": "fork: neighbour cells' lane joints shared by the run's processes",
+    "BNGE_ROADS_ONCE": "fork: a roads layer made by one process while others wait",
+    "BNGE_SKIN_STATE_HOLD": "fork: a skin short of its road state alone built again when that state changes",
+    "BNGE_SEA_WINDOWS": "fork: a cell's lakes and rivers rastered in windows round them",
+    "BNGE_SEA_ONCE": "fork: a water raster built by one process while the others wait",
     "BNGE_NEAR_KEPT": "fork experiment: a cell's answers from its neighbours kept small in memory, the same answers",
     "BNGE_CIP_LEAN": "fork experiment: less of the cell archive kept in memory, the same bytes read again",
     "BNGE_MAP_STATS": "fork diagnostic: a log line of the map layers' loads by layer and step",
@@ -346,6 +356,22 @@ ENV_INVENTORY = {
                                "stations (tests/test_places_bus.py)"),
     "BNGE_ROADS_SPLIT_KEPT": (ROUTE, "mapdata._dec_store: a roads layer with lane sections kept on disk too, given back "
                                      "as it was made (tests/test_split_kept.py)"),
+    "BNGE_TUNNEL_SPOT": (ROUTE, "tunnelspot: which tunnels a teleport's floor question solves, the same floor "
+                               "(tests/test_tunnelspot.py)"),
+    "BNGE_COVER_BOXES": (ROUTE, "coverboxes: which lines' boxes the points of a grading query reach, the same "
+                               "mask (tests/test_coverboxes.py)"),
+    "BNGE_RIVER_CLEAR": (ROUTE, "riverclear: how the water plan finds the nearest road's edge, the same distances "
+                               "(tests/test_riverclear.py)"),
+    "BNGE_MEMWATCH_LIGHT": (ROUTE, "memwatch: how the server's memory is measured (tests/test_memwatch_light.py): "
+                                  "when caches go, never what is made"),
+    "BNGE_LANE_ROWS": (ROUTE, "same ways and lines given, test_osmtags_lane_rows compares both; no output "
+                             "changes"),
+    "BNGE_LANE_JOINTS": (ROUTE, "the same joints, keyed by code, file stamp and tag builds in a folder of the "
+                               "run, test_lanejoints compares both"),
+    "BNGE_ROADS_ONCE": (ROUTE, "who makes a layer, never what is in it, test_lanejoints"),
+    "BNGE_SKIN_STATE_HOLD": (ROUTE, "when a short tile is built again, never what a build makes, test_skin_state_hold"),
+    "BNGE_SEA_WINDOWS": (ROUTE, "the same raster, test_sea_windows compares both"),
+    "BNGE_SEA_ONCE": (ROUTE, "who builds a cell, never what is in it, test_sea_windows"),
     "BNGE_NEAR_KEPT": (ROUTE, "nearkept: what a cell's roads took from the cells round it kept in the process, the same "
                               "ranges, lanes and surfaces (tests/test_nearkept.py)"),
     "BNGE_CIP_LEAN": (ROUTE, "cip: how much of the cell archive a process keeps in memory (tests/test_cip.py Lean)"),
@@ -501,7 +527,7 @@ NEW_ROUTE = frozenset({"BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BN
                        "BNGE_LAYOUT", "BNGE_WATCH_LATE",
                        "BNGE_MMAP_KB", "BNGE_TRIM_S", "BNGE_TRIM_JOB_S", "BNGE_SHED_MORE",
                        "BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
-                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_PIN_HOLD_DAYS", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_SKIN_KEY_SHOWN", "BNGE_JOB_CPU", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE", "BNGE_ROADS_AHEAD", "BNGE_JOB_CAPTURE",
+                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_PIN_HOLD_DAYS", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_SKIN_KEY_SHOWN", "BNGE_JOB_CPU", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE", "BNGE_ROADS_AHEAD", "BNGE_JOB_CAPTURE", "BNGE_TUNNEL_SPOT", "BNGE_COVER_BOXES", "BNGE_RIVER_CLEAR", "BNGE_MEMWATCH_LIGHT", "BNGE_LANE_ROWS", "BNGE_LANE_JOINTS", "BNGE_ROADS_ONCE", "BNGE_SKIN_STATE_HOLD", "BNGE_SEA_WINDOWS", "BNGE_SEA_ONCE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.

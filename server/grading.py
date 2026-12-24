@@ -42,6 +42,7 @@ import dmath
 import dnp
 
 import bumps
+import coverboxes
 import drivefeat
 import mapcells
 import memcaps
@@ -8350,6 +8351,8 @@ class _Planner:
         fast.require(0, "over_tunnel")
         mask = np.zeros(len(e), bool)
         ee, nn = np.ascontiguousarray(e, np.float64), np.ascontiguousarray(n, np.float64)
+        if coverboxes.ON:
+            return coverboxes.over(zones, ee, nn, 0.0)
         for xy, hw in zones:
             fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw), 0.0)
         return mask if mask.any() else None
@@ -8365,6 +8368,8 @@ class _Planner:
         fast.require(0, "over_tunnel")      # (Rust: per segment near the points, without the GIL)
         mask = np.zeros(len(e), bool)
         ee, nn = np.ascontiguousarray(e, np.float64), np.ascontiguousarray(n, np.float64)
+        if coverboxes.ON:
+            return coverboxes.over(zones, ee, nn, float(TUNNEL_KEEP_IN_M))
         for xy, hw in zones:
             fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw),
                                  float(TUNNEL_KEEP_IN_M))

@@ -17351,6 +17351,12 @@ SKIN_SAME_RESENDS = 2
 # build makes or sends (scheduling only: in no key, blockcache._ENV_IGNORED). GeoTracker._short_climb.
 SHORT_CLIMB = os.environ.get("BNGE_SHORT_CLIMB", "").strip().lower() in ("1", "on", "yes", "true")
 SHORT_CLIMB_N = 3
+# BNGE_SKIN_STATE_HOLD=1 (a fork experiment): a road tile whose skin is short of nothing but its road state (the weather
+# source out: every skin of the session) is built again when that state changes, at once, not every short_retry_s until
+# then: the same input gives the same skin (128 skins of 77 tiles built again in one Chicago drive with the weather
+# source refusing, every one the same bytes, 42 core-s). Scheduling only. GeoTracker._state_hold.
+STATE_HOLD = os.environ.get("BNGE_SKIN_STATE_HOLD", "0") == "1"
+STATE_LOOK_S = 1.0          # s between looks at the held tiles' road state
 
 
 def short_retry_s(n):
@@ -17878,6 +17884,7 @@ class GeoTracker:
             self.skin_same = {}
             self.shorts = {}            # (a new anchor: new inputs, its short tiles' waits from SHORT_RETRY_S again)
             self.short_due = {}
+            self.__dict__.pop("state_wait", None)
             if "ident" in self.__dict__:
                 self.ident = {}
             self.need = {}
@@ -17942,12 +17949,35 @@ class GeoTracker:
                                 "a first visit on a slow or busy machine can take this long; a road process that hangs is restarted by itself after a few minutes (clearing the cache does not help)", k, aid, now - t0, len(self.building), len(self.sent))
                     _stuck_dump(f"road geotile {k} of anchor {aid} not ready after {now - t0:.0f} s")
 
+        if self.__dict__.get("state_wait"):
+            self._state_hold(conn, now)
         fast.require(588, "road_geo")
         velocity = (float(vel[0]), float(vel[1])) if vel else (0., 0.)
         fast._ef.road_geo(self, conn, aid, frame, (x, y), velocity, tuple(view) if view else None, foci, tree,
                           ground_busy, now, start, stuck, functools.partial(self._drop_tile, conn, aid))
         if self.__dict__.get("short_due"):
             self._forget_left_shorts(now)
+
+    def _state_hold(self, conn, now):
+        """STATE_HOLD: the retry of each tile that waits for its road state alone put off while that state is what its
+        skin was made with; due at once when it is not. A tile whose deadline someone else set or took since (a drop, a
+        failure, redo_all, the deck guard), or seen inside a swap, is left to the usual retries."""
+        if now - self.__dict__.get("state_looked", -math.inf) < STATE_LOOK_S:
+            return
+        self.state_looked = now
+        rs = getattr(getattr(conn, "s", None), "roadstate", None)
+        short_due = self.__dict__.setdefault("short_due", {})
+        for k, (made, due) in list(self.state_wait.items()):
+            if (rs is None or self.swap is not None or k not in self.sent or k in self.building
+                    or self.retry.get(k) != due or short_due.get(k) != due):
+                del self.state_wait[k]
+            elif tuple(rs.skin_parts(*k)) != made:
+                del self.state_wait[k]
+                self.retry[k] = short_due[k] = min(due, now)
+            elif due - now < SHORT_RETRY_S:
+                due = now + 2 * SHORT_RETRY_S
+                self.retry[k] = short_due[k] = due
+                self.state_wait[k] = (made, due)
 
     def _forget_left_shorts(self, now):
         """The short-build state (shorts, short_due) of a tile left without a drop: the native scheduler drops only sent
@@ -18372,6 +18402,13 @@ class GeoTracker:
             plain = (not res.get("stale") and self.swap is None and not obsolete_skin and make in (None, "auto")
                      and bool(content or skin) and key not in (getattr(self, "deck_first", None) or ()))
             self._short_climb(key, climb_prev, res, content, skin, make, short_wait, skin_short, plain)
+        if STATE_HOLD:
+            wait = self.__dict__.setdefault("state_wait", {})
+            wait.pop(key, None)
+            made = res.get("road_state")
+            if (made is not None and skin_short and not (content_short or exact_short or obsolete_skin)
+                    and self.swap is None and self.retry.get(key) == short_due.get(key)):
+                wait[key] = (tuple(made), self.retry[key])
 
 
 def _geo_inline_paths(res):
