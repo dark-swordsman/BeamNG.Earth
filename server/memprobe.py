@@ -79,7 +79,8 @@ def _poll():
                 a = _asked()
                 if a != seen:
                     seen = a
-                    _deep(a)
+                    if ":" not in a or a.split(":")[0] == _name:    # ("main:90": that pool's processes alone)
+                        _deep(a.replace(":", "-").replace(" ", ""))
         except Exception as e:
             _write({"ev": "error", "e": f"{type(e).__name__}: {e}"})
 
@@ -398,9 +399,77 @@ def _split_roots(facts):
     rest = [f for f in found["Features"] if not any(f is e[0] for md in found["MapData"]
                                                     for e in (md.__dict__.get("_mem") or {}).values())]
     facts.append({"cache": "Features outside the map cache", "n": len(rest)})
+    _split_roots.rest = [f for f in rest if hasattr(f, "__dict__")]
     late = [(f"layers not in the map cache: {getattr(f, 'layer', '?')}", list(vars(f).values()) if hasattr(
         f, "__dict__") else f) for f in rest]
     return roots, late, stops
+
+
+def _holders(objs, sizes, depth=9):
+    """Who keeps objs alive: [{path, mb, n, ends}] by the shortest chains of references from each up to something with a
+    name (a module's global, a class, one of the server's own objects, a running frame). One pass over every object a
+    level, whatever the number of objs."""
+    named = ("MapData", "_Planner", "PlanStore", "_State", "Server", "Grader", "BridgeProfiles", "TunnelProfiles",
+             "SeaCarver", "Surface", "Vegetation", "RoadWidths", "Conn")
+    skip = {id(objs), id(sizes)}
+    mods = {id(vars(m)): n for n, m in list(sys.modules.items()) if hasattr(m, "__dict__")}
+    allo = gc.get_objects()
+    skip.add(id(allo))
+
+    def label(o, child):
+        t = type(o)
+        if isinstance(o, dict):
+            k = next((k for k, v in o.items() if v is child), None)
+            return "{" + (k[:40] if isinstance(k, str) and not k[:1].isdigit() else type(k).__name__) + "}"
+        if t in (tuple, list, set, frozenset):
+            return t.__name__
+        if t.__name__ in ("function", "method", "builtin_function_or_method"):
+            return f"{t.__name__} {getattr(o, '__qualname__', '')}"
+        if t.__name__ == "frame":
+            return f"frame {o.f_code.co_name}"
+        d = getattr(o, "__dict__", None)
+        k = next((k for k, v in d.items() if v is child), None) if isinstance(d, dict) else None
+        return t.__name__ + (f".{k}" if k else "")
+
+    seen = {id(o): None for o in objs}
+    chain = {id(o): (o, "") for o in objs}      # id -> (object, the path from it down to the layer)
+    origin = {id(o): {id(o)} for o in objs}     # id -> the objs below it
+    ends = collections.defaultdict(set)
+    front = set(chain)
+    for _ in range(depth):
+        nxt = {}
+        for o in allo:
+            i = id(o)
+            if i in skip or i in seen:
+                continue
+            for r in gc.get_referents(o):
+                if id(r) in front:
+                    child, path = chain[id(r)]
+                    n = label(o, r) + (" > " + path if path else "")
+                    e = nxt.setdefault(i, (o, n, set()))
+                    e[2].update(origin[id(r)])
+        front = set()
+        for i, (o, path, src) in nxt.items():
+            if i in mods or isinstance(o, type) or type(o).__name__ in named or type(o).__name__ == "frame":
+                ends[(mods.get(i, "") + " " + path).strip()].update(src)
+                continue
+            seen[i] = None          # (a named end is not: other chains end at it too)
+            chain[i], origin[i] = (o, path), src
+            front.add(i)
+        if not front:
+            break
+    held = set().union(*ends.values()) if ends else set()
+    out = [{"path": k, "mb": round(sum(sizes[i] for i in v), 1), "n": len(v),
+            "only": round(sum(sizes[i] for i in v if sum(i in w for w in ends.values()) == 1), 1)} for k, v in ends.items()]
+    out.append({"path": "(no named holder found)", "mb": round(sum(v for k, v in sizes.items() if k not in held), 1),
+                "n": len(sizes) - len(held), "only": 0})
+    return sorted(out, key=lambda e: -e["mb"])[:40]
+
+
+def _own_mb(f):
+    vals = [v for k, v in vars(f).items() if not k.startswith("_")]
+    vals += [x for v in vals if isinstance(v, dict) for x in v.values()]
+    return sum(getattr(v, "nbytes", 0) for v in vals) / 2 ** 20
 
 
 def _all_roots(frames):
@@ -492,6 +561,12 @@ def _deep(ask):
         rec["owners"] = _walk(first + _all_roots(list(frames.items())) + late, big, stops, cells)
         rec["caches"], rec["cells"] = facts, dict(sorted(cells.items(), key=lambda kv: -kv[1])[:40])
         rec["big"] = big
+        rec["owned"] = True
+        _write(rec)
+        del first, late, frames, big
+        rest = _split_roots.rest
+        rec = {"ev": "holders", "ask": ask, "pid": ppid, "n": len(rest),
+               "holders": _holders(rest, {id(f): _own_mb(f) for f in rest})}
         rec["took"] = round(time.time() - t0, 1)
         _write(rec)
     except BaseException as e:

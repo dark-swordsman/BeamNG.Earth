@@ -123,6 +123,11 @@ def main():
         zero = sum(r["pages"][1] for r in deep)
         print(f"pages: {n * 4 / 1024:.0f} MB not zero, {(n - len(cnt)) * 4 / 1024:.0f} MB of it the same as another page; "
               f"all-zero pages {zero * 4 / 1024:.0f} MB")
+    for r in recs:
+        if r["ev"] == "holders" and (not a.ask or r["ask"] == a.ask):
+            print(f"\nmap layers not in the cache, {r['pool']} {r['pid']} at {r['ask']}: {r['n']}; held by (MB of columns; only by this)")
+            for h in r["holders"][:12]:
+                print(f"  {h['mb']:7.1f} {h['only']:7.1f}  n {h['n']:3}  {h['path']}")
     jobs = collections.defaultdict(list)
     for r in recs:
         if r["ev"] == "job":

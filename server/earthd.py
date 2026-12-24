@@ -15190,6 +15190,9 @@ def run(ap, args):
         # block took 105-170 s behind the far field and the road tiles (2026-10-20; 1.6 s on a desktop)
         # (the split made at the start, start_cores: no second plan)
         args.sched = "normal" if args.cpu_split.server else "idle"
+    if os.environ.get("BNGE_NO_THP") and sys.platform.startswith("linux"):      # (debug, fork: no huge pages, workers too)
+        import ctypes
+        ctypes.CDLL(None).prctl(41, 1, 0, 0, 0)         # PR_SET_THP_DISABLE
     if args.sched == "idle" and hasattr(os, "sched_setscheduler") and hasattr(os, "SCHED_IDLE"):
         # Linux: CPU time only when a core would idle otherwise (the worker processes and threads made after this
         # inherit it). A recorded session (2026-10-15): with the server over 3 cores the game's physics fell behind
