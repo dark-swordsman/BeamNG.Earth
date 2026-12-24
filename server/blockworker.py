@@ -5296,6 +5296,29 @@ def _far_tile_key(lat, lon, tile, zoom, q, ref_zoom, with_sink, layout, tex):
                        ("pads", surfacemod.pads_key(tex.get("pads"))))
 
 
+def far_square_store(lat, lon, tex):
+    """(cache folder, key of a square) genground.render_far shares its ground squares under (BNGE_FAR_SQ_ONCE), or None
+    without a cache folder. The key holds what _far_tile_key holds of the ground of a tile's texture, for the square's
+    own box: a tile may be built from a square of another process only where it may be read back itself."""
+    if not getattr(_s, "cache_dir", None):
+        return None
+    import genground
+    import revisit
+    import season as seasonmod
+    frame = geodesy.EnuFrame(lat, lon)
+
+    def key(what):
+        i, j, _ts, _share, _made_from = what
+        m = genground.FAR_SQ_M
+        h = genground.HALO_M * 2 + 16.0         # (the ground is made over the square and its halo)
+        box = (i * m - h, j * m - h, (i + 1) * m + h, (j + 1) * m + h)
+        return revisit.key("farsq", 1, *revisit.frame_parts(lat, lon), what, tuple(tex["chain"]), tex["tone"],
+                           tex["leaf_on"], seasonmod.season_key(tex["season_mode"], lat), bool(tex.get("online")),
+                           _s.widths is not None, _s.surface is not None,
+                           genground.far_key(getattr(_s, "md", None), tex.get("gen_trees")), *_surf_tags(frame, *box))
+    return _s.cache_dir, key
+
+
 def _keep_fin(k, built, tex, mask_here, got, lat, lon, faults=None):
     """The far tile's finished shape kept for the bulk restore (farrestore.py) when the server asked for it
     (tex["keep_fin"]: its pooled names' length, given only when the texture is final) and none is kept yet.
@@ -5437,7 +5460,8 @@ def _far_tile_(aid, lat, lon, tile, zoom, q, ref_zoom, with_sink, layout, tex, m
     if genground.ON and not tex.get("quick"):  # (the generated ground's near rings: earthd.Server.render_tile)
         try:
             got = genground.render_far(im, frame, *sq, px, getattr(_s, "md", None), _paint_surface(), _s.widths,
-                                       None, True if tex.get("gen_trees") else None, level=tile.level)
+                                       None, True if tex.get("gen_trees") else None, level=tile.level,
+                                       store=far_square_store(lat, lon, tex) if genground.FAR_ONCE else None)
             if got is not None:
                 rgb, used = got
         except imagerymod.ImageryError:     # (a square's photo not on disk: the server fetches it, far_fetch, and asks

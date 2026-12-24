@@ -1785,6 +1785,11 @@ FADE_NEAR_M = 1.0               # a mip texel this fine or finer: all forest flo
 FADE_FAR_M = 2.0                # ... this coarse or coarser: the canopy's colour (the plain photo's L2 on: 2 m)
 FAR_SQ_MAX = 32
 FAR_RETRY_S = 60.0
+# (fork experiment BNGE_FAR_SQ_ONCE: _far_shared)
+FAR_ONCE = bool(os.environ.get("BNGE_FAR_SQ_ONCE"))
+FAR_ONCE_DIR = "farsq"          # under the cache folder: the squares the far-tile processes share
+FAR_ONCE_WAIT_S = 30.0          # s a process waits for the one rendering a square, then renders it itself
+FAR_ONCE_KEEP_S = 3600.0        # a shared square's file is removed this long after it was written (by the next writer)
 _far_sq = {}                    # key -> (time, complete, rgb (n, n, 3), used, pending markers)
 _far_lock = threading.Lock()
 _far_tl = threading.local()     # .on: inside render_far (tree_floor neither waits for nor asks for trees)
@@ -1823,8 +1828,9 @@ def far_key(md, trees):
             FADE_NEAR_M, FADE_FAR_M, ver, bool(trees))
 
 
-def _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share=1.0):
-    """(rgb, used, complete, pending markers) of the anchor grid's square (i, j) at ts m texels (memoized)."""
+def _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share=1.0, store=None):
+    """(rgb, used, complete, pending markers) of the anchor grid's square (i, j) at ts m texels (memoized).
+    store: (cache folder, key(i, j)) of the far-tile processes' shared squares (blockworker.far_square_store), or None."""
     org = tuple(round(float(v), 6) for v in np.asarray(getattr(frame, "origin", (0.0, 0.0, 0.0))).ravel()[:3])
     key = (org, i, j, ts, _fit_key("far", imagery, md, None), id(surface), id(widths), bool(veg), round(share, 6))
     now = _now()
@@ -1837,6 +1843,22 @@ def _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share=1.0):
         if not got[1]:
             revisit.fault()
         return got[2], got[3], got[1], got[4], got[5]
+    got = None
+    if FAR_ONCE and store is not None:
+        got = _far_shared(store, (i, j, ts, round(share, 6), key[4]), imagery,
+                          lambda: _far_made(imagery, frame, i, j, ts, md, surface, widths, veg, share))
+    if got is None:
+        got = _far_made(imagery, frame, i, j, ts, md, surface, widths, veg, share)
+    with _far_lock:
+        while len(_far_sq) >= FAR_SQ_MAX:
+            _far_sq.pop(next(iter(_far_sq)))
+        _far_sq[key] = got
+    return got[2], got[3], got[1], got[4], got[5]
+
+
+def _far_made(imagery, frame, i, j, ts, md, surface, widths, veg, share):
+    """_far_square's memo entry, rendered: (time, complete, rgb, used, pending markers, canopy rgb or None)."""
+    now = _now()
     n = int(round(FAR_SQ_M / ts))
     pend = set()
     cout = []
@@ -1850,11 +1872,103 @@ def _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share=1.0):
         _far_tl.on = False
     complete = GEN_PENDING not in pend and revisit.saveable(rb)
     pend.discard(GEN_PENDING)
-    with _far_lock:
-        while len(_far_sq) >= FAR_SQ_MAX:
-            _far_sq.pop(next(iter(_far_sq)))
-        _far_sq[key] = (now, complete and not pend, rgb, used, frozenset(pend), cout[0] if cout else None)
-    return rgb, used, complete and not pend, frozenset(pend), cout[0] if cout else None
+    return now, complete and not pend, rgb, used, frozenset(pend), cout[0] if cout else None
+
+
+# The far-tile processes' shared squares (BNGE_FAR_SQ_ONCE). A tile is cut from the 1 to 4 squares it touches and each
+# process keeps its own, so every far-tile process rendered nearly every square for itself: 41 squares were rendered 122
+# times over a drive (docs/research/server-cpu-02-ground.md). Here one process renders a square while the others wait for
+# it, and all of them map its file (one copy in memory, the system's page cache). A square's file is under the key of
+# what it is made from (blockworker.far_square_store: what its tiles' textures are keyed on); a square made short is
+# shared as the memory shares it: for FAR_RETRY_S from its render, and not once a region it waits for is ready.
+def _far_shared(store, what, imagery, make):
+    """A square's memo entry from its shared file, or make()'s, written there. None: no key, render it without."""
+    import xproc
+    folder, key_of = store
+    try:
+        k = key_of(what)
+    except Exception as e:      # (no key: rendered here, not shared)
+        log.debug("far square %s: no key: %s: %s", what[:2], type(e).__name__, e)
+        return None
+    folder = os.path.join(folder, FAR_ONCE_DIR)
+    path = os.path.join(folder, k + ".json")
+
+    def ready():
+        got = _far_read(path)
+        if got is not None and (got[1] or (_now() - got[0] < FAR_RETRY_S and not _any_ready(imagery, got[4]))):
+            return got
+        return None
+    got, mine = xproc.once(path + ".lock", ready, FAR_ONCE_WAIT_S, patient=True)
+    if got is not None:
+        if not got[1]:
+            revisit.fault()     # (as the memory's short square)
+        return got
+    try:
+        got = make()
+        try:
+            if key_of(what) != k:       # (the map data changed while it was made: not the square of either key)
+                return got
+            _far_write(folder, k, got)
+            kept = _far_read(path)      # (its file mapped in place of this process's own copy)
+            if kept is not None and kept[1] == got[1] and kept[3] == got[3] and kept[4] == got[4]:
+                got = (got[0], *kept[1:])
+        except Exception as e:  # (not shared rather than no ground)
+            log.debug("far square %s: not shared: %s: %s", what[:2], type(e).__name__, e)
+        return got
+    finally:
+        if mine:
+            xproc.release(path + ".lock")
+
+
+def _far_read(path):
+    """The memo entry of a shared square's file, or None (none there, cut short, from the future)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        age = time.time() - float(d["t"])
+        n, two = int(d["n"]), bool(d["canopy"])
+        name = str(d["pixels"])
+        if age < 0.0 or os.path.basename(name) != name:
+            return None
+        px = np.memmap(os.path.join(os.path.dirname(path), name), np.uint8, "r", shape=(2 if two else 1, n, n, 3))
+        px = np.asarray(px)
+        return (_now() - age, bool(d["complete"]), px[0], {str(a): int(v) for a, v in d["used"]},
+                frozenset(_marker(m) for m in d["pend"]), px[1] if two else None)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _marker(m):
+    return tuple(_marker(v) for v in m) if isinstance(m, list) else m
+
+
+def _far_write(folder, k, got):
+    """A square's memo entry written as its shared file; the files older than FAR_ONCE_KEEP_S removed."""
+    import staging
+    at, complete, rgb, used, pend, canopy = got
+    age = _now() - at
+    os.makedirs(folder, exist_ok=True)
+    wall = time.time()
+    for name in os.listdir(folder):
+        p = os.path.join(folder, name)
+        try:
+            if wall - os.stat(p).st_mtime > FAR_ONCE_KEEP_S:
+                os.remove(p)
+        except OSError:         # (gone already, or held open on Windows: the next writer's)
+            pass
+    name = f"{k}.{os.getpid()}.{time.time_ns()}.rgb"
+    with open(os.path.join(folder, name), "xb") as fh:
+        for a in (rgb,) if canopy is None else (rgb, canopy):
+            a = np.ascontiguousarray(a)
+            if a.dtype != np.uint8 or a.shape != rgb.shape or a.shape != (len(a), len(a), 3):
+                raise ValueError(f"a square of {a.shape} {a.dtype}")
+            fh.write(memoryview(a).cast("B"))
+    d = {"t": wall - age, "complete": bool(complete), "n": len(rgb), "canopy": canopy is not None, "pixels": name,
+         "used": [[str(a), int(v)] for a, v in (used or {}).items()], "pend": sorted(pend, key=repr)}
+    tmp = os.path.join(folder, f"{name}.tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(d, fh, default=int)       # (a marker's numpy integers)
+    staging.replace_cached(tmp, os.path.join(folder, k + ".json"))
 
 
 def _any_ready(imagery, markers):
@@ -1897,7 +2011,8 @@ def far_fetch(x0, y0, size, px, level):
     return out
 
 
-def render_far(imagery, frame, x0, y0, size, px, md, surface, widths=None, pending=None, veg=None, level=0):
+def render_far(imagery, frame, x0, y0, size, px, md, surface, widths=None, pending=None, veg=None, level=0,
+               store=None):
     """(rgb (px, px, 3), sources used) of a far tile's square [x0, x0 + size]^2 of the anchor frame (its gutter square)
     cut from the generated ground's squares (bilinear at its texel centres), or None (off, or past FAR_MAX_T: the
     plain photo then). The squares' imagery markers still to come go into pending. level: the tile's (its floor's
@@ -1914,7 +2029,8 @@ def render_far(imagery, frame, x0, y0, size, px, md, surface, widths=None, pendi
     used_all = {}
     for j in range(j0, j1 + 1):
         for i in range(i0, i1 + 1):
-            rgb, used, complete, pend, crgb = _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share)
+            rgb, used, complete, pend, crgb = _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share,
+                                                         store)
             squares.append((rgb, crgb))
             for s, v in (used or {}).items():
                 used_all[s] = used_all.get(s, 0) + v

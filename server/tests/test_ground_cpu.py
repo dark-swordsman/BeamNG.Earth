@@ -531,6 +531,153 @@ class FadedTextureTest(unittest.TestCase):
                 self.assertEqual(got[0], got[1], (n, t))
 
 
+class FarSquaresSharedTest(unittest.TestCase):
+    """The far-tile processes' shared ground squares (BNGE_FAR_SQ_ONCE): a tile cut from them is the one cut from this
+    process's own, each square rendered once for all of them, and never handed on past what it was made from."""
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir, self.made, self.pend, self.stamp, self.short = d.name, [], set(), "a", False
+        self.now = 1000.0
+        for p in (unittest.mock.patch.object(genground, "FAR_ONCE", True),
+                  unittest.mock.patch.object(genground, "ON", True),
+                  unittest.mock.patch.object(genground, "_far_sq", {}),
+                  unittest.mock.patch.object(genground, "render", self.render),
+                  unittest.mock.patch.object(genground, "_any_ready", lambda im, m: bool(m) and im.ready)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    class Im:
+        ready = False
+
+    def render(self, imagery, frame, x0, y0, size, n, md, surface, widths, pend, veg, dem, relight, canopy_out):
+        self.made.append((x0, y0))
+        rng = np.random.default_rng([int(abs(x0)), int(abs(y0)), x0 < 0, y0 < 0, ord(self.stamp)])
+        pend.update(self.pend)
+        if self.short:
+            revisit.fault()
+        if self.stamp != "c":
+            canopy_out.append(rng.integers(0, 256, (n, n, 3), np.uint8))
+        return rng.integers(0, 256, (n, n, 3), np.uint8), {"s2": 7, "eox": np.int64(3)}
+
+    def tile(self, store=True, forget=True, x0=-60.0, y0=900.0):
+        """One process's tile: (pixels, used, canopy, pending, whether it is whole)."""
+        if forget:
+            genground._far_sq.clear()       # (another process)
+        genground.clear_fade()
+        pend = set()
+        stamp = self.stamp
+        with revisit.scope() as b:
+            rgb, used = genground.render_far(self.im, FRAME, x0, y0, 512.0, 256, None, None, None, pend, True, 0,
+                                             (self.dir, lambda what: revisit.key("farsq", what[:4], self.stamp)) if store else None)
+        self.assertEqual(stamp, self.stamp)
+        fade = genground._fade_tl.last
+        return (np.asarray(rgb).tobytes(), used, None if fade is None else np.asarray(fade[1]).tobytes(),
+                frozenset(pend), b.complete)
+
+    im = Im()
+
+    def test_same_tile_and_one_render_a_square(self):
+        for self.stamp in ("a", "c"):       # (with a canopy version and without)
+            for x0, y0 in ((-60.0, 900.0), (0.0, 0.0), (-512.0, -1024.0)):
+                own = self.tile(store=False, x0=x0, y0=y0)
+                n = len(self.made)
+                first = self.tile(x0=x0, y0=y0)
+                again = self.tile(x0=x0, y0=y0)
+                self.assertEqual(own, first)
+                self.assertEqual(own, again)
+                made = self.made[n:]
+                self.assertEqual(len(made), len(set(made)))
+        self.assertTrue(own[-1])
+
+    def test_other_inputs_are_another_square(self):
+        a = self.tile()
+        self.stamp = "b"
+        n = len(self.made)
+        self.assertNotEqual(a[0], self.tile()[0])
+        self.assertGreater(len(self.made), n)
+        self.assertEqual(self.tile(), self.tile(store=False))
+
+    def test_inputs_that_change_while_it_is_made_are_not_shared(self):
+        im = self.im
+        real, self.flips = self.render, ["a", "b"] * 8
+
+        def moving(*a, **k):
+            out = real(*a, **k)
+            self.stamp = "b"
+            return out
+        with unittest.mock.patch.object(genground, "render", moving):
+            genground._far_square(im, FRAME, 0, 0, 2.0, None, None, None, True, 1.0,
+                                  (self.dir, lambda what: revisit.key("farsq", what[:4], self.stamp)))
+        self.assertEqual([], [f for f in os.listdir(os.path.join(self.dir, genground.FAR_ONCE_DIR)) if ".json" in f])
+
+    def test_short_squares(self):
+        for self.short, self.pend in ((True, set()), (False, {(np.int64(3), 4), ("ds", 1, 2)})):
+            genground._far_sq.clear()
+            self.stamp = "s" if self.short else "p"
+            own = self.tile(store=False)
+            self.assertFalse(own[-1])
+            first = self.tile()
+            n = len(self.made)
+            again = self.tile()
+            self.assertEqual((own, own), (first, again))    # (its pending regions and its fault told again)
+            self.assertEqual(n, len(self.made))
+            t = genground._now()
+            with unittest.mock.patch.object(genground.time, "time", lambda t=genground.time.time(): t + 61.0):
+                self.tile()                                 # (past FAR_RETRY_S: rendered again)
+            self.assertGreater(len(self.made), n)
+            self.assertLess(genground._now() - t, 30.0)
+        n = len(self.made)
+        with unittest.mock.patch.object(self.Im, "ready", True):
+            self.tile()                                     # (a region it waited for is ready)
+        self.assertGreater(len(self.made), n)
+
+    def test_a_damaged_file_is_rendered_again(self):
+        own = self.tile()
+        d = os.path.join(self.dir, genground.FAR_ONCE_DIR)
+        for part, damage in ((".rgb", b"short"), (".json", b"{"), (".json", b"[]"), (".json", b"")):
+            for f in os.listdir(d):
+                if f.endswith(part):
+                    os.remove(os.path.join(d, f))           # (not cut in place: this process maps it)
+                    with open(os.path.join(d, f), "wb") as fh:
+                        fh.write(damage)
+            n = len(self.made)
+            self.assertEqual(own, self.tile())
+            self.assertGreater(len(self.made), n)
+
+    def test_processes_asking_at_once_render_it_once(self):
+        import threading
+        import time
+        real, out = self.render, []
+
+        def slow(*a, **k):
+            time.sleep(0.3)
+            return real(*a, **k)
+        store = (self.dir, lambda what: revisit.key("farsq", what[:4], self.stamp))
+
+        def one():
+            out.append(genground._far_shared(store, (0, 0, 2.0, 1.0, None), self.im,
+                                             lambda: genground._far_made(self.im, FRAME, 0, 0, 2.0, None, None, None, True, 1.0)))
+        with unittest.mock.patch.object(genground, "render", slow):
+            ts = [threading.Thread(target=one) for _ in range(4)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        self.assertEqual(1, len(self.made))
+        self.assertEqual(1, len({np.asarray(g[2]).tobytes() for g in out}))
+
+    def test_old_files_go(self):
+        self.tile()
+        d = os.path.join(self.dir, genground.FAR_ONCE_DIR)
+        old = set(os.listdir(d))
+        for f in old:
+            os.utime(os.path.join(d, f), (1.0, 1.0))
+        self.stamp = "b"
+        self.tile()
+        self.assertFalse(old & set(os.listdir(d)))
+
+
 class LotsAtOnceTest(unittest.TestCase):
     """The parking lots' and buildings' rings with BNGE_LOTS_AT_ONCE and without, a layer asked twice."""
     def layer(self, rng, n, **attrs):
