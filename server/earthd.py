@@ -170,6 +170,7 @@ import rockface as rockfacemod  # noqa: E402
 import snowcover as snowcovermod  # noqa: E402
 import geotiles as geotilesmod  # noqa: E402
 import riverlines as riverlinesmod  # noqa: E402
+import riverclear  # noqa: E402       (BNGE_RIVER_CLEAR)
 import groundahead as groundaheadmod  # noqa: E402
 import deckspans as deckspansmod  # noqa: E402
 import routeahead as routeaheadmod  # noqa: E402
@@ -13565,6 +13566,14 @@ class Connection:
                         memo = getattr(self, "_river_clear", None)   # (anchor, cells) -> clearance: built once
                         if memo is not None and memo[0] == (aid, keys):
                             return memo[1]
+                        if riverclear.ON:       # (each cell's segments kept for the anchor)
+                            kept = getattr(self, "_river_cells", None)
+                            if kept is None or kept.aid != aid:
+                                kept = self._river_cells = riverclear.Cells(aid)
+                            rc = kept.clearance(frame, keys,
+                                                lambda key: md.cell(key, layers=("roads",)).layers.get("roads"))
+                            self._river_clear = ((aid, keys), rc)
+                            return rc
                         feats = [md.cell(key, layers=("roads",)).layers.get("roads") for key in keys]
                         rc = riverlinesmod.RoadClearance.from_features(frame, feats)
                         self._river_clear = ((aid, keys), rc)
