@@ -99,9 +99,10 @@ def _procs(layout):
     return {r: int(n) for r, n in layout.items() if n and int(n) > 0 and r in WORK_MB}
 
 
-def need_mb(limit_mb, layout):
-    """The MB {role: processes} needs to work well: headroom, working memory, the small caches and MAP_GOOD_MB. Pure."""
-    return HEADROOM * limit_mb + sum(n * (WORK_MB[r] + sum(SMALL_MB[r].values()) + MAP_GOOD_MB[r])
+def need_mb(limit_mb, layout, headroom=HEADROOM):
+    """The MB {role: processes} needs to work well: headroom (a part of the limit), working memory, the small caches and
+    MAP_GOOD_MB. Pure."""
+    return headroom * limit_mb + sum(n * (WORK_MB[r] + sum(SMALL_MB[r].values()) + MAP_GOOD_MB[r])
                                      for r, n in _procs(layout).items())
 
 

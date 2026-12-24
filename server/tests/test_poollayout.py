@@ -21,16 +21,27 @@ def mode(m):
 
 class PoolLayoutTest(unittest.TestCase):
     def test_fit(self):
-        for limit, want in ((8192, {**FULL, "block": 1, "far": 1, "farbld": 0}), (10240, {**FULL, "far": 2, "farbld": 0}),
+        for limit, want in ((8192, {**FULL, "road": 2, "far": 1, "farbld": 0}), (10240, {**FULL, "far": 2}),
                             (18432, FULL)):
             got = poollayout.fit(limit, FULL)
             self.assertEqual(got, want, limit)
-            self.assertLessEqual(memcaps.need_mb(limit, got), limit)
+            self.assertLessEqual(memcaps.need_mb(limit, got, poollayout.FIT_HEADROOM), limit)
+            self.assertLessEqual(memcaps.plan(limit, got)[1], limit, "the division fits too, with its own headroom")
+
+    def test_a_16_thread_pc(self):
+        own = {"main": 1, "block": 3, "photo": 1, "far": 3, "road": 4, "farbld": 1, "late": 2}
+        for limit, want in ((8192, (2, 0, 1, 2, 0, 1)), (10240, (2, 0, 2, 3, 0, 1)), (12288, (2, 0, 3, 4, 1, 1))):
+            got = poollayout.fit(limit, own)
+            self.assertEqual(tuple(got[k] for k in ("block", "photo", "far", "road", "farbld", "late")), want, limit)
+            self.assertLessEqual(memcaps.plan(limit, got)[1], limit)
+
+    def test_the_first_fit_by_its_name(self):
+        self.assertEqual(poollayout.choose(8192, FULL, mode="fit-roads"), {**FULL, "block": 1, "far": 1, "farbld": 0})
 
     def test_fit_keeps_what_was_asked_for(self):
         got = poollayout.fit(8192, FULL, {"far"})
         self.assertEqual(got["far"], 3)
-        self.assertLess(got["road"], 3)
+        self.assertLess(got["road"] + got["block"], 5)
 
     def test_late_work_stays(self):
         self.assertEqual(poollayout.fit(3000, {**FULL, "late": 2})["late"], 1)
@@ -73,7 +84,7 @@ class PoolLayoutTest(unittest.TestCase):
             self.assertEqual(poollayout.apply(args, 18432, FULL), FULL)
             self.assertEqual((args.road_processes, args.workers, args.far_max), (3, 3, 10))
             poollayout.apply(args, 8192, FULL)
-            self.assertEqual((args.road_processes, args.workers, args.far_max), (3, 1, 1))
+            self.assertEqual((args.road_processes, args.workers, args.far_max), (2, 1, 1))
 
 
 if __name__ == "__main__":

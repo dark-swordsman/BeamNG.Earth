@@ -1,7 +1,8 @@
 # Server memory 06: caches held to a limit before they fill
 
 Date: 2026-12-23. Branch `perf/ram-bounds`. Every switch is off by default and the old path is kept. The first version
-has run on the test PC (one run a setup). **The new division and the layouts below have not run in a server yet.**
+has run on the test PC (one run a setup). The new division and two layouts ran there on 2026-12-24. **The changed rule
+of `fit` (section 6) has not run in a server: only the layout it picks at 8 GB has, set by hand.**
 
 ## In short
 
@@ -17,8 +18,9 @@ has run on the test PC (one run a setup). **The new division and the layouts bel
 
 - At 8 GB the first division gave map layers 96-105 MB a process, and blocks read them 5.4 times as often. So the
   division now follows the measured cost of a miss, and `BNGE_LAYOUT=fit` starts fewer processes, each with room.
-- At 8 GB, `fit` gives 7 processes in place of 11-12: main, 1 block, 3 road, 1 far, 1 late. WORKED OUT: 7,793 MB needed
-  of 8,192, and 353 MB of map layers in the block process, 297 in each road process.
+- At 8 GB, `fit` gives 7 processes in place of 11-12: main, 2 block, 2 road, 1 far, 1 late. That layout, set by hand,
+  peaked at 7,254 MiB (MEASURED, one run). The first `fit` chose 1 block and 3 road, which was worse (section 6).
+- **These numbers rest on one place, one drive and one PC with 8 threads.**
 
 ## Switches
 
@@ -27,6 +29,7 @@ has run on the test PC (one run a setup). **The new division and the layouts bel
 | `BNGE_MEM_CAPS=1` | Divides the server's limit (`--max-ram-gb`) over its processes and their caches |
 | `BNGE_MEM_CAP_MB=plans=48,block.mapdata=192` | Sets caps by hand, in every process or in one kind, with or without the first. With the first, the rest is divided round them |
 | `BNGE_LAYOUT=fit` | Fewer processes where the limit has no room for all (section 6) |
+| `BNGE_LAYOUT=fit-roads` | The first version of `fit`: keeps a third road process before a second block process |
 | `BNGE_LAYOUT=asis` | `--workers` and `--road-processes` taken as written; `--workers` written also means no far burst |
 | `BNGE_LAYOUT=block=1,road=2,far=1,farbld=0,late=1` | As `asis`, and these counts by hand |
 | `BNGE_WATCH_LATE=1` | The watchdog may also replace the late process |
@@ -128,8 +131,8 @@ Map layers a process, WORKED OUT for 8,192 MB:
 | Layout | Main | Block | Road | Far | Late | Planned |
 |---|---|---|---|---|---|---|
 | All 11 | 96 | 192 | 96 | 96 | 96 | 10,055: does not fit |
-| `fit`: 1 block, 3 road, 1 far | 176 | 353 | 297 | 176 | 152 | 8,192 |
-| By hand: 2 block, 2 road, 1 far | 144 | 288 | 216 | 144 | 130 | 8,192 |
+| `fit-roads`: 1 block, 3 road, 1 far | 176 | 353 | 297 | 176 | 152 | 8,192 |
+| `fit`: 2 block, 2 road, 1 far | 144 | 288 | 216 | 144 | 130 | 8,192 |
 
 **Admission:** the watchdog's last reading of free room, less 300 MB (a guess) for each far or far building job started
 in the last 15 s. One job of each pool may always run. Blocks and roads never wait.
@@ -139,12 +142,48 @@ in the last 15 s. One job of each pool may always run. Blocks and roads never wa
 - Before, a low limit kept all processes and starved them. One block process was only possible on the small memory tier,
   which also turns off shadow removal and colour matching. `fit` leaves the tier alone: those stay on.
 - **Steps, in order, until it fits:** one late process, two block processes, no photo process, two far, far buildings
-  in the road processes (after the road tiles), three road, one far, one block, two road, one road. The order is my judgement.
-- At 10 GB it stops at two block and two far processes. At Auto on the test PC nothing changes.
+  in the road processes (after the road tiles), three road, one far, two road, one block, one road. The order is my
+  judgement, but for the last three: those follow the measurement below.
 - One late process always stays: it completes what was built before its lidar arrived.
-- **Risk:** with one block process, a block's photo is drawn in the process that also makes the ground, so ground can
-  wait for a photo. Upstream moved the photos apart for that reason. The layout with 2 block and 2 road processes avoids
-  it, but by the same sum needs 8,215 MB, 23 too many for `fit`. Measure both.
+
+**What was measured** (cold car drive, 8 GB limit, one run each, build b1afe7deb):
+
+| Layout | Extra switches | Peak MiB | Mean MiB | CPU s | Blocks, median s |
+|---|---|---|---|---|---|
+| 1 block, 3 road (first `fit`) | - | 7,623 | 5,517 | 1,110 | 94 |
+| 2 block, 2 road | - | 7,254 | 5,242 | 1,019 | 70 |
+| 1 block, 3 road | `BNGE_ROADS_SPLIT_KEPT`, `BNGE_PLACES_BUS` | 7,080 | 5,265 | 1,066 | not looked up |
+| 2 block, 2 road | the same two | 7,164 | 5,056 | 979 | 64 |
+
+- So a second block process is worth more than a third road process. `fit` now drops the third road process first.
+- **Where the estimate was off.** The division handed out 8,192 MB in all four runs: 655 (8 %) kept free, and 7,537 for
+  the processes. They peaked at 7,080-7,623, so 94-101 % of 7,537 (WORKED OUT). The sum for the processes was about
+  right, and the 8 % kept free was the part not used.
+- So the amounts set aside for each process stay as they were. Four totals from two layouts cannot say which kind of
+  process is too high.
+- **The change:** when `fit` judges a layout, it now keeps 5 % free instead of 8 %. The most a run went over was 1 %. At
+  8 GB anything from 0 to 7.7 % gives this same layout.
+- The division itself still keeps 8 % free, so the caches get no more than before.
+- An earlier build with 2 block and 2 road processes, and the first division, once went over 8,192 MB for about a second
+  (1 of 3 runs). The peak can still do that.
+
+**What `fit` picks** (WORKED OUT with the server's own rules, a PC with 32 GB of RAM):
+
+| Limit | Threads | Without `fit` | `fit` | Needed + 5 %, MB | First version of `fit` |
+|---|---|---|---|---|---|
+| 6 GB | 8 or 16 | small tier: 1 block, 2 road, 1 far | not used: the small tier keeps its own | - | the same |
+| 8 GB | 8 | 2 block, 3 road, 3 far, far building, 1 late | **2 block, 2 road, 1 far, 1 late** | 7,970 | 1 block, 3 road, 1 far, 1 late |
+| 8 GB | 16 | 3 block, photo, 4 road, 3 far, far building, 2 late | **2 block, 2 road, 1 far, 1 late** | 7,970 | 1 block, 3 road, 1 far, 1 late |
+| 10 GB | 8 | as at 8 GB | 2 block, 3 road, 2 far, far building, 1 late | 10,176 | the same without far building |
+| 10 GB | 16 | as at 8 GB | 2 block, 3 road, 2 far, 1 late | 9,648 | the same |
+| 12 GB | 8 | as at 8 GB | all kept | 10,866 | the same |
+| 12 GB | 16 | as at 8 GB | 2 block, 4 road, 3 far, far building, 1 late | 11,854 | the same |
+
+- Only the 8 GB layout has run, and only on 8 threads. The 10 GB one on 8 threads is the tightest: 64 MB to spare.
+- At 10 GB, 16 threads get no far building process and 8 threads do: with 4 road processes to start from, that step
+  comes before the one to 3 road processes.
+- At 6 GB the small tier's plainer picture (no shadow removal or colour matching) stays. With the desktop tier forced
+  (`BNGE_BUDGET=desktop`), `fit` would give 1 block, 1 road, 1 far, 1 late.
 - An option written on the command line is never changed by `fit`; the log warns when the result does not fit.
 - The lean and small tiers keep their own layouts.
 
@@ -160,8 +199,8 @@ late tiles, and hashes of the output.
 | C | `BNGE_MEM_CAP_MB=dem=64` | up to ~1,490 MiB less (2,190 to at most 704) |
 | D | `BNGE_TRIM_JOB_S=2`, then `BNGE_MMAP_KB=1024` | up to ~1,000 MiB less; trim seconds in the log |
 | E | `--max-ram-gb 8 BNGE_MEM_CAPS=1 BNGE_MEM_ADMIT=1 BNGE_SHED_MORE=1 BNGE_WATCH_LATE=1`, and the switches of the Auto row | the new division alone, 11 processes |
-| F | E with `BNGE_LAYOUT=fit` | fewer processes, each with room |
-| G | E with `BNGE_LAYOUT=block=2,road=2,far=1,farbld=0,late=1` | whether two block processes beat three road |
+| F | E with `BNGE_LAYOUT=fit` | fewer processes, each with room (at 8 GB: 2 block, 2 road, 1 far, 1 late) |
+| G | E with `BNGE_LAYOUT=fit-roads` | one block and three road processes instead |
 | H | the first 8 GB setup with `BNGE_MEM_CAP_MB=block.mapdata=192` | the block processes' map layers alone |
 
 **What would prove this wrong:** in F, block map loads still far over 802, or road and far tiles later than in the
@@ -169,7 +208,9 @@ late tiles, and hashes of the output.
 
 ## Not verified
 
-- The new division and layouts: unit tests only. No server started with them, no Windows run, no comparison of output.
+- The changed `fit`: unit tests only. Its 8 GB layout ran by hand, one run each way; repeats are running. No other
+  layout in the table has run.
+- Other places, 16 threads, Windows, longer drives and other memory sizes.
 - That the picture is the same at 8 GB: from reading the code (tier, shadow removal, colour matching and late work do
   not change). Not seen in the game.
 - The measured inputs are one run each, and the runs did not do the same amount of work.
