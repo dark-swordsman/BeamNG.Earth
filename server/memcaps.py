@@ -230,10 +230,13 @@ def start_log():
     if not LOG_S:
         return
 
+    import layerstats
+
     def loop():
         while True:
             time.sleep(LOG_S)
             log.info("%s", line())
+            layerstats.write()      # (BNGE_MAP_STATS: the map layers' loads, by layer and step)
     threading.Thread(target=loop, daemon=True, name="cache-stats").start()
 
 

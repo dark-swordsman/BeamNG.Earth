@@ -51,6 +51,7 @@ import numpy as np
 
 import bnwt
 import fast
+import layerstats
 import mapcells
 import memcaps
 import netfetch
@@ -358,10 +359,13 @@ class Reader(bnwt.Reader):
         b = self.mem_get((arch.name, k))
         if b is None:
             path = arch._tile_path(*k)
-            b = pmtiles._read(path)
-            if b is None:
-                self.fetch_squares(arch, [k], kind)
+            with layerstats.span("read"):
                 b = pmtiles._read(path)
+            if b is None:
+                with layerstats.span("fetch"):
+                    self.fetch_squares(arch, [k], kind)
+                with layerstats.span("read"):
+                    b = pmtiles._read(path)
             if b is None:
                 raise bnwt.Unavailable(f"{k}: not read")
             self.mem_put((arch.name, k), b)
@@ -399,7 +403,8 @@ class Reader(bnwt.Reader):
             if mine:
                 ev = self._decoding[k] = threading.Event()
         if not mine:
-            ev.wait(60.0)
+            with layerstats.span("wait"):
+                ev.wait(60.0)
             with self._dec_lock:
                 got = self._dec.get(k)
             if got is not None:
@@ -411,11 +416,13 @@ class Reader(bnwt.Reader):
             b = self._cell_bytes(key, kind)
             memcaps.miss("cip")
             t0 = time.perf_counter()
-            got = decode_cell(key, b, [name]).get(name)
+            with layerstats.span("unpack"):
+                got = decode_cell(key, b, [name]).get(name)
             self.stats["decode_s"] += time.perf_counter() - t0
             self.stats["cells"] += 1
             if tagcolumn.ON and isinstance(got, dict) and name.startswith("m:"):
-                got = tagcolumn.lean(got)
+                with layerstats.span("lean"):
+                    got = tagcolumn.lean(got)
             if got is not None:
                 n = len(got) if isinstance(got, bytes) else sum(a.nbytes for a in got.values())
                 cap = self._decoded_cap()

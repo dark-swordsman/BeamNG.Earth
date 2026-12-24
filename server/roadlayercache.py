@@ -26,6 +26,7 @@ import time
 import numpy as np
 
 import jobtrace
+import layerstats
 import mapgeom
 
 log = logging.getLogger("earthd.roadlayercache")
@@ -199,11 +200,15 @@ def load(d, want, stamp_of):
         for cell, stamp in head["meta"]["ctx"]:
             if stamp_of(cell) != stamp:
                 return None
-        with open(os.path.join(d, BLOB), "rb") as fh:
-            raw = _ef().zstd_unpack(fh.read(), int(head["size"]))
+        with layerstats.span("r-read"), open(os.path.join(d, BLOB), "rb") as fh:
+            z = fh.read()
+        with layerstats.span("r-unpack"):
+            raw = _ef().zstd_unpack(z, int(head["size"]))
+        del z
         if len(raw) != int(head["size"]):
             return None
-        f = decode(_unblob(head["arrays"], raw), head["meta"])
+        with layerstats.span("r-make"):
+            f = decode(_unblob(head["arrays"], raw), head["meta"])
         os.utime(os.path.join(d, "ok"))             # (read: the last to go, as the mirror's)
         if t0 is not None:
             jobtrace.ms_rlc(time.perf_counter() - t0, head["size"])
