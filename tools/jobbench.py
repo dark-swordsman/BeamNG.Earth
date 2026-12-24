@@ -440,7 +440,7 @@ def main():
     p = sub.add_parser("list")
     p.add_argument("capture")
     a = ap.parse_args()
-    if a.cmd in ("child", "list"):
+    if a.cmd in ("run", "child", "list"):      # (the recorded jobs name the server's functions)
         sys.path.insert(0, os.path.join(os.path.abspath(getattr(a, "tree", os.path.dirname(HERE))), "server"))
     sys.exit({"run": run, "child": child, "compare": compare, "list": listing, "calls": calls}[a.cmd](a) or 0)
 
