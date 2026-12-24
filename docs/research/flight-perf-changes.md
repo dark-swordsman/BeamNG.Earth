@@ -53,6 +53,10 @@ until general (car) performance is exhausted (dark, 2026-12-20). Numbers are kep
 
 ## Upstream changes to watch (checked 2026-12-21)
 
+**2026-12-23: the rule below no longer holds.** The goal is now a server that peaks at 8 GB or less (10 GB at a push) on any
+PC, and a smoother world in game. That needs changes to memory and process layout, so we work as if the open PRs didn't
+exist. Our branch now includes upstream `dev` at `8c09ea1d6` (after 1.11.6-beta); no server or mod code differs from `7c283f56b`.
+
 Upstream's owner opened about 108 PRs against `dev` in December, about 60 of them on 2026-12-21 alone. They move
 server and launcher Python into `earthfast` Rust with byte-identical output. 1.11.5-beta came out on 2026-12-20, and
 dev builds are numbered 1.11.6. Our baselines are older code (see Baselines). Rule: **don't build experiments on code
