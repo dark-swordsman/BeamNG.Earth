@@ -131,6 +131,25 @@ class StableKeyTest(unittest.TestCase):
         self.assertFalse(a.kept)
         self.assertIsNone(self.build("b")[0].hit)
 
+    def test_verify(self):
+        """BNGE_BLOCK_VERIFY: the kept block is built again; the same is said to be, another ground is not."""
+        self.start()
+        self.build("a", holes=True)
+        with mock.patch.object(blockcache, "VERIFY", True), self.assertLogs("earthd.blockcache", "INFO") as cm:
+            self.start()
+            b, _ = self.build("b", holes=True)
+            self.assertIsNone(b.hit)
+            self.assertGreater(b.calls, 0)
+            self.build("c", cx=128.0)       # (7/8 of its chunks kept)
+            import tests.test_blockcache as B
+            real = B.elev
+            with mock.patch.object(B, "elev", lambda la, lo: real(la, lo) + 1e-6):
+                self.build("d")
+        got = [r.getMessage() for r in cm.records if "blockverify" in r.getMessage()]
+        self.assertEqual(got[:2], ["blockverify 0,0: identical (whole block kept, 64 of 64 chunks built were kept)",
+                                   "blockverify 128,0: identical (chunks alone, 56 of 64 chunks built were kept)"])
+        self.assertRegex(got[2], r"^blockverify 0,0: DIFFERENT: chunk .* up to 1\.?0*\d*e-06 m")
+
     def test_a_folder_that_cannot_say_keys_by_its_path(self):
         d = self.start()
         raw = (("pages", d),)

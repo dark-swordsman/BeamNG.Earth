@@ -188,6 +188,7 @@ _PER_RUN = "pre-existing, tracked separately (per-run value set by earthd; tq293
 _KEPT = "keyed as in 1.11.0 (Codex r294b-livelate P1: output or accepted-answer identity not shown unchanged)"
 ENV_INVENTORY = {
     # --- route-only: the fork's diagnostics ---
+    "BNGE_BLOCK_VERIFY": (ROUTE, "blockcache: kept blocks built again and compared, log lines"),
     "BNGE_NAV_STATS": (ROUTE, "navgraph: each AI road graph build's trigger and CPU, log lines"),
     "BNGE_KEY_WHY": (ROUTE, "keywhy: why a block or a cell's plans missed the cache, a log line and its own notes"),
     # --- route-only: 1.11.0's own (a335e9730's _ENV_IGNORED) ---
@@ -426,7 +427,7 @@ IGNORED_UNREAD = {
 # Route-only on this branch, keyed in 1.11.0 (a user who set one by hand gets new keys once). The server start sets
 # only these: BNGE_XPROC_LOCAL and BNGE_XPROC_ROOT for its own workers (above), and BNGE_DEM_LEDGER_KEY in a tokened
 # session, whose keys are the start's own anyway; none of the others.
-NEW_ROUTE = frozenset({"BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
+NEW_ROUTE = frozenset({"BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.

@@ -166,6 +166,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_ROADSURF_T0",     # (the run's start for the road surface verdicts: their digests are in the keys)
     "BNGE_SIM_BUMP",        # (revisit.SIM_BUMP: in the code id, and an older generation's blocks must still be found)
     "BNGE_BLOCK_NOTE_LOG",
+    "BNGE_BLOCK_VERIFY",    # (VERIFY: a block kept under its key is built again and compared; the same bytes kept)
     "BNGE_NAV_STATS",       # (navgraph.STATS: log lines)
     "BNGE_KEY_WHY",         # (keywhy.py: a log line and a note of its own beside the caches)
     "BNGE_STALE_ANY_SWITCHES",
@@ -387,6 +388,12 @@ class _Writer:
 _writer = _Writer()
 
 
+# BNGE_BLOCK_VERIFY=1 (diagnostic, off): nothing kept is used. A block or chunk that would have come from the disk is
+# built anyway and compared with the kept one bit by bit, one INFO line a block ("blockverify ...: identical" or
+# "DIFFERENT"). As slow as no cache.
+VERIFY = os.environ.get("BNGE_BLOCK_VERIFY", "").strip().lower() in ("1", "on", "true", "yes")
+
+
 class ChunkDisk:
     """heightmap.grid_u_chunked's view of the disk for one block: load(chunk ids) -> {id: (CHUNK, CHUNK) heights} of
     those on disk; computed: [(id, heights)] the build made (kept by Build.finish when the block is complete)."""
@@ -395,12 +402,16 @@ class ChunkDisk:
         self.build = build
         self.computed = []
         self.read = 0
+        self.kept = {}              # (VERIFY) chunk id -> its heights on the disk, not given to the build
 
     def load(self, ks):
         keys = [self.build.chunk_keys[k] for k in ks]
         if not keys:
             return {}
         u, found = fast._ef.blockstore_get_heights(self.build.dir, keys, heightmap.CHUNK)
+        if VERIFY:
+            self.kept.update((k, u[i]) for i, k in enumerate(ks) if found[i])
+            return {}
         self.read += sum(found)
         return {k: u[i] for i, k in enumerate(ks) if found[i]}
 
@@ -433,6 +444,7 @@ class Build:
         self.block_key0 = self.block_key.hex()      # (as begun: _short makes the keys again)
         self.disk = ChunkDisk(self)
         self.hit_info = None
+        self.kept_block = None              # (VERIFY) what hit() would have given
 
     def _keys(self):
         """(base key, (chunk pad digests, block pad digest)); sets chunk_keys and block_key."""
@@ -486,6 +498,9 @@ class Build:
         every chunk are there: its info (as the build's, without stages), or None (build it). In a revisit.stale
         scope a miss falls back to an older generation's block (stale_hit: its info has "stale", the generation's
         id); with only the older generation alone is read and a miss raises revisit.StaleMiss."""
+        if VERIFY and not revisit.stale_only():
+            self.kept_block = self._read(self.block_key, None, _AltDisk(self.dir, self.chunk_keys), with_surface)
+            return None
         got = None if revisit.stale_only() else self._read(self.block_key, self.chunks, self.disk, with_surface)
         gid = None
         if got is None:
@@ -662,17 +677,19 @@ class Build:
         why = self._short(info, keep, g, ks)
         if parts is not None:
             keywhy.built(self.cache_dir, "block", self._place(), self.block_key0, parts, why is None, why)
-        if why is not None:
-            if computed and self.chunks is not None:
-                self.chunks.mark_dirty([k for k, _ in computed])
-            log.debug("block cache: block (%s, %s) not kept: %s", self.cx, self.cy, why)
-            return False
         holes = None
         if idx_ter is not None:
             h = idx_ter == heightmap.TER_HOLE
             if idx_pre is not None:
                 h &= idx_pre != heightmap.TER_HOLE
             holes = h if h.any() else None
+        if VERIFY:
+            self._verify(idx_pre, holes, why)
+        if why is not None:
+            if computed and self.chunks is not None:
+                self.chunks.mark_dirty([k for k, _ in computed])
+            log.debug("block cache: block (%s, %s) not kept: %s", self.cx, self.cy, why)
+            return False
         meta = {"surface": idx_pre is not None, "surfaceComplete": info.get("surfaceComplete"),
                 "roadsComplete": info.get("roadsComplete")}
         block = (self.block_key, int(self.size),
@@ -685,6 +702,29 @@ class Build:
         if kept:
             self.note_latest()
         return kept
+
+    def _verify(self, idx, holes, why):
+        """VERIFY: this build against what the disk had under its keys, logged. why: finish's (None: complete)."""
+        diff, n = [], 0
+        for k, u in self.disk.computed:
+            was = self.disk.kept.get(k)
+            if was is None:
+                continue
+            n += 1
+            if np.asarray(u, np.float64).tobytes() != np.asarray(was, np.float64).tobytes():
+                diff.append(f"chunk {k} up to {float(np.max(np.abs(np.asarray(u) - was))):.4g} m")
+        if self.kept_block is not None:
+            for name, new, old in (("index", idx, self.kept_block[0]), ("holes", holes, self.kept_block[1])):
+                if (new is None) != (old is None):
+                    diff.append(f"{name}: one has none")
+                elif new is not None and not np.array_equal(new, old):
+                    diff.append(f"{name}: {int((np.asarray(new) != np.asarray(old)).sum())} samples")
+        elif not n:
+            return
+        log.info("blockverify %s: %s (%s, %d of %d chunks built were kept)%s", self._label(),
+                 "identical" if not diff else f"DIFFERENT: {'; '.join(diff[:6])}{' ...' if len(diff) > 6 else ''}",
+                 "whole block kept" if self.kept_block is not None else "chunks alone", n, len(self.disk.computed),
+                 "" if why is None else f"; this build was short: {why}")
 
     def _short(self, info, keep, g, ks):
         """Why the build may not be kept (None: it may)."""
