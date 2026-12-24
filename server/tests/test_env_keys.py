@@ -38,6 +38,15 @@ OUTPUT_MODULES = (
 
 # BNGE_* reads of those modules that change no output, and why.
 NO_OUTPUT = {
+    "BNGE_SPECS_KEEP_RULE": "fork experiment: the road specs kept on their layer, the same specs",
+    "BNGE_SPECS_LOG": "fork experiment: a log line on the road specs made",
+    "BNGE_SPECS_KEEP_SHORT": "fork experiment: the road specs kept with their fault replayed, the same specs",
+    "BNGE_RAIL_LIMIT_VEC": "fork experiment: the height limits measured in one call, the same distances",
+    "BNGE_RAIL_NODE_LOG": "fork experiment: a log line per rail node making",
+    "BNGE_PLAN_LIVE_WAIT_S": "fork experiment: how long another process's plan is waited for (scheduling)",
+    "BNGE_PLAN_THREADS": "fork experiment: cells planned at once (scheduling)",
+    "BNGE_LIDAR_PF_LOG": "fork experiment: a log of the lidar prefetch's faults",
+    "BNGE_SHARED_TABLES": "fork experiment: the runway table mapped from one file, the same rows and answers",
     "BNGE_FACTS_LOG": "a log line per cell's facts",
     "BNGE_NAV_STATS": "navgraph: log lines per AI road graph build",
     "BNGE_DEC_STATS": "tq557 D3 S10: the decision archive's counters as a log line (decisions, mapdata's decode "
@@ -187,6 +196,18 @@ KEYED, ROUTE = "keyed", "route-only"
 _PER_RUN = "pre-existing, tracked separately (per-run value set by earthd; tq293-envkey-pernrun-names)"
 _KEPT = "keyed as in 1.11.0 (Codex r294b-livelate P1: output or accepted-answer identity not shown unchanged)"
 ENV_INVENTORY = {
+    "BNGE_SPECS_KEEP_RULE": (ROUTE, "fork experiment: the road specs kept on their layer, the same specs"),
+    "BNGE_SPECS_LOG": (ROUTE, "fork experiment: a log line on the road specs made"),
+    "BNGE_SPECS_KEEP_SHORT": (KEYED, "fork experiment: the road specs kept with their fault replayed, the same specs"),
+    "BNGE_RAIL_LIMIT_VEC": (KEYED, "fork experiment: the height limits measured in one call, the same distances"),
+    "BNGE_RAIL_NODE_LOG": (KEYED, "fork experiment: a log line per rail node making"),
+    "BNGE_PLAN_LIVE_WAIT_S": (KEYED, "fork experiment: how long another process's plan is waited for (scheduling)"),
+    "BNGE_PLAN_THREADS": (KEYED, "fork experiment: cells planned at once (scheduling)"),
+    "BNGE_LIDAR_PF_LOG": (KEYED, "fork experiment: a log of the lidar prefetch's faults"),
+    "BNGE_RUNWAY_DTD_MEMO": (ROUTE, "fork experiment: the runway smoother's matrix made once per shape, the same bits"),
+    "BNGE_RUNWAY_DTD_BAND": (ROUTE, "fork experiment: the runway smoother's matrix from its diagonals, the same bits"),
+    "BNGE_LATE_EARLY": (KEYED, "fork experiment: when the late pool runs (scheduling)"),
+    "BNGE_DEBUG_LOGGERS": (KEYED, "fork experiment: which loggers write debug lines"),
     # --- route-only: the fork's diagnostics ---
     "BNGE_BLOCK_VERIFY": (ROUTE, "blockcache: kept blocks built again and compared, log lines"),
     "BNGE_NAV_STATS": (ROUTE, "navgraph: each AI road graph build's trigger and CPU, log lines"),
@@ -429,7 +450,8 @@ IGNORED_UNREAD = {
 # Route-only on this branch, keyed in 1.11.0 (a user who set one by hand gets new keys once). The server start sets
 # only these: BNGE_XPROC_LOCAL and BNGE_XPROC_ROOT for its own workers (above), and BNGE_DEM_LEDGER_KEY in a tokened
 # session, whose keys are the start's own anyway; none of the others.
-NEW_ROUTE = frozenset({"BNGE_SHARED_TABLES", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
+NEW_ROUTE = frozenset({"BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
+                       "BNGE_SHARED_TABLES", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.
