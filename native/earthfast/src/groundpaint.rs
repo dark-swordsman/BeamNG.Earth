@@ -107,7 +107,20 @@ pub fn photo_ghosts<'py>(py: Python<'py>, rgb: numpy::PyReadonlyArray3<'py, u8>,
         let mut owner = Array2::<i64>::from_elem((h, w), -1);
         let mut dist = Array2::<f64>::from_elem((h, w), f64::INFINITY);
         let mut seg_d = Array2::<f64>::from_elem((h, w), f64::INFINITY);
-        let mut nrm = Array3::<f64>::zeros((h, w, 2));
+        // (quick: the nearest segment itself, its normal worked out for the few pixels moved: a quarter of the memory)
+        let quick = crate::fastk::on(crate::fastk::PHOTO);
+        let mut nrm = Array3::<f64>::zeros(if quick { (0, 0, 2) } else { (h, w, 2) });
+        let mut nearest = if quick { vec![u32::MAX; h * w] } else { Vec::new() };
+        let normal = |k: usize, r: usize, c: usize| {
+            let [c0, r0, c1, r1] = seg(k);
+            let (dc, dr) = (c1 - c0, r1 - r0);
+            let l2 = dc * dc + dr * dr;
+            let (pc, pr) = (c as f64 + 0.5 - c0, r as f64 + 0.5 - r0);
+            let t = if l2 > 1e-12 { ((pc * dc + pr * dr) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            let (ec, er) = (pc - t * dc, pr - t * dr);
+            let n = (ec * ec + er * er).sqrt().max(1e-9);
+            (ec / n, er / n)
+        };
         let t2 = tol * tol;
         for k in 0..segs.shape()[0] {
             let id = road[k] as usize;
@@ -127,6 +140,10 @@ pub fn photo_ghosts<'py>(py: Python<'py>, rgb: numpy::PyReadonlyArray3<'py, u8>,
                 if d2 <= t2 { band[[r, c]] = 2; }
                 if d2s < seg_d[[r, c]] {
                     seg_d[[r, c]] = d2s;
+                    if quick {
+                        nearest[r * w + c] = k as u32;
+                        return;
+                    }
                     let (pc, pr) = (c as f64 + 0.5 - c0, r as f64 + 0.5 - r0);
                     let t = if l2 > 1e-12 { ((pc * dc + pr * dr) / l2).clamp(0.0, 1.0) } else { 0.0 };
                     let (ec, er) = (pc - t * dc, pr - t * dr);
@@ -160,7 +177,13 @@ pub fn photo_ghosts<'py>(py: Python<'py>, rgb: numpy::PyReadonlyArray3<'py, u8>,
         for r in 0..h {
             for c in 0..w {
                 if band[[r, c]] != 2 { continue; }
-                let (nc, nr) = (nrm[[r, c, 0]], nrm[[r, c, 1]]);
+                let (nc, nr) = if !quick {
+                    (nrm[[r, c, 0]], nrm[[r, c, 1]])
+                } else if nearest[r * w + c] == u32::MAX {
+                    (0.0, 0.0)
+                } else {
+                    normal(nearest[r * w + c] as usize, r, c)
+                };
                 let (pc, pr) = (c as f64 + 0.5, r as f64 + 0.5);
                 // the pavement's outer end along the normal (the first pixel off it), then the mirror beyond
                 let mut t = 1.0;

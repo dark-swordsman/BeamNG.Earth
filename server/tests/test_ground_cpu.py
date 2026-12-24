@@ -10,9 +10,13 @@ from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bc7  # noqa: E402
+import buildings  # noqa: E402
 import fast  # noqa: E402
 import genground  # noqa: E402
+import geodesy  # noqa: E402
 import heightmap  # noqa: E402
+import mapgeom  # noqa: E402
 import maprasters  # noqa: E402
 import paintlist  # noqa: E402
 import railprofile  # noqa: E402
@@ -411,6 +415,19 @@ class FastKernelTest(unittest.TestCase):
                 for px in (2 * n, n + 7, n // 2 + 1, 3 * n):
                     self.same(lambda: (EF.photo_resize(rgb, px),), 4)
 
+    def test_road_ghosts(self):
+        rng = np.random.default_rng(16)
+        for case in range(12):
+            n, k = 90, int(rng.integers(1, 12))
+            segs = rng.uniform(-10, 100, (k, 4))
+            if case % 2:
+                segs = np.round(segs)
+            segs[0, 2:] = segs[0, :2]
+            img = np.where(rng.random((n, n, 1)) < 0.5, 90, rng.integers(80, 160, (n, n, 3))).astype(np.uint8)
+            args = (img, segs, rng.uniform(0, 5, k), rng.uniform(0, 8, k), rng.integers(0, 4, k), 4, 25.0)
+            with self.subTest(case=case):
+                self.same(lambda: EF.photo_ghosts(*args), 4)
+
     def test_tone_paint(self):
         """The square's roads in the photo's tone (paintpar.rs), with kinds over one another, gaps and an empty side."""
         rng = np.random.default_rng(12)
@@ -497,6 +514,71 @@ class FastPngTest(unittest.TestCase):
                             pics.append((n, im.mode, np.array(im).tobytes(), im.size))
                     files.append(pics)
             self.assertEqual(files[0], files[1])
+
+
+class FadedTextureTest(unittest.TestCase):
+    def test_same_file(self):
+        rng = np.random.default_rng(14)
+        for n in (1, 2, 16, 128):
+            for t in (0.1, 0.5, 0.7, 1.5, 4.0):
+                img = rng.integers(0, 256, (n, n, 4)).astype(np.uint8)
+                can = rng.integers(0, 256, (n, n, 3)).astype(np.uint8)
+                got = []
+                for on in (False, True):
+                    with unittest.mock.patch.object(fast, "FAST_PHOTO", on), \
+                            unittest.mock.patch.object(bc7, "_encode_gpu", lambda chain: None):
+                        got.append(bc7.dds(img, (can, t)))
+                self.assertEqual(got[0], got[1], (n, t))
+
+
+class LotsAtOnceTest(unittest.TestCase):
+    """The parking lots' and buildings' rings with BNGE_LOTS_AT_ONCE and without, a layer asked twice."""
+    def layer(self, rng, n, **attrs):
+        """n polygons (some with a hole, some without a ring at all, ids that repeat) round FRAME's middle."""
+        ll, part, ring, coord = [], [0], [0], [0]
+        for i in range(n):
+            c = rng.uniform(-150, 150, 2)
+            for _ in range(int(rng.integers(0, 3)) if i % 7 == 0 else 1):       # (parts)
+                for r in (12.0, 3.0)[: 1 + i % 2]:                              # (rings)
+                    a = np.linspace(0, 2 * np.pi, int(rng.integers(3, 9)))
+                    la, lo, _ = FRAME.enu_to_geodetic(c[0] + r * np.cos(a), c[1] + r * np.sin(a), 0.0)
+                    ll.extend(zip(np.asarray(lo).tolist(), np.asarray(la).tolist()))
+                    coord.append(len(ll))
+                ring.append(len(coord) - 1)
+            part.append(len(ring) - 1)
+        return mapgeom.Features(layer="x", ids=np.array([f"b{i // 2 * 2 if i % 5 else i}" for i in range(n)]),
+                                kind=np.full(n, 3, np.uint8), part_off=np.array(part, np.int64),
+                                ring_off=np.array(ring, np.int64), coord_off=np.array(coord, np.int64),
+                                lonlat=np.array(ll, np.float64), attrs={k: np.array(v) for k, v in attrs.items()},
+                                rules={})
+
+    def test_same_masks(self):
+        rng = np.random.default_rng(15)
+        for n in (1, 6, 40):
+            f = self.layer(rng, n, **{"class": (["parking", "parking", "playground"] * n)[:n],
+                                          "surface": (["", "asphalt", "gravel", "dirt"] * n)[:n]})
+            for x0, y0, size, px in ((-100.0, -100.0, 200.0, 128), (0.0, 0.0, 50.0, 64), (5000.0, 0.0, 50.0, 64),
+                                     (-100.0, -100.0, 200.0, 128)):
+                got = []
+                for on in (False, True):
+                    with unittest.mock.patch.object(surface, "LOTS_AT_ONCE", on), \
+                            unittest.mock.patch.object(buildings, "PHOTO_RINGS_KEPT", on):
+                        got.append((surface.lots_mask(FRAME, x0, y0, size, px, [f, None, f]),
+                                    surface.lot_pads([f]), buildings._photo_candidates(f, FRAME, x0, y0, size)))
+                (m0, p0, c0), (m1, p1, c1) = got
+                self.assertEqual(m0 is None, m1 is None)
+                if m0 is not None:
+                    np.testing.assert_array_equal(m0, m1)
+                self.assertEqual([(a.tobytes(), b.tobytes()) for a, b in p0], [(a.tobytes(), b.tobytes()) for a, b in p1])
+                for a, b in zip(c0, c1):
+                    np.testing.assert_array_equal(a, b)
+        other = geodesy.EnuFrame(FRAME.lat0 + 0.01, FRAME.lon0)       # (another frame: not the first one's boxes)
+        with unittest.mock.patch.object(buildings, "PHOTO_RINGS_KEPT", True):
+            kept = buildings._photo_candidates(f, other, -100.0, -1200.0, 200.0)
+        with unittest.mock.patch.object(buildings, "PHOTO_RINGS_KEPT", False):
+            for a, b in zip(kept, buildings._photo_candidates(f, other, -100.0, -1200.0, 200.0)):
+                np.testing.assert_array_equal(a, b)
+        self.assertTrue(len(kept[0]))
 
 
 if __name__ == "__main__":

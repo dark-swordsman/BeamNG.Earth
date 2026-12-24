@@ -65,6 +65,7 @@ NO_OUTPUT = {
     "BNGE_GROUND_LAYER_MEMO": "fork experiment: the generated ground's polygons' and lines' decisions kept on each map layer",
     "BNGE_FAST_KERNELS": "fork experiment: the kernels' faster forms, the same bytes",
     "BNGE_FAST_PNG": "fork experiment: a block's PNGs through a quicker encoder, the same pixels",
+    "BNGE_LOTS_AT_ONCE": "fork experiment: a layer's parking lots and photo rings worked out once",
     "BNGE_ROADS_AHEAD": "fork experiment: the order of the road processes' jobs, the same jobs",
     "BNGE_NAV_STATS": "navgraph: log lines per AI road graph build",
     "BNGE_DEC_STATS": "tq557 D3 S10: the decision archive's counters as a log line (decisions, mapdata's decode "
@@ -249,6 +250,7 @@ ENV_INVENTORY = {
     "BNGE_GROUND_LAYER_MEMO": (ROUTE, "the generated ground's polygons' and lines' decisions kept on each map layer"),
     "BNGE_FAST_KERNELS": (ROUTE, "the kernels' faster forms, the same bytes"),
     "BNGE_FAST_PNG": (ROUTE, "a block's PNGs through a quicker encoder, the same pixels"),
+    "BNGE_LOTS_AT_ONCE": (ROUTE, "a layer's parking lots and photo rings worked out once"),
     "BNGE_ROADS_AHEAD": (ROUTE, "earthd: the AI road graph and signs jobs after the waiting road tiles (order only)"),
     "BNGE_NAV_STATS": (ROUTE, "navgraph: each AI road graph build's trigger and CPU, log lines"),
     "BNGE_PIN_HOLD_DAYS": (ROUTE, "pagesdata: when a newer weekly build is taken, never what a build gives (in the keys)"),
@@ -511,7 +513,7 @@ NEW_ROUTE = frozenset({"BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BN
                        "BNGE_LAYOUT", "BNGE_WATCH_LATE",
                        "BNGE_MMAP_KB", "BNGE_TRIM_S", "BNGE_TRIM_JOB_S", "BNGE_SHED_MORE",
                        "BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
-                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_PIN_HOLD_DAYS", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_RAIL_BRIDGE_MEMO", "BNGE_RAIL_SHORT_JOB", "BNGE_VEG_ONCE", "BNGE_ZONES_NEAR", "BNGE_GROUND_LAYER_MEMO", "BNGE_FAST_KERNELS", "BNGE_FAST_PNG", "BNGE_ROADS_AHEAD", "BNGE_JOB_CAPTURE", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
+                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_PIN_HOLD_DAYS", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_RAIL_BRIDGE_MEMO", "BNGE_RAIL_SHORT_JOB", "BNGE_VEG_ONCE", "BNGE_ZONES_NEAR", "BNGE_GROUND_LAYER_MEMO", "BNGE_FAST_KERNELS", "BNGE_FAST_PNG", "BNGE_LOTS_AT_ONCE", "BNGE_ROADS_AHEAD", "BNGE_JOB_CAPTURE", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.

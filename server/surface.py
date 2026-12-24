@@ -1322,6 +1322,16 @@ def _pads_photo_px(frame, x0, y0, size, w, h, pads):
     """The pads as (cols, rows) rings in a w x h photo over [x0, x0 + size]² of frame (row 0 north): those that reach
     into it."""
     out = []
+    if LOTS_AT_ONCE and len(pads) > 1:      # (every ring's points converted and tested in one go: the same numbers)
+        at = np.r_[0, np.cumsum([len(la) for la, _lo in pads])]
+        if np.all(np.diff(at) > 0):
+            la, lo = (np.concatenate([np.asarray(p[q], np.float64) for p in pads]) for q in (0, 1))
+            e, n, _ = frame.geodetic_to_enu(la, lo, np.zeros(len(la)))
+            c = (np.asarray(e, np.float64) - x0) * (w / size)
+            r = (y0 + size - np.asarray(n, np.float64)) * (h / size)
+            off = (np.maximum.reduceat(c, at[:-1]) < 0) | (np.minimum.reduceat(c, at[:-1]) > w) \
+                | (np.maximum.reduceat(r, at[:-1]) < 0) | (np.minimum.reduceat(r, at[:-1]) > h)
+            return [(c[at[i]:at[i + 1]].copy(), r[at[i]:at[i + 1]].copy()) for i in np.flatnonzero(~off)]
     for la, lo in pads:
         e, n, _ = frame.geodetic_to_enu(np.asarray(la), np.asarray(lo), np.zeros(len(la)))
         c = (np.asarray(e, np.float64) - x0) * (w / size)
@@ -1397,8 +1407,30 @@ def pads_mask(frame, x0, y0, size, px, pads):
     return None if a is None else np.round(a * 255.0).astype(np.uint8)
 
 
+# (fork experiment BNGE_LOTS_AT_ONCE: a map layer's parking lots found once, and all pads' rings put into the photo in one
+# conversion: the same rings)
+LOTS_AT_ONCE = os.environ.get("BNGE_LOTS_AT_ONCE", "0") == "1"
+
+
 def lot_pads(feats_list):
     """Parking-lot outer rings as (lat, lon) pads for the photo painters (class parking, not grass or gravel)."""
+    if LOTS_AT_ONCE:        # (a layer's lots found once, kept with it: decoded layers are never changed)
+        out = []
+        for feats in feats_list:
+            if feats is None or len(feats) == 0:
+                continue
+            kept = getattr(feats, "__dict__", {}).get("_lot_pads")
+            if kept is None:
+                kept = _lot_rings([feats])
+                if hasattr(feats, "__dict__"):
+                    feats.__dict__["_lot_pads"] = kept
+            out.extend(kept)
+        return out
+    return _lot_rings(feats_list)
+
+
+def _lot_rings(feats_list):
+    """lot_pads, made afresh."""
     pads = []
     for feats in feats_list:
         if feats is None or len(feats) == 0:
