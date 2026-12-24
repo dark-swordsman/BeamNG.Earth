@@ -571,6 +571,82 @@ pub fn on() -> bool {
         .is_ok_and(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "on" | "true" | "yes")))
 }
 
+/// The length of a polyline's first two columns: numpy's pairwise sum of its segments' dnp.hypot.
+#[pyfunction]
+pub fn bnge_path_len(line: PyReadonlyArray2<'_, f64>) -> PyResult<f64> {
+    let a = line.as_array();
+    if a.ncols() < 2 {
+        return Err(pyo3::exceptions::PyValueError::new_err("bnge_path_len: a line (k, >= 2)"));
+    }
+    let d: Vec<f64> =
+        (1..a.nrows()).map(|i| (a[[i, 0]] - a[[i - 1, 0]]).dhypot(a[[i, 1]] - a[[i - 1, 1]])).collect();
+    Ok(crate::junctionsnap::np_sum(&d))
+}
+
+/// (n, 4): each line's min x, min y, max x, max y over its first two columns (NaN carried on, as numpy's min / max).
+#[pyfunction]
+pub fn bnge_line_boxes<'py>(py: Python<'py>, lines: Vec<PyReadonlyArray2<'py, f64>>)
+                            -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let mut out = Vec::with_capacity(lines.len() * 4);
+    for l in &lines {
+        let a = l.as_array();
+        if a.ncols() < 2 || a.nrows() == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err("bnge_line_boxes: lines (k >= 1, >= 2)"));
+        }
+        let mut b = [a[[0, 0]], a[[0, 1]], a[[0, 0]], a[[0, 1]]];
+        for r in a.rows() {
+            b = [np_min(b[0], r[0]), np_min(b[1], r[1]), np_max(b[2], r[0]), np_max(b[3], r[1])];
+        }
+        out.extend(b);
+    }
+    out.into_pyarray(py).reshape([lines.len(), 4])
+}
+
+/// Per span i of ends (n, 4: its first x, y, its last x, y): is another span's end within near m (dnp.hypot) of one of
+/// its ends; skip: the spans that are not asked for others whose own skip is false (_lower_underpasses' stubs).
+#[pyfunction]
+pub fn bnge_ends_joined(ends: PyReadonlyArray2<'_, f64>, skip: Vec<bool>, near: f64) -> PyResult<Vec<bool>> {
+    let e = ends.as_array();
+    let n = e.nrows();
+    if e.ncols() != 4 || skip.len() != n {
+        return Err(pyo3::exceptions::PyValueError::new_err("bnge_ends_joined: ends (n, 4), skip (n,)"));
+    }
+    let far = near * 1.001;     // (past it on one axis: past near whatever the rounding)
+    let meets = |i: usize, j: usize| {
+        [(0, 0), (0, 2), (2, 0), (2, 2)].iter().any(|&(a, b)| {
+            let (dx, dy) = (e[[j, a]] - e[[i, b]], e[[j, a + 1]] - e[[i, b + 1]]);
+            !(dx.abs() > far || dy.abs() > far) && dx.dhypot(dy) < near
+        })
+    };
+    Ok((0..n).map(|i| (0..n).any(|j| j != i && !(skip[j] && !skip[i]) && meets(i, j))).collect())
+}
+
+/// railstationmesh._clip_half's walk: the part of the polygon (k, 2) where v (k,), its corners' heights over the cut, is
+/// 0 or more (Sutherland-Hodgman).
+#[pyfunction]
+pub fn bnge_clip_half<'py>(py: Python<'py>, poly: PyReadonlyArray2<'py, f64>, v: PyReadonlyArray1<'py, f64>)
+                           -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (p, v) = (poly.as_array(), v.as_array());
+    let n = p.nrows();
+    if p.ncols() != 2 || v.len() != n {
+        return Err(pyo3::exceptions::PyValueError::new_err("bnge_clip_half: poly (k, 2), v (k,)"));
+    }
+    let mut out = Vec::with_capacity(2 * n + 8);
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (va, vb) = (v[i], v[j]);
+        if va >= 0.0 {
+            out.extend([p[[i, 0]], p[[i, 1]]]);
+        }
+        if (va >= 0.0) != (vb >= 0.0) {
+            let t = va / (va - vb);
+            out.extend([p[[i, 0]] + (p[[j, 0]] - p[[i, 0]]) * t, p[[i, 1]] + (p[[j, 1]] - p[[i, 1]]) * t]);
+        }
+    }
+    let k = out.len() / 2;
+    out.into_pyarray(py).reshape([k, 2])
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bnge_curve_try, m)?)?;
     m.add_function(wrap_pyfunction!(bnge_seg_dist, m)?)?;
@@ -584,5 +660,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bnge_nearest_seg, m)?)?;
     m.add_function(wrap_pyfunction!(bnge_interp_rows, m)?)?;
     m.add_function(wrap_pyfunction!(bnge_centroid, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_path_len, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_line_boxes, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_ends_joined, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_clip_half, m)?)?;
     Ok(())
 }

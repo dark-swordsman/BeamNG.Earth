@@ -278,6 +278,69 @@ class Same(unittest.TestCase):
             means += fast._ef.ring_centroid(p) is None
         self.assertGreater(means, 300)
 
+    def test_lengths_and_boxes(self):
+        rng = np.random.default_rng(21)
+        lines = []
+        for turn in range(1500):
+            p = self.lines(rng, int(rng.choice([1, 2, 3, 7, 8, 9, 10, 40, 129, 130, 400])), 2 + turn % 2)
+            if turn % 40 == 0:
+                p = p * -0.0
+            if turn % 55 == 0:
+                p[int(rng.integers(len(p))), int(rng.integers(2))] = np.nan
+            if turn % 9 == 0:
+                p = p[::-1]
+            lines.append(p)
+            a, b = both(lambda: nativemaths.path_len(p))
+            self.assertEqual(bits(a), bits(b), (turn, len(p)))
+        for some in (lines, lines[:1], []):
+            a, b = both(lambda: nativemaths.line_boxes(some))
+            self.assertEqual((a.shape, bits(a + 0.0)), (b.shape, bits(b + 0.0)))
+        a, b = both(lambda: nativemaths.path_len(np.array([[0, 0], [3, 4]])))       # (not float64: numpy's)
+        self.assertEqual((a, b), (5.0, 5.0))
+
+    def test_spans_joined_end_to_end(self):
+        import dnp
+        rng, near = np.random.default_rng(23), 0.75
+        hits = 0
+        for turn in range(60):
+            n = int(rng.integers(1, 60))
+            ue = rng.uniform(0, 40, (n, 2, 2))
+            for k in range(1, n):
+                if rng.random() < .4:       # (ends at a joint, exactly near m off it, a hair either side)
+                    off = float(rng.choice([0.0, near, np.nextafter(near, 0), np.nextafter(near, 1), 0.53]))
+                    ue[k, int(rng.integers(2))] = ue[int(rng.integers(k)), int(rng.integers(2))] + \
+                        (off, 0.0 if rng.random() < .5 else off)
+            stub = rng.random(n) < .25
+            if turn % 10 == 0:
+                ue[0, 0, 0] = np.nan
+            want = []
+            for i in range(n):              # (_lower_underpasses' own)
+                d = dnp.hypot(ue[:, :, None, 0] - ue[i, None, None, :, 0], ue[:, :, None, 1] - ue[i, None, None, :, 1])
+                d[i] = np.inf
+                if not stub[i]:
+                    d[stub] = np.inf
+                want.append(bool((d < near).any()))
+            self.assertEqual(nativemaths.ends_joined(ue, stub, near), want)
+            hits += sum(want)
+        self.assertGreater(hits, 300)
+
+    def test_a_platform_cut_in_bands(self):
+        import railstationmesh
+        rng = np.random.default_rng(25)
+        for turn in range(400):
+            n = int(rng.integers(3, 30))
+            t = np.sort(rng.uniform(0, 2 * np.pi, n))
+            ring = np.stack([np.cos(t) * rng.uniform(4, 90), np.sin(t) * rng.uniform(2, 9)], 1)
+            if turn % 3 == 0:
+                ring = np.round(ring)       # (corners on the cuts)
+            u = np.array([1.0, 0.0]) if turn % 2 else np.array([0.6, 0.8])
+            for c in (0.0, 2.0, float(ring[0] @ u), 1e4, -1e4):
+                for ge in (True, False):
+                    a, b = both(lambda: railstationmesh._clip_half(ring, u, c, ge))
+                    self.assertEqual((a.shape, bits(a)), (b.shape, bits(b)), (turn, c, ge))
+            a, b = both(lambda: railstationmesh.bands(ring))
+            self.assertEqual([bits(x) for x in a], [bits(x) for x in b])
+
     def test_grading_few_points_of_many_plans(self):
         """The heights of the points alone, in tens and all at once under many roads: with the switch read (once a
         process) on and off."""

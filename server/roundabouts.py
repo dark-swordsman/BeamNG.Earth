@@ -15,6 +15,7 @@ import types
 
 import numpy as np
 import dnp
+import nativemaths
 
 APRON_MIN_INNER_M = 4.2  # an island whose inner radius (ring edge) is smaller keeps the single curb band
 APRON_MAX_INNER_M = 24.0  # a larger island (a big roundabout, ~60 m across) has no apron: a plain curb
@@ -175,7 +176,7 @@ def outer_curbs(found, roads_list, offset, densify):
         runs.append((np.array(cur), first, len(line) - 1))
     out = []
     for r, i0, i1 in runs:
-        if float(dnp.hypot(*np.diff(r, axis=0).T).sum()) < OUTER_MIN_RUN_M:
+        if nativemaths.path_len(r) < OUTER_MIN_RUN_M:
             continue
         if blocked.any():
             ahead, behind = who[(i1 + 1) % len(line)], who[(i0 - 1) % len(line)]

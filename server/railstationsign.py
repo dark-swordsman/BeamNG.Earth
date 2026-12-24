@@ -20,6 +20,7 @@ import busstationsign as bsg
 import dirsigns
 import fast
 import dnp
+import nativemaths
 import imagery
 import railstationmesh as rm
 import railstations as rs
@@ -64,7 +65,7 @@ def _runs_of(pl):
         if len(run) < 3:
             continue
         pts = pl.ring[run]
-        out.append((pts, float(dnp.hypot(*np.diff(pts, axis=0).T).sum())))
+        out.append((pts, nativemaths.path_len(pts)))
     return sorted(out, key=lambda r: -r[1])
 
 

@@ -183,6 +183,8 @@ _ENV_IGNORED = frozenset({
     "BNGE_PROPS_NEAR",    # (tagrows.near: a road tile lays out its props from the map features near it, the same props)
     "BNGE_SIGNAL_SPOTS",    # (furniture.SPOTS_ON: junction signal spots with less repeated work, the same spots)
     "BNGE_BOARD_EDGES",    # (travelboards: state line edges cut to the cell once, a path arc kept, the same boards)
+    "BNGE_END_PAIRS",    # (grading: a bridge's lifts made once for both its ends, the same lifts)
+    "BNGE_LIMIT_BOXES",    # (roads: a crossing asks the height limits near it only, the same limit)
     "BNGE_ROADS_AHEAD",     # (earthd: when the AI road graph and the signs start, never what they make)
     "BNGE_PIN_HOLD_DAYS",   # (pagesdata: when a newer weekly build is taken; the builds a run uses are in the keys)
     "BNGE_KEY_WHY",         # (keywhy.py: a log line and a note of its own beside the caches)

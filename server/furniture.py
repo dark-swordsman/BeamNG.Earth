@@ -274,7 +274,7 @@ def _arms(roads):
     for fid, spec, pts, _ in roads:
         if len(pts) < 2:
             continue
-        length = float(np.sum(dnp.hypot(*np.diff(pts[:, :2], axis=0).T)))
+        length = nativemaths.path_len(pts)
         for p, q, start in ((pts[0], pts[1], True), (pts[-1], pts[-2], False)):
             d = q[:2] - p[:2]
             L = float(dnp.hypot(*d))

@@ -13,6 +13,7 @@ import math
 
 import numpy as np
 import dnp
+import nativemaths
 
 import busstationmesh as bm
 import busstations as bs
@@ -201,6 +202,8 @@ def _clip_half(poly, u, c, keep_ge):
     v = dnp.matmul(poly, u) - c
     if not keep_ge:
         v = -v
+    if nativemaths.ON and nativemaths.f64_2d(poly) and poly.shape[1] == 2 and v.dtype == np.float64:
+        return nativemaths.clip_half(poly, v)
     for i in range(n):
         a, b = poly[i], poly[(i + 1) % n]
         va, vb = v[i], v[(i + 1) % n]
@@ -365,7 +368,7 @@ def _ramps(mesh, frame, elev, ref, pl, height):
     fb = lambda xy: bm.ground(frame, elev, xy) + RAIL_TOP_M
     for run in _runs(pl.snapped, pl.ring, pl.tidx):
         pts = pl.ring[run]
-        if len(pts) < 3 or float(dnp.hypot(*np.diff(pts, axis=0).T).sum()) < RAMP_MIN_RUN_M:
+        if len(pts) < 3 or nativemaths.path_len(pts) < RAMP_MIN_RUN_M:
             continue
         for end, away in ((0, -1.0), (-1, 1.0)):
             a, b = (pts[0], pts[1]) if end == 0 else (pts[-1], pts[-2])

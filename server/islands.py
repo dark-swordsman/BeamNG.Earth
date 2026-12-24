@@ -15,6 +15,7 @@ import numpy as np
 
 import fast
 import dnp
+import nativemaths
 
 JOIN_M = 1.5            # road ends this close are one graph node
 MAX_EDGES = 10          # roads in a loop (a ring split at every entry; matches RING_MAX_EDGES)
@@ -41,7 +42,7 @@ def _inside(xy, p):
 
 
 def _length(pts):
-    return float(np.sum(dnp.hypot(*np.diff(pts[:, :2], axis=0).T)))
+    return nativemaths.path_len(pts)
 
 
 def _offset(pts, d):

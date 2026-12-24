@@ -12,6 +12,7 @@ import math
 import numpy as np
 import dmath
 import dnp
+import nativemaths
 
 import busfurniture as bf
 import busstations as bs
@@ -61,7 +62,7 @@ def _length(pl):
     best = 0.0
     for run in rm._runs(pl.snapped, pl.ring, pl.tidx):
         pts = pl.ring[run]
-        best = max(best, float(dnp.hypot(*np.diff(pts, axis=0).T).sum()))
+        best = max(best, nativemaths.path_len(pts))
     return best if best > 0.0 else float(np.ptp(pl.ring, axis=0).max())
 
 

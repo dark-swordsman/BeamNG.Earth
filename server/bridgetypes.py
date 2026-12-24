@@ -251,7 +251,7 @@ def matches(frame, lines):
         return []
     db = _load()
     e, n, _ = frame.geodetic_to_enu(db["lat"][idx].astype(np.float64), db["lon"][idx].astype(np.float64), 0.0)
-    longest = max(float(dnp.hypot(*np.diff(ln, axis=0).T).sum()) for ln in lines)
+    longest = max(nativemaths.path_len(ln) for ln in lines)
     out = []
     for i, q in zip(idx, np.c_[e, n]):
         d = min(_seg_dist(q, ln) for ln in lines)
@@ -439,7 +439,7 @@ def chain_structures(frame, parts, wet_fn=None, infra=()):
     if len(nbi_near(float(la[0]), float(lo[0]), COVER_M)[0]):
         return []                           # inside the inventory: no notable record, a plain deck
     longest = _longest_wet(parts, wet_fn)
-    total = sum(float(dnp.hypot(*np.diff(ln, axis=0).T).sum()) for ln in lines)
+    total = sum(nativemaths.path_len(ln) for ln in lines)
     if longest >= WET_SPAN_M and total <= max(NETWORK_M, NETWORK_SHARE * longest):
         return [{"type": NBI_THROUGH_TRUSS, "span": float(min(longest, 250.0)), "length": 0.0, "width": 0.0,
                  "src": "size", "paint": chain_paint}]

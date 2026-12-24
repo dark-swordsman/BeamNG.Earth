@@ -13,7 +13,8 @@ import fast
 
 WANTED = os.environ.get("BNGE_NATIVE_MATHS", "").strip().lower() in ("1", "on", "true", "yes")
 NAMES = ("bnge_curve_try", "bnge_seg_dist", "bnge_point_line", "bnge_crossings", "bnge_over_tunnels",
-         "bnge_deck_beside", "bnge_arc", "bnge_simplify", "bnge_rdp", "bnge_nearest_seg", "bnge_interp_rows", "bnge_centroid")
+         "bnge_deck_beside", "bnge_arc", "bnge_simplify", "bnge_rdp", "bnge_nearest_seg", "bnge_interp_rows", "bnge_centroid",
+         "bnge_path_len", "bnge_line_boxes", "bnge_ends_joined", "bnge_clip_half")
 HAVE = all(callable(getattr(fast._ef, n, None)) for n in NAMES) and not isinstance(fast._ef, getattr(fast, "_Missing", ()))
 ON = WANTED and HAVE
 if WANTED and not HAVE:
@@ -97,3 +98,30 @@ def deck_beside(lines, widths, step, touch):
     got = fast._ef.bnge_deck_beside([np.asarray(ln, np.float64) for ln in lines], np.asarray(widths, np.float64),
                                     float(step), float(touch))
     return [(int(a), int(b)) for a, b in got]
+
+
+def path_len(xy):
+    """float(dnp.hypot(*np.diff(xy[:, :2], axis=0).T).sum()): a polyline's length."""
+    if ON and f64_2d(xy):
+        return fast._ef.bnge_path_len(xy)
+    return float(dnp.hypot(*np.diff(np.asarray(xy)[:, :2], axis=0).T).sum())
+
+
+def line_boxes(lines):
+    """(n, 4): each line's min x, min y, max x, max y."""
+    if ON and all(map(f64_2d, lines)):
+        return fast._ef.bnge_line_boxes(list(lines))
+    f = np.float64
+    return np.array([(*np.asarray(ln, f)[:, :2].min(0), *np.asarray(ln, f)[:, :2].max(0)) for ln in lines],
+                    f).reshape(-1, 4)
+
+
+def ends_joined(ends, skip, near):
+    """Per span of ends (n, 2 ends, 2): does another span (one skipped for a skipped one alone) end within near m of one
+    of its ends."""
+    return fast._ef.bnge_ends_joined(_C(ends, np.float64).reshape(-1, 4), [bool(s) for s in skip], float(near))
+
+
+def clip_half(poly, v):
+    """railstationmesh._clip_half's part of poly (k, 2) where v is 0 or more."""
+    return fast._ef.bnge_clip_half(poly, v)

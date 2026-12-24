@@ -6997,7 +6997,7 @@ def _seg_dist(p, a, b):
 
 def _length(pts):
     """m along a polyline (k, >= 2). Pure."""
-    return float(np.sum(dnp.hypot(*np.diff(np.asarray(pts)[:, :2], axis=0).T)))
+    return nativemaths.path_len(pts)
 
 
 def _within_any(c, cuts, boxes):
@@ -7172,7 +7172,7 @@ def _runs_outside(d, inside, min_piece=MIN_PIECE_M):
                 start = k
         elif start is not None:
             run = d[start:k]
-            if len(run) >= 2 and float(np.sum(dnp.hypot(*np.diff(run[:, :2], axis=0).T))) >= min_piece:
+            if len(run) >= 2 and nativemaths.path_len(run) >= min_piece:
                 out.append(run)
             start = None
     return out
@@ -7371,7 +7371,7 @@ def _without_median_returns(walks):
             arc_b = np.asarray(walks[b]["corner"]["arc"], np.float64)[:, :2]
             if not _crossings([arc_a], [arc_b]):
                 continue
-            r = max(2.0 / math.pi * float(dnp.hypot(*np.diff(c, axis=0).T).sum()) for c in (arc_a, arc_b))
+            r = max(2.0 / math.pi * nativemaths.path_len(c) for c in (arc_a, arc_b))
             if r > float(dnp.hypot(*(pa - pb))) / 2 + MEDIAN_RETURN_OVER_M:
                 drop.update((a, b))
     return [wk for n, wk in enumerate(walks) if n not in drop] if drop else walks
@@ -8047,7 +8047,7 @@ def drives_on(run, run0, drives0):
     p = a + d * t[:, None]
     j = int(np.argmin(dnp.hypot(*(p - run[0, :2]).T)))
     s0 = float(np.r_[0.0, np.cumsum(L)][j] + t[j] * L[j])
-    length = float(np.sum(dnp.hypot(*np.diff(run[:, :2], axis=0).T)))
+    length = nativemaths.path_len(run)
     return [(float(x) - s0, float(y) - s0) for x, y in drives0
             if float(y) - s0 > -DRIVE_KEEP_M and float(x) - s0 < length + DRIVE_KEEP_M]
 
@@ -8693,11 +8693,35 @@ SIGN_MAX_M = 8.0
 LIMIT_NEAR_M = 4.0      # m: a limit's range holds where a road crosses under a deck when it passes this near
 
 
+# (BNGE_LIMIT_BOXES=1: a point asks only the height limits whose box it is near, not every limit of the cells round it:
+# downtown Chicago's few hundred, for each road under each bridge; off by default)
+LIMIT_BOXES_ON = os.environ.get("BNGE_LIMIT_BOXES", "") == "1"
+LIMIT_BOX_PAD_M = 1.0   # m past near: far more than the distances' rounding, so a box left out holds no limit in reach
+
+
+class Limits(list):
+    """Height limits [(xy (k, 2), m)] with their boxes, made at the first question."""
+
+    def boxes(self):
+        got = getattr(self, "_boxes", None)
+        if got is None:
+            got = self._boxes = nativemaths.line_boxes([xy if len(xy) else np.full((1, 2), np.nan) for xy, _h in self])
+        return got
+
+    def near(self, x0, y0, x1, y1, near=LIMIT_NEAR_M):
+        """The limits, in order, whose box comes within near m of the box asked (one without a finite box: always)."""
+        b, r = self.boxes(), near + LIMIT_BOX_PAD_M
+        away = (b[:, 0] > x1 + r) | (b[:, 1] > y1 + r) | (b[:, 2] < x0 - r) | (b[:, 3] < y0 - r)
+        return [self[i] for i in np.flatnonzero(~away).tolist()]
+
+
 def limit_at(limits, pt, near=LIMIT_NEAR_M):
     """m: the lowest height limit [(xy (k, 2) ENU, m)] holding at pt (a limit's polyline passing within near m), or
     None. Pure."""
     best = None
     x, y = float(pt[0]), float(pt[1])
+    if type(limits) is Limits:
+        limits = limits.near(x, y, x, y, near)
     for xy, h in limits:
         if len(xy) >= 2 and (best is None or h < best) and _seg_dist_min(xy[:, :2], (x, y)) <= near:
             best = h
@@ -8733,7 +8757,7 @@ def signed_road_clear(sign, depth=None):
 def geom_span(lines):
     """m: a bridge chain's main span from its geometry alone: its longest part, or (one longer than 1.5 PIER_SPAN_M)
     that part's pier spacing (pier_sites' PIER_SPAN_M grid). Pure."""
-    L = max((float(dnp.hypot(*np.diff(np.asarray(ln, np.float64)[:, :2], axis=0).T).sum())
+    L = max((nativemaths.path_len(np.asarray(ln, np.float64))
              for ln in lines if len(ln) >= 2), default=0.0)
     if L <= 1.5 * PIER_SPAN_M:
         return L
@@ -14143,7 +14167,7 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
 
     for members, line, width in rows:
         if len(line) >= 2:
-            ref = max(members, key=lambda n: (float(dnp.hypot(*np.diff(np.asarray(parts[n][2])[:, :2], axis=0).T).sum()), -n))
+            ref = max(members, key=lambda n: (nativemaths.path_len(parts[n][2]), -n))
             shared_job(members, ref, line, width, True)
     for i, j, mid, width in twins:
         if len(mid) >= 2:
@@ -14165,7 +14189,7 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
         jobs.append((fid, (pts[0, :2], pts[-1, :2]), lines, spec))
     joints = _floor_joints(parts) if UNDERWATER_BOX else {}
     for fid, ends, lines, spec in jobs:
-        length = max((float(dnp.hypot(*np.diff(np.asarray(ln)[:, :2], axis=0).T).sum()) for _, _, ln in lines
+        length = max((nativemaths.path_len(ln) for _, _, ln in lines
                       if len(ln) >= 2), default=0.0)
         for look, w, line in lines:
             guard = None
@@ -14739,7 +14763,7 @@ def deck_pads(decks, ground_roads, box, ground_fn, own=True, skip=()):
         z = np.asarray(z, np.float64)
         if len(xy) < 2 or not np.isfinite(z).all():
             continue
-        length = float(dnp.hypot(*np.diff(xy, axis=0).T).sum())
+        length = nativemaths.path_len(xy)
         for at in (0, -1):
             nd = join(xy[at])
             if nd == len(nodes):
@@ -16288,7 +16312,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         if ring_dir:
             apps = islands.ring_approaches(roads, ring_dir)
             short_apps = {fid for fid, sp, pts, _ in roads if fid in apps
-                          and float(np.sum(dnp.hypot(*np.diff(pts[:, :2], axis=0).T))) < islands.APPROACH_NO_WALK_M}
+                          and nativemaths.path_len(pts) < islands.APPROACH_NO_WALK_M}
             roads = [(fid,
                       (sp._replace(urban=False, median=None, oneway=True, dir=ring_dir[fid], street=None) if fid in ring_dir
                        else sp._replace(urban=False, median=None, street=None) if fid in short_apps

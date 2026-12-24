@@ -450,6 +450,9 @@ ENU_CACHE_MAX = 512         # cells' road parts in the anchor frame kept (Grader
 # 36.0 Boulder, but process CPU 19.1 -> 28.5, 102 -> 127, 44.5 -> 50.6, 26.8 -> 32.0 (lidar reads finished rather than
 # dropped at the wait's end); BNGE_ENU_AHEAD=on for an A/B (the Steam Deck's CPU first)
 ENU_AHEAD_ON = os.environ.get("BNGE_ENU_AHEAD", "off") == "on"
+# (BNGE_END_PAIRS=1: a bridge's lifts, which bridge_lifts makes for both its ends at once, kept for its other end's call:
+# _end_lift_raw_calc made them again there from the same lines; off by default)
+END_PAIRS_ON = os.environ.get("BNGE_END_PAIRS", "") == "1"
 ENU_AHEAD_THREADS = 6       # ... this many at once (each mostly waiting: its map data, its lidar's answer)
 APPROACH_CELL_M = 450.0     # m: a plan's end this far from a cell cannot raise what that cell's queries see
 # A ramp the lidar measured (its deck end's height, roadz) rises that high beside a road at grade on a steep side (the
@@ -1090,7 +1093,7 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
         k += m
         # (an even step, PROFILE_STEP or a little under, so the samples end on both ends: a short last step made the
         # smoothing lean at that end, and the parts of a road met 0.2 m apart on a 20 % grade)
-        length = float(dnp.hypot(*np.diff(line, axis=0).T).sum()) if m >= 2 else 0.0
+        length = nativemaths.path_len(line) if m >= 2 else 0.0
         step = length / max(1, math.ceil(length / PROFILE_STEP - 1e-9)) * (1.0 + 1e-9) if length > 0 else PROFILE_STEP
         xy, _ = resample(line, step)
         if len(xy) < 2:
@@ -3540,7 +3543,7 @@ class _Planner:
         """(the lon/lat part planned for _stronger_z, whose end is asked for: its last point?, the whole part?)"""
         xy, _sg, rid, ring, spec, fid = cand[:6]
         part = ring
-        if float(dnp.hypot(*np.diff(xy, axis=0).T).sum()) > LONG_PART_M:
+        if nativemaths.path_len(xy) > LONG_PART_M:
             end = xy[-1] if at_last else xy[0]
             m = CLIP_MARGIN_M
             runs = clip_polyline(xy, (end[0] - m, end[1] - m, end[0] + m, end[1] + m))
@@ -3629,7 +3632,7 @@ class _Planner:
             return [ring]
         e, n, _ = self.frame.geodetic_to_enu(ring[:, 1], ring[:, 0], 0.0)
         xy = np.stack([np.asarray(e, np.float64), np.asarray(n, np.float64)], axis=1)
-        if float(dnp.hypot(*np.diff(xy, axis=0).T).sum()) <= LONG_PART_M:
+        if nativemaths.path_len(xy) <= LONG_PART_M:
             return [ring]
         out = []
         for run in clip_polyline(xy, box):
@@ -4192,7 +4195,7 @@ class _Planner:
                         if len(ln) < 2:
                             continue
                         far = ln[-1] if dnp.hypot(*(ln[0] - b)) <= dnp.hypot(*(ln[-1] - b)) else ln[0]
-                        L = float(dnp.hypot(*np.diff(ln, axis=0).T).sum())
+                        L = nativemaths.path_len(ln)
                         if L > JUNCTION_STUB_M or dnp.hypot(*(far - e[:2])) > JUNCTION_ZONE_M:
                             continue
                         found.append((lift, L, far, b, got))
@@ -4251,7 +4254,7 @@ class _Planner:
         cla, clo = np.asarray(cla, f64), np.asarray(clo, f64)
         keys = sorted(set(mapcells.cells_for_bbox(float(cla.min()), float(clo.min()), float(cla.max()),
                                                   float(clo.max()))) | {key}, key=str)
-        bridges, ground, over, limits = [], {}, [], []
+        bridges, ground, over, limits = [], {}, [], roadsmod.Limits() if roadsmod.LIMIT_BOXES_ON else []
         for k in keys:
             c = self._cell_enu(k)
             limits += c.get("height_limits", ())
@@ -4300,18 +4303,25 @@ class _Planner:
             chained = {i for i, (b, _f, _r) in enumerate(uniq) if len(b) not in n0}
         spans, rail_span = [], []
         ue = np.array([[b[0, :2], b[-1, :2]] for b, _f, _r in uniq], f64)        # (n, 2 ends, 2)
-        stub = np.array([float(dnp.hypot(*np.diff(b[:, :2], axis=0).T).sum()) < UNDER_STUB_M for b, _f, _r in uniq])
+        stub = np.array([nativemaths.path_len(b) < UNDER_STUB_M for b, _f, _r in uniq])
         coarse = self._coarse(key)      # (there the railway rises over the road: railways.coarse_underpasses)
+        joined = nativemaths.ends_joined(ue, stub if UNDER_CHAIN_ON else [False] * len(uniq), 0.75) if nativemaths.ON \
+            else None
         for n, (b, fixed, rail) in enumerate(uniq):
             if rail and coarse:
                 continue
-            L = float(dnp.hypot(*np.diff(b, axis=0).T).sum())
+            L = nativemaths.path_len(b)
             # (a carriageway's deck, any length, joined or not: its height is its profile's, the roads under it dip
             # to clear it)
             cw_deck = CW_ON and not rail and self._cw_z_at(b, b[:1]) is not None
             max_l = UNDER_CHAIN_MAX_M if n in chained else UNDER_MAX_BRIDGE_M
             mc = RAIL_MIN_CROSS_M if rail and limits else APPROACH_MIN_CROSS_M     # (shorter: signed roads only)
             if L < 2 * mc or (L > max_l and not rail and not cw_deck):
+                continue
+            if joined is not None:
+                if rail or cw_deck or not joined[n]:
+                    spans.append((b, L, fixed, rail))
+                    rail_span.append(rail)
                 continue
             d = dnp.hypot(ue[:, :, None, 0] - ue[n, None, None, :, 0], ue[:, :, None, 1] - ue[n, None, None, :, 1])
             d[n] = np.inf                       # (another part's end within 0.75 m of either of its ends: joined)
@@ -4831,7 +4841,7 @@ class _Planner:
                         data[n]["lo"][j] = max(data[n]["lo"][j], zraw(c[2]) + clear)
                 if p_[2] and streets_n:
                     for c in roadsmod._crossings([p_[1]], [st[0] for st in streets_n]):
-                        L = float(dnp.hypot(*np.diff(p_[1], axis=0).T).sum())
+                        L = nativemaths.path_len(p_[1])
                         if c[1] < APPROACH_MIN_CROSS_M or c[1] > L - APPROACH_MIN_CROSS_M:
                             continue
                         q = np.asarray(c[2], f64)
@@ -4844,7 +4854,7 @@ class _Planner:
                 if not p_[2] and nonfam and CW_NONFAM_HI:
                     for c in roadsmod._crossings(nonfam, [p_[1]]):
                         b = nonfam[c[0]]
-                        L = float(dnp.hypot(*np.diff(b, axis=0).T).sum())
+                        L = nativemaths.path_len(b)
                         if c[1] < APPROACH_MIN_CROSS_M or c[1] > L - APPROACH_MIN_CROSS_M:
                             continue
                         ze = np.array([zraw(b[0]) + self._end_raised(b[0]), zraw(b[-1]) + self._end_raised(b[-1])])
@@ -5281,7 +5291,7 @@ class _Planner:
                 # (its short approach's junction raised by another deck's: as high as that carries it, the approach
                 # climbing RAMP_GRADE at most from it: ramp_envelope)
                 ln = np.asarray(line, np.float64)[:, :2]
-                L = float(dnp.hypot(*np.diff(ln, axis=0).T).sum())
+                L = nativemaths.path_len(ln)
                 if L <= JUNCTION_STUB_M:
                     far = ln[0] if at_end else ln[-1]
                     jl = self._junction_lift(far, np.asarray(xy, np.float64)[:2])
@@ -5815,8 +5825,12 @@ class _Planner:
                         mindex[(cells, mk)] = len(masks)
                         masks.append((ml, mh))
                 idx = np.array([mindex[(cells, mk)] for mk, _v in items], np.int64)
-                bx = np.array([(*ml.min(0) - mh, *ml.max(0) + mh) for _mk, (ml, mh) in items],
-                              np.float64).reshape(-1, 4)
+                if nativemaths.ON:
+                    hw = np.array([mh for _mk, (_ml, mh) in items], np.float64).reshape(-1, 1)
+                    bx = nativemaths.line_boxes([ml for _mk, (ml, _mh) in items]) + np.hstack([-hw, -hw, hw, hw])
+                else:
+                    bx = np.array([(*ml.min(0) - mh, *ml.max(0) + mh) for _mk, (ml, mh) in items],
+                                  np.float64).reshape(-1, 4)
                 got = by_cells[cells] = (idx, bx, short, (read.n, read.lidar))
             idx, bx, short, sf = got
             keep.append(not short)
@@ -6108,7 +6122,7 @@ class _Planner:
             decks, short = self._decks_in(keys, seen)
         ks = list(decks)
         got = (ks, [decks[k] for k in ks],
-               np.array([(*decks[k][0].min(0), *decks[k][0].max(0)) for k in ks], np.float64).reshape(-1, 4))
+               nativemaths.line_boxes([decks[k][0] for k in ks]))
         if not (short or read.n or read.lidar):
             with self.lock:
                 memo[mk] = got
@@ -6149,11 +6163,28 @@ class _Planner:
                 halves.append(half)
         f64 = np.float64
         if lines:
-            tab = (lines, halves, np.array([ln.min(0) for ln in lines], f64), np.array([ln.max(0) for ln in lines], f64),
+            bx = nativemaths.line_boxes(lines)
+            tab = (lines, halves, bx[:, :2], bx[:, 2:],
                    np.array([ln[0] for ln in lines], f64), np.array([ln[-1] for ln in lines], f64))
         else:
             z = np.zeros((0, 2), f64)
             tab = (lines, halves, z, z, z, z)
+        with self.lock:
+            if len(memo) > 64:
+                memo.clear()
+            memo[mk] = (list(cs), tab)
+        return tab
+
+    def _limits_table(self, keys, cs):
+        """roads.Limits of the cells keys (cs: their _cell_enu), kept per cell set as _ground_table is."""
+        mk = tuple(str(k) for k in keys)
+        memo = self.__dict__.setdefault("_limits_tables", {})
+        with self.lock:
+            got = memo.get(mk)
+        if got is not None and all(a is b for a, b in zip(got[0], cs)):
+            return got[1]
+        tab = roadsmod.Limits(x for c in cs for x in c.get("height_limits", ()))
+        tab.boxes()
         with self.lock:
             if len(memo) > 64:
                 memo.clear()
@@ -6241,7 +6272,7 @@ class _Planner:
     def _xsolve_calc(self, bridge):
         import crossings as xs
         f64 = np.float64
-        L = float(dnp.hypot(*np.diff(bridge, axis=0).T).sum())
+        L = nativemaths.path_len(bridge)
         if L < 2 * APPROACH_MIN_CROSS_M or L > UNDER_MAX_BRIDGE_M:
             return None
         la, lo, _ = self.frame.enu_to_geodetic(bridge[:, 0], bridge[:, 1], 0.0)
@@ -6395,7 +6426,7 @@ class _Planner:
         bridges = [b for kk in keys for b in self._cell_enu(kk, ground=False)["bridges"]]
         if bridge_chain(bridge, bridges) or not bridge_chain_ends_free(bridge, bridges, bridge[0])                 or not bridge_chain_ends_free(bridge, bridges, bridge[-1]):
             return None             # (a chain, or a joint: its ends are no abutments)
-        L = float(dnp.hypot(*np.diff(bridge, axis=0).T).sum())
+        L = nativemaths.path_len(bridge)
         if L < 4.0:
             return None
         ends = np.array([bridge[0], bridge[-1]])
@@ -7089,6 +7120,26 @@ class _Planner:
             self._marks_seen("_end_raw_cache", k)
             return memo[k]
 
+    @_marked("_pair_lifts_memo", lambda self, key, make: key)
+    def _pair_lifts(self, key, make):
+        """make() (bridge_lifts of one bridge: [(end, lift)] for every free end), kept under key: the end's home cell, the
+        cells read with it, the bridge's number in the home cell and which heights under it: with the planner's own
+        data, all its arguments are made from. An error is not kept."""
+        with self.lock:
+            memo = self.__dict__.setdefault("_pair_lifts_memo", {})
+            if key in memo:
+                self._marks_seen("_pair_lifts_memo", key)
+                return memo[key]
+        res = make()
+        with self.lock:
+            if len(memo) > 1024:
+                memo.clear()
+            if key not in memo:
+                memo[key] = res
+                self._marks_at("_pair_lifts_memo", key)
+            self._marks_seen("_pair_lifts_memo", key)
+            return memo[key]
+
     def _end_lift_raw_calc(self, xy):
         la, lo, _ = self.frame.enu_to_geodetic(np.array([xy[0]]), np.array([xy[1]]), 0.0)
         home = mapcells.cell_of(float(la[0]), float(lo[0]))
@@ -7169,7 +7220,11 @@ class _Planner:
         rails = [c["rail_ground"][n_] for c in cs for n_ in
                  np.flatnonzero(_boxes_meet(c["rail_ground_box"], lo_b, hi_b)).tolist()]
         # (the height limits of the roads under it: a road deck honours a maxheight sign, roads.road_sign_at)
-        limits = [x for c in cs for x in c.get("height_limits", ())] if roadsmod.ROAD_SIGNED_ON else []
+        if roadsmod.LIMIT_BOXES_ON and roadsmod.ROAD_SIGNED_ON:
+            # (asked at crossings on the bridge and its chain alone, all inside their box)
+            limits = self._limits_table(keys, cs).near(*blo, *bhi)
+        else:
+            limits = [x for c in cs for x in c.get("height_limits", ())] if roadsmod.ROAD_SIGNED_ON else []
 
         def z_at(p):
             la_, lo_, _ = self.frame.enu_to_geodetic(p[:, 0], p[:, 1], 0.0)
@@ -7211,9 +7266,13 @@ class _Planner:
             # left as the rules give it: the decks' caps keep it down as before)
             bi = hc["end_of"][int(hit[0])]
             half_b = float((hc.get("bridge_half") or [JR_TRUSTED_HALF_M] * len(hc["bridges"]))[bi])
-            lt = [lf for end, lf in bridge_lifts(bridge, bridges, ground, z_at, chain, rails,
-                                                 under_z=self._under_trusted(ground, half_b, z_at),
-                                                 limits=limits, classes=ground_cls)
+
+            def trusted():
+                return bridge_lifts(bridge, bridges, ground, z_at, chain, rails,
+                                    under_z=self._under_trusted(ground, half_b, z_at),
+                                    limits=limits, classes=ground_cls)
+            lt = [lf for end, lf in (self._pair_lifts((home, tuple(keys), int(bi), True), trusted) if END_PAIRS_ON
+                                     else trusted())
                   if dnp.hypot(*(end - xy)) <= APPROACH_TOUCH_M]
             jr_here = bool(lt) and float(lt[0]) >= JUNCTION_MIN_LIFT
             if not jr_here:
@@ -7262,8 +7321,12 @@ class _Planner:
             bi = hc["end_of"][int(hit[0])]
             hs = hc.get("bridge_half") or ()
             bhalf = float(hs[bi]) if bi < len(hs) and hs[bi] > 0 else 4.0
-        for end, lift in bridge_lifts(bridge, bridges, ground, z_at, chain, rails, half=bhalf,
-                                      limits=limits, classes=ground_cls):
+
+        def lifts():
+            return bridge_lifts(bridge, bridges, ground, z_at, chain, rails, half=bhalf, limits=limits,
+                                classes=ground_cls)
+        for end, lift in (self._pair_lifts((home, tuple(keys), int(hc["end_of"][int(hit[0])]), False), lifts)
+                          if END_PAIRS_ON else lifts()):
             if dnp.hypot(*(end - xy)) <= APPROACH_TOUCH_M:
                 best = lift
                 break
@@ -9558,7 +9621,7 @@ def bridge_lifts(line, all_bridges, ground_lines, z_at, chain=None, rail_lines=(
     more, more_z, more_rail = [], [], []
     for part in (chain or ()):
         part = np.asarray(part, np.float64)[:, :2]
-        sp = float(dnp.hypot(*np.diff(part, axis=0).T).sum())
+        sp = nativemaths.path_len(part)
         pj = joined_ends(part)
         if by is not None:
             got = [(c, ground_lines[g], g) for g, cs in enumerate(roadsmod._crossings_by([part], ground_lines))
@@ -9630,8 +9693,7 @@ class _Decks(list):
 
     def __init__(self, decks):
         super().__init__(decks)
-        self.box = np.array([(*np.asarray(ln, np.float64)[:, :2].min(0), *np.asarray(ln, np.float64)[:, :2].max(0))
-                             for ln, _h in self], np.float64).reshape(-1, 4)
+        self.box = nativemaths.line_boxes([ln for ln, _h in self])
 
     def flat(self):
         """Every line's segments in one: (off (n + 1,): line k's rows off[k]..off[k + 1] (none without a segment),
