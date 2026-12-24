@@ -1093,6 +1093,32 @@ class RulesTest(unittest.TestCase):
             t.close()
         asyncio.run(run())
 
+    def test_stats_lines(self):
+        """BNGE_NAV_STATS: what asked for each build, and a build's line; none with it off."""
+        import asyncio
+        conn = mock.Mock()
+
+        async def run():
+            loop = asyncio.get_running_loop()
+            t = navgraph.Tracker()
+            for aid, x, fresh in ((1, 0.0, False), (1, 403.0, False), (1, 403.0, True), (2, 0.0, False)):
+                if fresh:
+                    t.refresh()
+                t.on_pose(conn, aid, x, 0.0, loop, lambda *a: ("g", 1, 1))
+                await asyncio.sleep(0.05)
+            t.close()
+        with mock.patch.object(navgraph, "STATS", True), self.assertLogs("earthd.navgraph", "INFO") as cm:
+            asyncio.run(run())
+            st = navgraph.BuildStats(9)
+            st.step("cells")
+            st.log(4, 0.0, 0.0, 10, 20, __file__)
+        got = [r.getMessage() for r in cm.records]
+        self.assertEqual(got[:4], ["navstats 1 asked: the first", "navstats 2 asked: moved 403 m",
+                                   "navstats 3 asked: a setting changed", "navstats 4 asked: another anchor"])
+        self.assertRegex(got[4], r"^navstats 9 built: wall .* cpu thread .*\(cells .*window 2200 m, 4 cells, 10 nodes")
+        with mock.patch.object(navgraph, "STATS", False), self.assertNoLogs("earthd.navgraph"):
+            asyncio.run(run())
+
     def test_driving_side_and_signals_by_country(self):
         self.assertEqual(navgraph.road_rules("US"), {"rightHandDrive": False, "turnOnRed": True, "redYellow": False,
                                                      "country": "US", "mph": True})

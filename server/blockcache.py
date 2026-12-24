@@ -51,6 +51,7 @@ import numpy as np
 
 import fast
 import heightmap
+import keywhy
 import revisit
 
 log = logging.getLogger("earthd.blockcache")
@@ -166,6 +167,9 @@ _ENV_IGNORED = frozenset({
     "BNGE_ROADSURF_T0",     # (the run's start for the road surface verdicts: their digests are in the keys)
     "BNGE_SIM_BUMP",        # (revisit.SIM_BUMP: in the code id, and an older generation's blocks must still be found)
     "BNGE_BLOCK_NOTE_LOG",
+    "BNGE_BLOCK_VERIFY",    # (VERIFY: a block kept under its key is built again and compared; the same bytes kept)
+    "BNGE_NAV_STATS",       # (navgraph.STATS: log lines)
+    "BNGE_KEY_WHY",         # (keywhy.py: a log line and a note of its own beside the caches)
     "BNGE_STALE_ANY_SWITCHES",
     # (tq384 stage 0's opt-in job trace and its run id: records only, jobtrace.py; through BNGE_SERVER_ENV too, env_key)
     "BNGE_JOBTRACE", "BNGE_JOBTRACE_RUN",
@@ -227,14 +231,65 @@ def warm():
     threading.Thread(target=_code_id, daemon=True, name="block-cache-code").start()
 
 
-def env_key():
+# BNGE_BLOCK_KEY_STABLE=1 (fork experiment, off): two values new at every server start are not keyed as they are, so
+# that a block kept in one run is found in the next (docs/research/server-ram-05-block-keys.md):
+# - BNGE_GPU_OWNER, the main process's pid (fast.gpu_owner): left out. The GPU kernels make texture blocks (bc1, bc7)
+#   and the photos' seams (colormatch); none makes a height, a material index or a hole, which is all a file here holds.
+#   BNGE_GPU and the rest of the GPU's settings stay keyed.
+# - BNGE_PAGES_SESSION, the run's folder of decided manifests: keyed by the builds decided in it (pagesdata.
+#   session_builds: every dataset but PAGES_UNREAD). A dataset first decided during a build changes the key between its
+#   begin and its finish: not kept, so a kept block's key names every build it can have read. A folder that cannot say
+#   is keyed by its path, as without the switch.
+# The switch is itself in the key (not in _ENV_IGNORED): blocks and place notes kept with it on and off never meet.
+KEY_STABLE = "BNGE_BLOCK_KEY_STABLE"
+_PER_START = ("BNGE_GPU_OWNER", "BNGE_PAGES_SESSION")
+# Datasets no block reads, decided when something else first asks (minutes into a run, or never): in the key they made
+# a run's first blocks other ones than the last run's. tests/test_block_key_stable.py holds their readers to this list.
+PAGES_UNREAD = {
+    "snowpack": "the snow's state (snowfield, roadstate): photos and road skins. A block's snow slot is chosen as its "
+                ".ter is written, on a hit too (surface.write_ter)",
+    "winterpacks:leaftype": "the snow's and the season's photos (snowcover)",
+    "winterpacks:watershare": "the snow's photos (snowcover)",
+    "powerplants:powerplants": "the power plants' stream, the map and the buildings",
+    "nbiskew:nbiskew": "in MapData.versions() whenever a road rule reads it",
+    "nycmassing": "New York's buildings", "nyctanks": "New York's roof tanks",
+}
+
+
+def key_stable():
+    return os.environ.get(KEY_STABLE, "").strip().lower() in ("1", "on", "true", "yes")
+
+
+def pages_unread(name):
+    """Is dataset name (its session ident before the "|") one no terrain block reads (PAGES_UNREAD, the roofs' lod2*)?"""
+    name = name.split("/", 1)[0]
+    return name in PAGES_UNREAD or name == "lod2" or name.startswith("lod2-")
+
+
+def _per_start(note):
+    """What stands in the key for _PER_START's values (KEY_STABLE on); note: for a place's "latest" note, which leaves
+    the data's builds out as it does the map data's versions."""
+    if note:
+        return ()
+    raw = os.environ.get("BNGE_PAGES_SESSION")
+    if raw is None:
+        return ()
+    import pagesdata
+    builds = pagesdata.session_builds(pages_unread)
+    return (("pages", raw if builds is None else builds),)
+
+
+def env_key(note=False):
     # (BNGE_SERVER_ENV keys as its whitespace-split items without the job trace's, joined by one space, empty as unset:
     # tracing on through the launcher's server-only variables keys as off, jobtrace.strip_server_env. Codex r366 P1 #2,
     # r384 P1 #1)
     import jobtrace
-    out = []
+    stable = key_stable()
+    out = list(_per_start(note)) if stable else []
     for k, v in os.environ.items():
         if k.startswith("BNGE_") and k not in _ENV_IGNORED:
+            if stable and k in _PER_START:
+                continue
             if k in _ENV_UNSET_AT and v.strip() == _ENV_UNSET_AT[k]:    # (revisit._ns_parse's reading of "off")
                 continue
             if k == "BNGE_SERVER_ENV":
@@ -334,6 +389,12 @@ class _Writer:
 _writer = _Writer()
 
 
+# BNGE_BLOCK_VERIFY=1 (diagnostic, off): nothing kept is used. A block or chunk that would have come from the disk is
+# built anyway and compared with the kept one bit by bit, one INFO line a block ("blockverify ...: identical" or
+# "DIFFERENT"). As slow as no cache.
+VERIFY = os.environ.get("BNGE_BLOCK_VERIFY", "").strip().lower() in ("1", "on", "true", "yes")
+
+
 class ChunkDisk:
     """heightmap.grid_u_chunked's view of the disk for one block: load(chunk ids) -> {id: (CHUNK, CHUNK) heights} of
     those on disk; computed: [(id, heights)] the build made (kept by Build.finish when the block is complete)."""
@@ -342,12 +403,16 @@ class ChunkDisk:
         self.build = build
         self.computed = []
         self.read = 0
+        self.kept = {}              # (VERIFY) chunk id -> its heights on the disk, not given to the build
 
     def load(self, ks):
         keys = [self.build.chunk_keys[k] for k in ks]
         if not keys:
             return {}
         u, found = fast._ef.blockstore_get_heights(self.build.dir, keys, heightmap.CHUNK)
+        if VERIFY:
+            self.kept.update((k, u[i]) for i, k in enumerate(ks) if found[i])
+            return {}
         self.read += sum(found)
         return {k: u[i] for i, k in enumerate(ks) if found[i]}
 
@@ -377,8 +442,10 @@ class Build:
         self.cells = heightmap.block_chunks(cx, cy, size)
         self.scope = revisit.begin()        # (this block's own faults: revisit.scope; ended by finish)
         self.base, self.pads = self._keys()
+        self.block_key0 = self.block_key.hex()      # (as begun: _short makes the keys again)
         self.disk = ChunkDisk(self)
         self.hit_info = None
+        self.kept_block = None              # (VERIFY) what hit() would have given
 
     def _keys(self):
         """(base key, (chunk pad digests, block pad digest)); sets chunk_keys and block_key."""
@@ -432,6 +499,9 @@ class Build:
         every chunk are there: its info (as the build's, without stages), or None (build it). In a revisit.stale
         scope a miss falls back to an older generation's block (stale_hit: its info has "stale", the generation's
         id); with only the older generation alone is read and a miss raises revisit.StaleMiss."""
+        if VERIFY and not revisit.stale_only():
+            self.kept_block = self._read(self.block_key, None, _AltDisk(self.dir, self.chunk_keys), with_surface)
+            return None
         got = None if revisit.stale_only() else self._read(self.block_key, self.chunks, self.disk, with_surface)
         gid = None
         if got is None:
@@ -444,13 +514,37 @@ class Build:
                 if revisit.stale_only():
                     revisit.end(self.scope)
                     raise revisit.StaleMiss("block")
+                if keywhy.ON:
+                    keywhy.miss(self.cache_dir, "block", self._label(), self._place(), self.block_key.hex(),
+                                self._why_parts())
                 return None
+        if keywhy.ON:
+            keywhy.hit("block", self._label() + ("" if gid is None else f" (generation {gid})"))
         info = self._write(got, out_dir, name, ter_name, ground_at)
         if gid is not None:
             info["stale"] = gid
             revisit.note_stale_hit(gid)
         self.hit_info = info
         return info
+
+    # ---- keywhy.py's view of the key (BNGE_KEY_WHY) ----
+
+    def _label(self):
+        return f"{self.cx:g},{self.cy:g}"
+
+    def _place(self):
+        return self.parts["frame"], float(self.cx), float(self.cy), int(self.size), float(self.q)
+
+    def _why_parts(self):
+        """The key's parts by name (_keys)."""
+        p = dict(self.parts, env=keywhy.env_parts(self.parts["env"]))
+        p["versions"] = json.loads(p["versions"]) if p["versions"] else None
+        p["settings"] = {str(i): v for i, v in enumerate(self.setting)} if isinstance(self.setting, tuple) else self.setting
+        cpads, bpad = self.pads
+        p["pads"] = {"block": bpad[0], "chunks": tuple(c[0] for c in cpads)}
+        p["tags"] = {"block": bpad[1], "chunks": tuple(c[1] for c in cpads)}
+        p["seat"] = None if self.seat is None else self.seat.key
+        return p
 
     def _latest_path(self):
         """The file of this block place's "latest" note: keyed by every part of the block's key but the generation's
@@ -460,6 +554,8 @@ class Build:
         # versions, then miss and end the stale mode)
         parts = {n: v for n, v in self.parts.items() if n not in ("code", "plans", "versions")}
         # (the surface's pad switches come on with a session's first pads, as the pads do: not the place's either)
+        if key_stable():
+            parts["env"] = env_key(note=True)
         parts["settings"] = tuple(self.setting)[:9] if isinstance(self.setting, tuple) else self.setting
         # This is a location index. A probe can read the note without building any tops.
         # Its full seat signature is checked in stale_hit before the recorded block is served.
@@ -578,18 +674,23 @@ class Build:
         revisit.end(self.scope)
         computed = self.disk.computed
         ks = [k for _, _, k in self.cells]
+        parts = self._why_parts() if keywhy.ON else None        # (_short makes self.parts again)
         why = self._short(info, keep, g, ks)
-        if why is not None:
-            if computed and self.chunks is not None:
-                self.chunks.mark_dirty([k for k, _ in computed])
-            log.debug("block cache: block (%s, %s) not kept: %s", self.cx, self.cy, why)
-            return False
+        if parts is not None:
+            keywhy.built(self.cache_dir, "block", self._place(), self.block_key0, parts, why is None, why)
         holes = None
         if idx_ter is not None:
             h = idx_ter == heightmap.TER_HOLE
             if idx_pre is not None:
                 h &= idx_pre != heightmap.TER_HOLE
             holes = h if h.any() else None
+        if VERIFY:
+            self._verify(idx_pre, holes, why)
+        if why is not None:
+            if computed and self.chunks is not None:
+                self.chunks.mark_dirty([k for k, _ in computed])
+            log.debug("block cache: block (%s, %s) not kept: %s", self.cx, self.cy, why)
+            return False
         meta = {"surface": idx_pre is not None, "surfaceComplete": info.get("surfaceComplete"),
                 "roadsComplete": info.get("roadsComplete")}
         block = (self.block_key, int(self.size),
@@ -602,6 +703,29 @@ class Build:
         if kept:
             self.note_latest()
         return kept
+
+    def _verify(self, idx, holes, why):
+        """VERIFY: this build against what the disk had under its keys, logged. why: finish's (None: complete)."""
+        diff, n = [], 0
+        for k, u in self.disk.computed:
+            was = self.disk.kept.get(k)
+            if was is None:
+                continue
+            n += 1
+            if np.asarray(u, np.float64).tobytes() != np.asarray(was, np.float64).tobytes():
+                diff.append(f"chunk {k} up to {float(np.max(np.abs(np.asarray(u) - was))):.4g} m")
+        if self.kept_block is not None:
+            for name, new, old in (("index", idx, self.kept_block[0]), ("holes", holes, self.kept_block[1])):
+                if (new is None) != (old is None):
+                    diff.append(f"{name}: one has none")
+                elif new is not None and not np.array_equal(new, old):
+                    diff.append(f"{name}: {int((np.asarray(new) != np.asarray(old)).sum())} samples")
+        elif not n:
+            return
+        log.info("blockverify %s: %s (%s, %d of %d chunks built were kept)%s", self._label(),
+                 "identical" if not diff else f"DIFFERENT: {'; '.join(diff[:6])}{' ...' if len(diff) > 6 else ''}",
+                 "whole block kept" if self.kept_block is not None else "chunks alone", n, len(self.disk.computed),
+                 "" if why is None else f"; this build was short: {why}")
 
     def _short(self, info, keep, g, ks):
         """Why the build may not be kept (None: it may)."""

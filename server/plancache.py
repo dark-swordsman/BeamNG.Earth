@@ -337,6 +337,18 @@ class PlanCache:
                                   (int(key[0]), int(key[1]), int(key[2])), *roadz.hk_tags(key), *roadz.tlm_tags(key),
                                   *roadsurf.cell_tags(key))     # (the photo's road surfaces round it: other kinds)
 
+    def _why(self, key):
+        """keywhy.py's (cache dir, "plan", label, place, key, parts) of cell key: _revisit_key's parts by name."""
+        import revisit
+        import roadsurf
+        import roadz
+        frames, sig, versions = self.persist[1]
+        cell = tuple(int(v) for v in key)
+        return (self.persist[0], "plan", "/".join(map(str, cell)), cell, self._revisit_key(key),
+                {"format": revisit.format_marker("plans", plans_format()), "frames": frames, "signature": sig,
+                 "versions": versions, "hk": roadz.hk_tags(key), "tlm": roadz.tlm_tags(key),
+                 "roadsurf": roadsurf.cell_tags(key), "namespace": revisit.namespace()})
+
     def _where(self, key):
         """revisit.where of cell key's plans (the map's cache view), or None."""
         import mapcells
@@ -459,6 +471,9 @@ class PlanCache:
         got = revisit.load(self.persist[0], "plans", self._revisit_key(key))
         if got is None or "plans.npz" not in got[0]:
             return None
+        import keywhy
+        if keywhy.ON:
+            keywhy.hit("plan", "/".join(str(int(v)) for v in key))
         return io.BytesIO(got[0]["plans.npz"])
 
     def store(self, key, plans, keeps, covers, opens, decks=None, persist=False, stage=None):
@@ -549,6 +564,11 @@ class PlanCache:
                     # and a decseen run's each in its namespace's queue, tq557 iso-D, Codex r6 P2-2; never an
                     # archive-on run's, tq557 D3 S7: nor has it a queue, mpshare.out_dir)
                     mpshare.note_built(self.persist[0], self.signature, key, ns)
+            import keywhy
+            if keywhy.ON and self.persist is not None:
+                c, kind, _label, place, k, parts = self._why(key)
+                keywhy.built(c, kind, place, k, parts, persist, None if persist else
+                             "made short of something it read, or its versions changed")
         except (OSError, ValueError, TypeError):
             return False
         with self._lock:
@@ -605,6 +625,9 @@ class PlanCache:
                                live_s=LIVE_WAIT_S, live_note=f"cell {key}'s plans", trace="plan")
         if got is None:                     # (planned here: with the versions now, store's check)
             self._note_planning(key)
+            import keywhy
+            if keywhy.ON and self.persist is not None:
+                keywhy.miss(*self._why(key))
         waited = time.monotonic() - t0
         if got is not None and waited > xproc.POLL_S:
             with self._lock:

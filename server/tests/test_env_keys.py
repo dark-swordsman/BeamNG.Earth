@@ -39,6 +39,7 @@ OUTPUT_MODULES = (
 # BNGE_* reads of those modules that change no output, and why.
 NO_OUTPUT = {
     "BNGE_FACTS_LOG": "a log line per cell's facts",
+    "BNGE_NAV_STATS": "navgraph: log lines per AI road graph build",
     "BNGE_DEC_STATS": "tq557 D3 S10: the decision archive's counters as a log line (decisions, mapdata's decode "
                       "counts, railtags' token counts); nothing made, kept or keyed reads it",
     "BNGE_RAIL_JOIN_MEMO": "railprofile's memo of the pure rail_join_beds kernel, keyed by every argument byte: "
@@ -186,6 +187,10 @@ KEYED, ROUTE = "keyed", "route-only"
 _PER_RUN = "pre-existing, tracked separately (per-run value set by earthd; tq293-envkey-pernrun-names)"
 _KEPT = "keyed as in 1.11.0 (Codex r294b-livelate P1: output or accepted-answer identity not shown unchanged)"
 ENV_INVENTORY = {
+    # --- route-only: the fork's diagnostics ---
+    "BNGE_BLOCK_VERIFY": (ROUTE, "blockcache: kept blocks built again and compared, log lines"),
+    "BNGE_NAV_STATS": (ROUTE, "navgraph: each AI road graph build's trigger and CPU, log lines"),
+    "BNGE_KEY_WHY": (ROUTE, "keywhy: why a block or a cell's plans missed the cache, a log line and its own notes"),
     # --- route-only: 1.11.0's own (a335e9730's _ENV_IGNORED) ---
     "BNGE_AHEAD_BATCH": (ROUTE, "earthd: a round's map tiles fetched in batches first (fetch order)"),
     "BNGE_BAKE_FETCH": (ROUTE, "earthd: the data repo's packs fetched or not (where inputs come from, keyed by them)"),
@@ -300,6 +305,7 @@ ENV_INVENTORY = {
     "BNGE_AERIAL_BASE": (KEYED, "imagery: the aerial packs' base (which photos)"),
     "BNGE_AERIAL_REQUEST_URL": (KEYED, "aerialpacks: where packs are requested (set by cdn.py); keyed as in 1.11.0"),
     "BNGE_BDTOPO_WAIT": (KEYED, _KEPT),
+    "BNGE_BLOCK_KEY_STABLE": (KEYED, "fork experiment: a start's own values out of this key (test_block_key_stable); keys itself"),
     "BNGE_BNWT_URL": (KEYED, "bnwt: the prebaked input tiles' source"),
     "BNGE_COARSE_EOX": (KEYED, "earthd: the first photo ramp's sources (photos)"),
     "BNGE_DECISIONS": (KEYED, _KEPT + ": shared plan archives used or not"),
@@ -423,7 +429,7 @@ IGNORED_UNREAD = {
 # Route-only on this branch, keyed in 1.11.0 (a user who set one by hand gets new keys once). The server start sets
 # only these: BNGE_XPROC_LOCAL and BNGE_XPROC_ROOT for its own workers (above), and BNGE_DEM_LEDGER_KEY in a tokened
 # session, whose keys are the start's own anyway; none of the others.
-NEW_ROUTE = frozenset({"BNGE_SHARED_TABLES", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
+NEW_ROUTE = frozenset({"BNGE_SHARED_TABLES", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.

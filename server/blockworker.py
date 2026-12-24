@@ -1516,6 +1516,7 @@ def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph
     returns (vfs path, nodes, edges), in a road process (in the server's interpreter it cost 13 s of its CPU in a
     4-minute drive, 2026-10-20). Past NAV_GRADED_M the ground is graded only under cells planned already."""
     import navgraph as navgraphmod
+    st = navgraphmod.BuildStats(serial) if navgraphmod.STATS else None      # (BNGE_NAV_STATS)
     _pin_zoom(zoom)
     import mapcells
     g, _ = _s.anchor(aid, lat, lon)
@@ -1524,6 +1525,8 @@ def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph
     la, lo, _ = frame.enu_to_geodetic(np.array([x - w, x + w]), np.array([y - w, y + w]), 0.0)
     keys = mapcells.cells_for_bbox(float(la.min()), float(lo.min()), float(la.max()), float(lo.max()))
     feats = [cd.layers.get("roads") for cd in mapcells.load_cells(_s.md, keys, ("roads",))]
+    if st is not None:
+        st.step("cells")
 
     def elev(la_, lo_):         # the physics ground, lifted under roads (as the road tiles'); past their reach
         # (NAV_GRADED_M) only under cells planned already, the terrain bumps' road band too (_NavBand)
@@ -1549,12 +1552,16 @@ def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph
                                              bridges.depth_of(fid)))
     except Exception as e:          # no decks: the graph follows the ground under bridges
         log.debug("navgraph decks: %s: %s", type(e).__name__, e)
+    if st is not None:
+        st.step("decks")
     tun, open_tun = {}, {}
     try:
         tun, open_tun = navgraphmod.tunnel_floors(tunnel_profiles(aid, frame, elev, g), feats,
                                                (x - w, y - w, x + w, y + w))
     except Exception as e:          # no tunnels: their stretches stay the minimap's only
         log.debug("navgraph tunnels: %s: %s", type(e).__name__, e)
+    if st is not None:
+        st.step("tunnels")
     urban = _s.surface.urban if _s.surface is not None else None
     de_nodes = False                # (Germany's mapped nodes: its junction signs on, the graph's window in Germany)
     de_routes = ()                  # (and the cells' road_routes for the German junctions' ref ranks, as the tiles')
@@ -1570,7 +1577,12 @@ def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph
                               priority=None if nodes is None else nodes["priority"],
                               de_on=bool(rules.get("de_junctions")), de_routes=de_routes)
     graph["rules"] = rules
+    if st is not None:
+        st.step("graph")
     path = navgraphmod.write(out_dir, vfs_dir, aid, serial, graph)
+    if st is not None:
+        st.step("write")
+        st.log(len(keys), x, y, len(graph["nodes"]), len(graph["edges"]), os.path.join(out_dir, os.path.basename(path)))
     return path, len(graph["nodes"]), len(graph["edges"])
 
 

@@ -11,9 +11,11 @@ collidable ground).
 
 Pure given the map cells and elev; deterministic.
 """
+import logging
 import math
 import os
 import re
+import time
 
 import numpy as np
 import dmath
@@ -1427,6 +1429,40 @@ def write(out_dir, vfs_dir, aid, serial, graph):
     return f"{vfs_dir}/{name}"
 
 
+# BNGE_NAV_STATS=1 (diagnostic, off): each graph build logs what asked for it (Tracker) and its CPU (BuildStats)
+STATS = os.environ.get("BNGE_NAV_STATS", "").strip().lower() in ("1", "on", "true", "yes")
+
+
+class BuildStats:
+    """One build's time by step, one INFO line: the building thread's CPU, and the whole process's meanwhile (more than
+    the thread's: the kernels' and the plans' own threads, but also other work of the process, e.g. its warm-up)."""
+
+    def __init__(self, serial):
+        self.serial = serial
+        self.first = self.last = self._now()
+        self.steps = []
+
+    @staticmethod
+    def _now():
+        return time.perf_counter(), time.thread_time(), time.process_time()
+
+    def step(self, name):
+        now = self._now()
+        self.steps.append(f"{name} {now[1] - self.last[1]:.2f}/{now[2] - self.last[2]:.2f}")
+        self.last = now
+
+    def log(self, cells, x, y, nodes, edges, path):
+        wall, cpu, proc = (b - a for a, b in zip(self.first, self._now()))
+        try:
+            kb = os.path.getsize(path) / 1024.0
+        except OSError:
+            kb = 0.0
+        logging.getLogger("earthd.navgraph").info(
+            "navstats %d built: wall %.2f s, cpu thread %.2f s, process %.2f s (%s); centre %.0f,%.0f window %.0f m, "
+            "%d cells, %d nodes, %d edges, %.0f KB", self.serial, wall, cpu, proc, ", ".join(self.steps), x, y,
+            2 * WINDOW_M, cells, nodes, edges, kb)
+
+
 class Tracker:
     """Per connection: builds a graph around the player when the anchor changes or the player moved
     REBUILD_M from the last one's centre, one at a time, and announces it ("navgraph")."""
@@ -1460,6 +1496,11 @@ class Tracker:
         self.building = True
         self.serial += 1
         serial = self.serial
+        if STATS:
+            why = ("another anchor" if self.aid is not None else "the first") if aid != self.aid else \
+                "a setting changed" if self.centre is None else \
+                f"moved {max(abs(x - self.centre[0]), abs(y - self.centre[1])):.0f} m"
+            logging.getLogger("earthd.navgraph").info("navstats %d asked: %s", serial, why)
         if self.pool is None:
             from runtimeprofiler import ThreadPoolExecutor
             self.pool = ThreadPoolExecutor(1, thread_name_prefix="navgraph")

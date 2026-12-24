@@ -338,6 +338,51 @@ def session_entries(cache_dir):
     return out
 
 
+_BUILDS = {}                    # decision file -> (ident, digest of its body or "none"): read once (never replaced)
+
+
+def session_builds(skip=lambda name: False):
+    """((ident, digest of its decided manifest, or "none" for no data), ...) sorted, of every dataset decided so far in
+    this run's session folder: what the run's data is, whatever the folder is called (blockcache: BNGE_BLOCK_KEY_STABLE).
+    skip(name): datasets left out (name: the ident before its "|"). None when the folder cannot say: no session, a
+    folder or decision not readable, a decision only this process knows (session_put's folder unwritable), or the
+    regional data read from a local folder, which is never decided here."""
+    sdir = os.environ.get(SESSION_ENV)
+    if not sdir:
+        return None
+    try:
+        import regionaldata
+        if regionaldata._local() is not None:
+            return None
+        names = set(os.listdir(sdir))
+    except OSError:
+        return None
+    with _PROC_LOCK:
+        own = [ident for d, ident in _PROC if d == sdir]
+    if any(os.path.basename(_entry(sdir, ident)) not in names for ident in own):
+        return None
+    out = []
+    for n in sorted(names):
+        if not n.endswith(".json") or n == PINS_NAME:
+            continue
+        path = os.path.join(sdir, n)
+        got = _BUILDS.get(path)
+        if got is None:
+            import hashlib
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    rec = json.load(fh)
+                body = rec.get("body")
+                got = (str(rec["ident"]), hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+                       if isinstance(body, str) else "none")
+            except (OSError, ValueError, KeyError, AttributeError):
+                return None
+            _BUILDS[path] = got
+        if not skip(got[0].split("|", 1)[0]):
+            out.append(got)
+    return tuple(sorted(out))
+
+
 def session_put(cache_dir, ident, body, who=""):
     """Decide dataset ident's manifest for this run (body: its text, or None: no data this run) unless another thread
     or process decided it first. (the decision in use, whether it is this call's): the first one wins, in every process
