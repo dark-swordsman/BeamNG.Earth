@@ -4061,6 +4061,8 @@ def roads_geo(aid, lat, lon, zoom, gx, gy, gzoom, out_dir, vfs_dir, sidewalks, l
             out["skin"] = _geo_skin(aid, lat, lon, zoom, gx, gy, private, vfs_dir, sidewalks, lift, q, build_content,
                                     ckey, skin_wear, input_dir=out_dir)
             if out["skin"] is not None and isolated and wear.get("road_state_complete") is False:
+                if out["skin"][1].get("complete") is not False:
+                    out["skin_waits"] = "road_state"    # (whole but for the road state: GeoTracker._state_hold)
                 out["skin"][1]["complete"] = False
             out["stages"]["skin"] = last_tile_stages()
         t2, c2 = time.perf_counter(), time.process_time()

@@ -3537,12 +3537,13 @@ class Server:
         if pool is not None:
             job = functools.partial(blockworker.retry_live, job)
         pool = pool or self.road_pool
+        wear = Server.wear_arg(self, (gx, gy), local_skin=local_skin, delivery=True)
         fut = pool.submit(
             job, aid, anchor.lat, anchor.lon, anchor.zooms[0], gx, gy, gzoom, self.out_dir,
             self.vfs_dir, self.sidewalks, DETAIL_ROAD_LIFT if self.near_visual == "detail" else 0.0,
             self.buildings, lh, mph, self.anchor_q(anchor) if skin else None, self.gas_stations, buried, lamps,
             country, content, skin, exact, Server.pole_profile(self), designsmod.enabled(self.dej_on),
-            Server.towns_enabled(self), Server.wear_arg(self, (gx, gy), local_skin=local_skin, delivery=True),
+            Server.towns_enabled(self), wear,
             *((deck_follow,) if deck_follow else ()))
         t0, waited = time.perf_counter(), []
         try:
@@ -3581,6 +3582,8 @@ class Server:
             late = getattr(self, "late", None)
             if content and late is not None:    # (built again later if it was not kept: latework.py)
                 late.note(gx, gy)
+        if res is not None and res.get("skin_waits"):       # (the road state it was made with: roads.STATE_HOLD)
+            res["road_state"] = (wear.get("snow"), wear.get("display_snow"), False)
         if res is not None:
             short = (res.get("exact_short") or (res.get("content") and (res["content"][2] or {}).get("complete") is False) or
                      (res.get("skin") and res["skin"][1].get("complete") is False))
