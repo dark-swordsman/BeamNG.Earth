@@ -1093,7 +1093,7 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
     keep = {}
     grade_s = [0.0]
     part_s = {"dem": 0.0, "sea": 0.0, "tunnels": 0.0}  # (the rest of "heights": the stages' log, 2026-10-30)
-    def elev(la, lo):
+    def elev(la, lo, own=False):    # (own: the block's samples, each chunk graded by its own cells, chunkcells.py)
         xproc.check_cancel()        # (a chunk of the block's grid at a time: given up once a teleport leaves aid)
         t1 = time.perf_counter()
         z = _s.dem.sample(la, lo, hm_zoom)
@@ -1108,9 +1108,10 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
         if g is None:
             return z
         t1 = time.perf_counter()
-        z = g.apply(la, lo, z, gradingmod.ROAD_LIFT)
+        z = chunkcells.apply(g, la, lo, z, gradingmod.ROAD_LIFT) if own else g.apply(la, lo, z, gradingmod.ROAD_LIFT)
         grade_s[0] += time.perf_counter() - t1
         return z
+    import chunkcells
     import deckseat
     seat = tun = None
     if ter_name is not None and getattr(_s, "md", None) is not None and not provisional and deckseat.active():
@@ -1153,8 +1154,10 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
         half = size * heightmap.SQUARE / 2
         cell_fn = lambda key: _s.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")   # noqa: E731
 
+        own = chunkcells.wanted(chunks, cx, cy, size)
+
         def gen(la, lo):        # the ground over the low arches raised over their vaults (roads.arch_raise)
-            z = elev(la, lo)
+            z = elev(la, lo, own)
             t1 = time.perf_counter()
             z = roadsmod.block_arch_raise(tun, cell_fn, frame, la, lo, z, (cx - half, cy - half, cx + half, cy + half),
                                           elev)

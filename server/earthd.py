@@ -5297,7 +5297,7 @@ class Server:
         grade_s = [0.0, 0.0]            # wall, this thread's CPU (the rest: waiting for map data, the interpreter)
         part_s = {"dem": 0.0, "sea": 0.0, "tunnels": 0.0}  # (the rest of "heights": the stages' log, 2026-10-30)
 
-        def elev(la, lo):
+        def elev(la, lo, own=False):    # (own: the block's samples, each chunk graded by its own cells)
             t1 = time.perf_counter()
             z = self.dem.sample(la, lo, anchor.hm_zoom, progress)
             part_s["dem"] += time.perf_counter() - t1
@@ -5310,10 +5310,12 @@ class Server:
             if g is None:
                 return z
             t1, c1 = time.perf_counter(), time.thread_time()
-            z = g.apply(la, lo, z, gradingmod.ROAD_LIFT)
+            z = (chunkcells.apply(g, la, lo, z, gradingmod.ROAD_LIFT) if own
+                 else g.apply(la, lo, z, gradingmod.ROAD_LIFT))
             grade_s[0] += time.perf_counter() - t1
             grade_s[1] += time.thread_time() - c1
             return z
+        import chunkcells
         import deckseat
         seat = tun = None
         chunks = None if provisional else anchor.chunks
@@ -5353,8 +5355,10 @@ class Server:
             half = self.layout.block * heightmap.SQUARE / 2
             cell_fn = lambda key: self.mapdata.cell(key, layers=("roads",), kind="demand").layers.get("roads")  # noqa: E731
 
+            own = chunkcells.wanted(chunks, cx, cy, self.layout.block)
+
             def gen(la, lo):        # the ground over the low arches raised over their vaults (roads.arch_raise)
-                return roadsmod.block_arch_raise(tun, cell_fn, anchor.frame, la, lo, elev(la, lo),
+                return roadsmod.block_arch_raise(tun, cell_fn, anchor.frame, la, lo, elev(la, lo, own),
                                                  (cx - half, cy - half, cx + half, cy + half), elev)
         l0_st = {}              # (a provisional block's L0 roads: its painted roads' corridors flattened, l0roads.py)
 
