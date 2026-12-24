@@ -87,6 +87,32 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 
 **One change has no switch:** the server's road surface message carries a digest of its content, which `KEEP_SAME_SKIN` reads.
 
+## Cost by feature: what a player could switch off
+
+For players who would trade quality for speed. CPU of one traced first-visit drive (cold downtown Chicago in the game, 1 run, 8 GB
+setup), so rough. "Own switch" was checked in the server's options (`server/earthargs.py`) only, not in the in-game menu.
+
+| Feature | CPU | Own switch today | What is lost |
+|---|---|---|---|
+| Traffic road graph | 160 s | `--traffic` | Where AI cars can drive |
+| Highway signs | 86 s | none found | Signs |
+| Trees | at least 18 s | `--trees` | Trees |
+| Railways | not known; may be large in ground planning | none found | Tracks and the ground shaped for them |
+| Distant scenery | about 210 s | `--far-radius` (distance) | View distance |
+| Buildings | inside the road tiles' 302 s, not split out | `--buildings` | Buildings |
+
+Other options that exist: `--roads`, `--sidewalks`, `--airports`, `--sea`, `--gas-stations`, `--grading`, `--surface`.
+
+**Plan (design, not built):**
+
+1. Make a feature cheaper first; that helps everyone. A toggle is for what still costs a lot after that.
+2. Off means the work is not done, not only hidden. Railways also shape the ground and bridges, so the setting must be in the cache keys:
+   saved ground is kept apart for on and off.
+3. Presets (Full, Balanced, Light) with the single toggles under them. Defaults stay as they are.
+4. The measured cost shown beside each toggle.
+
+To measure: each feature off against on, CPU, RAM and frame time, first visit and return visit.
+
 ## Diagnostics (change nothing)
 
 `BNGE_CACHE_LOG_S`, `BNGE_MAP_STATS`, `BNGE_KEY_WHY`, `BNGE_NAV_STATS`, `BNGE_BLOCK_VERIFY`, `BNGE_JOB_CPU`, `BNGE_JOB_CAPTURE` (with
