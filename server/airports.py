@@ -47,11 +47,14 @@ CLI (development):
 import argparse
 import csv
 import gzip
+import collections.abc
+import dataclasses
 import hashlib
 import io
 import json
 import logging
 import math
+import operator
 import os
 import re
 import secrets
@@ -72,6 +75,7 @@ import airportsmooth
 import mapcells
 import netfetch
 import runwaygeom
+import sharedtables
 
 log = logging.getLogger("earthd.airports")
 
@@ -1055,6 +1059,115 @@ def snapshot_id(airports_csv, runways_csv):
     return "oa-" + h.hexdigest()[:12]
 
 
+# --- the runway table mapped from one file (fork experiment BNGE_SHARED_TABLES, sharedtables.py) -----------------
+# On: load_for_run also publishes the lean table as a file (<cache>/airports/shared/) and hands the workers its path and
+# sha256 behind the run file's; a worker maps it (SharedAirportDB) and makes a Runway only when a query returns it. The
+# run file is written as before: a worker that cannot use the mapped one reads that. Off: only
+# files an earlier run left are swept (load_for_run).
+SHARED_TABLES = os.environ.get("BNGE_SHARED_TABLES", "0") == "1"
+SHARED_KIND = "airports"
+SHARED_FORMAT = 1               # raise it when the file's layout or a Runway's fields change
+_SHARED_ARRAYS = ("_le", "_he", "_mid", "_half", "_qual", "_closed", "_mid_order", "_mid_lat", "_ok", "_ids", "_polar")
+_RUNWAY_FIELDS = tuple(f.name for f in dataclasses.fields(Runway))
+_END_FIELDS = tuple(f.name for f in dataclasses.fields(RunwayEnd))
+_LE, _HE, _FLAGS = (_RUNWAY_FIELDS.index(n) for n in ("le", "he", "flags"))
+
+
+def _row_json(rw):
+    """A Runway as JSON (its floats by repr: the same bits back; None, bool and int as themselves)."""
+    v = [getattr(rw, n) for n in _RUNWAY_FIELDS]
+    for i in (_LE, _HE):
+        v[i] = [getattr(v[i], n) for n in _END_FIELDS]
+    v[_FLAGS] = list(v[_FLAGS])
+    return json.dumps(v, separators=(",", ":")).encode()
+
+
+def _row_of(b):
+    v = json.loads(b)
+    for i in (_LE, _HE):
+        v[i] = RunwayEnd(*v[i])
+    v[_FLAGS] = tuple(v[_FLAGS])
+    return Runway(*v)
+
+
+class _MappedRunways(collections.abc.Sequence):
+    """AirportDB.runways read from the mapped rows: one made when asked for, then kept (the same object each time, as
+    the list's; a server's places touch a few hundred of ~20,000). Iterating keeps none."""
+
+    def __init__(self, text, off):
+        self._text, self._off, self._made = text, off, {}
+
+    def __len__(self):
+        return len(self._off) - 1
+
+    def _make(self, i):
+        return _row_of(self._text[int(self._off[i]):int(self._off[i + 1])].tobytes())
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self[k] for k in range(*i.indices(len(self)))]
+        i = operator.index(i)
+        n = len(self)
+        if not -n <= i < n:
+            raise IndexError(i)
+        i %= n
+        got = self._made.get(i)
+        return got if got is not None else self._made.setdefault(i, self._make(i))     # (threads: one object wins)
+
+    def __iter__(self):
+        for i in range(len(self)):
+            got = self._made.get(i)
+            yield got if got is not None else self._make(i)
+
+
+class SharedAirportDB(AirportDB):
+    """AirportDB.lean() over a mapped file: every array a view of it, the queries AirportDB's own."""
+
+    def __init__(self, meta, arrays):
+        self.airports, self.helipads, self._by_airport = {}, [], {}
+        self._hp, self._hp_order, self._hp_lat = np.zeros((0, 2)), np.zeros(0, np.int64), np.zeros(0)
+        self.stats = Counter(meta["stats"])
+        self.snapshot = meta["snapshot"]
+        self._half_max = meta["half_max"]
+        for name in _SHARED_ARRAYS:
+            setattr(self, name, arrays[name[1:]])
+        self.runways = _MappedRunways(arrays["row_text"], arrays["row_off"])
+        if len(self.runways) != len(self._ids):
+            raise ValueError("airports: rows and arrays of different lengths")
+        self._derive()
+
+    def _derive(self):      # (the arrays _derive makes are in the file: the memos alone)
+        self._cells, self._group_of, self._infl, self._sel = {}, {}, {}, {}
+
+
+def shared_dir(cache_dir):
+    return os.path.join(cache_dir, "airports", "shared")
+
+
+def write_shared(cache_dir, db):
+    """db (the run's lean AirportDB) as the mapped file: (path, sha256 hex). Raises OSError (not written), ValueError or
+    TypeError (a row the file would not give back as it is)."""
+    rows = [_row_json(rw) for rw in db.runways]
+    for rw, b in zip(db.runways, rows):
+        back = _row_of(b)
+        if repr(back) != repr(rw):              # (repr: types, signed zeros and NaN too)
+            raise ValueError(f"airports: runway {rw.id} does not come back the same")
+    arrays = {name[1:]: getattr(db, name) for name in _SHARED_ARRAYS}
+    arrays["row_off"] = np.concatenate([[0], np.cumsum([len(b) for b in rows], dtype=np.int64)]).astype(np.int64)
+    arrays["row_text"] = np.frombuffer(b"".join(rows), np.uint8)
+    meta = {"snapshot": db.snapshot, "stats": dict(db.stats), "half_max": db._half_max}
+    body = sharedtables.pack(SHARED_KIND, SHARED_FORMAT, str(db.snapshot), meta, arrays)
+    return sharedtables.publish(shared_dir(cache_dir), SHARED_KIND, SHARED_FORMAT, str(db.snapshot), body)
+
+
+def read_shared(path, sha):
+    """The table write_shared published (SharedAirportDB). Raises OSError or ValueError (any damage)."""
+    try:
+        return SharedAirportDB(*sharedtables.load(path, sha, SHARED_KIND, SHARED_FORMAT))
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"{path}: {type(e).__name__}: {e}") from e
+
+
 # --- download, cache, refresh -------------------------------------------------------------------
 class AirportsUnavailable(IOError):
     """No copy on disk and the download failed (or --offline)."""
@@ -1432,15 +1545,23 @@ def load_for_run(cache_dir, fetcher, deadline_s=RUN_LOAD_S):
         run = None
         try:        # (no refresh here: an existing copy is used whatever its age, start_refresh renews it)
             sweep_runs(cache_dir)
+            sharedtables.sweep(shared_dir(cache_dir))
             store = Store(cache_dir, fetcher)
             db = store.load(max_age=float("inf"))
             with lock:
                 if due():
                     return
             try:
-                run = write_run(cache_dir, db.lean())
+                lean = db.lean()
+                run = write_run(cache_dir, lean)
             except OSError as e:
                 raise _RunFileError(e) from e
+            if SHARED_TABLES:       # (the mapped table behind the run file: (path, sha256, its path, its sha256))
+                try:
+                    run += write_shared(cache_dir, lean)
+                except Exception as e:
+                    log.warning("airports: no mapped runway table (%s: %s): each worker loads its own",
+                                type(e).__name__, e)
             with lock:
                 late = due()
             if not late:

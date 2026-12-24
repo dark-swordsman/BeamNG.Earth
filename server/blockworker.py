@@ -287,15 +287,24 @@ AIRPORTS_POINTER = "pointer"     # load_airports' mode for tools: the copy the p
 
 def load_airports(cache_dir, dem, airports):
     """An airportgrade.AirportGrader over the run's airport rows (no download). airports: the run file earthd's main
-    process wrote, (path, sha256) (airports.write_run, in every pool's init args): exactly those rows, or the worker
+    process wrote, (path, sha256) (airports.write_run, in every pool's init args; under BNGE_SHARED_TABLES the mapped
+    table's path and sha256 behind them, airports.write_shared: tried first): exactly those rows, or the worker
     does not start (an ERROR line and the exception: its pool is made again, never ground on other rows than its
     siblings', never an automatic 'off'); or AIRPORTS_POINTER (tools with no run file): the copy the pointer names,
     None with a warning when there is none. Any other value is no mode: ValueError (#1588 unit G design3)."""
     import airportgrade
     import airports as airportsmod
-    if isinstance(airports, tuple) and len(airports) == 2 and all(isinstance(v, str) for v in airports):
+    if isinstance(airports, tuple) and len(airports) in (2, 4) and all(isinstance(v, str) for v in airports):
+        if len(airports) == 4:      # (fork experiment BNGE_SHARED_TABLES: the same rows in a file every process maps)
+            try:
+                db = airportsmod.read_shared(*airports[2:])
+                log.info("airports: the runway table mapped (%d runways, %s)", len(db.runways), db.snapshot)
+                return airportgrade.AirportGrader(db, dem)
+            except (OSError, ValueError) as e:
+                log.warning("airports: the mapped runway table %s is not usable (%s: %s): this worker loads its own copy",
+                            airports[2], type(e).__name__, e)
         try:
-            db = airportsmod.read_run(*airports)
+            db = airportsmod.read_run(*airports[:2])
         except (OSError, ValueError, TypeError) as e:
             log.error("airports: this worker cannot read the run's runway file %s (%s: %s): it does not start",
                       airports[0], type(e).__name__, e)

@@ -278,6 +278,8 @@ ENV_INVENTORY = {
     "BNGE_WARM_READ": (ROUTE, "staging: files read ahead to warm the OS cache"),
     "BNGE_WIN_TRIM": (ROUTE, "budget: Windows working-set trim"),
     # --- route-only: new on this branch (NEW_ROUTE); none is set by any server start ---
+    "BNGE_SHARED_TABLES": (ROUTE, "airports: the runway table mapped from one file instead of a copy per worker, the same "
+                                  "rows and answers (tests/test_sharedtables.py)"),
     "BNGE_LIVE_LATE": (ROUTE, "earthd build_roads_geo: which pool runs a live road rebuild (same job, same args)"),
     "BNGE_LATE_PROCS": (ROUTE, "latework.processes: the late pool's process count (which process runs a job)"),
     "BNGE_ROAD_SLOTS": (ROUTE, "earthd: the road pool as n 1-process pools or one n-process executor (same jobs)"),
@@ -421,7 +423,7 @@ IGNORED_UNREAD = {
 # Route-only on this branch, keyed in 1.11.0 (a user who set one by hand gets new keys once). The server start sets
 # only these: BNGE_XPROC_LOCAL and BNGE_XPROC_ROOT for its own workers (above), and BNGE_DEM_LEDGER_KEY in a tokened
 # session, whose keys are the start's own anyway; none of the others.
-NEW_ROUTE = frozenset({"BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
+NEW_ROUTE = frozenset({"BNGE_SHARED_TABLES", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.
