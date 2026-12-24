@@ -2421,6 +2421,8 @@ class MapData:
             self._stand_ins_bytes = 0
         if out:
             maprelease.note(out)
+        if cip.LEAN and getattr(self, "cip", None) is not None:
+            self.cip.clear_memory()
         kept = self.__dict__.get("_lane_context")      # (the neighbour cells' raw layers the lane decode keeps)
         if kept is not None:
             with self._lock:

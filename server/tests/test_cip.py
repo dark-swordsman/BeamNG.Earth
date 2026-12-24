@@ -275,6 +275,65 @@ class Archive(unittest.TestCase):
         self.assertIsNone(cip.side_json(r, "t:rail", KEY))
         self.assertEqual(r.data_builds(), {}, "no weekly pin of it either")
 
+    def test_lean_reads_the_same_and_keeps_less(self):
+        """BNGE_CIP_LEAN: every section the same bytes, the parts found the same, the files and decoded sections kept
+        only to their caps, and let go with the map data's memory."""
+        import bnwt
+        import mapdata
+        import memcaps
+        import netfetch
+        keys = [mapcells.CellKey(14, 4705 + i, 6244) for i in range(6)]
+        cells = {k: {"m:water": {"a": np.random.default_rng(i).random(40_000)}, "t:rail": b"%d" % i}
+                 for i, k in enumerate(keys)}
+        release, _ = self._build(cells)
+
+        def reader(name):
+            return cip.Reader(os.path.join(self.tmp, name), netfetch.Fetcher(offline=True), release,
+                              base=os.path.join(self.tmp, "out"))
+        plain = reader("plain")
+        with mock.patch.object(cip, "LEAN", True), mock.patch.object(cip, "LEAN_TILE_MB", 0.1):
+            lean = reader("lean")
+            for _ in range(2):
+                for k in keys:
+                    self.assertEqual(lean.one(k, "m:water")["a"].tobytes(), plain.one(k, "m:water")["a"].tobytes())
+                    self.assertEqual(lean.one(k, "t:rail"), plain.one(k, "t:rail"))
+            self.assertLessEqual(lean._mem_bytes, 0.1e6)
+            self.assertEqual(lean._mem_bytes, sum(map(len, lean._mem.values())))
+            self.assertGreater(plain._mem_bytes, 0.2e6)
+            self.assertEqual(lean.data_builds(), plain.data_builds())
+            self.assertNotIn("parts", lean.manifest())
+            with mock.patch.object(memcaps, "cap", lambda name: int(0.8e6)):
+                lean.one(keys[0], "t:rail")
+                lean.one(mapcells.CellKey(14, 4705, 6244), "m:water")
+                lean._dec.clear(), lean._dec_sizes.clear()
+                lean._dec_bytes = 0
+                for k in keys:
+                    lean.one(k, "m:water")
+                self.assertLessEqual(lean._dec_bytes, 0.7e6)
+                self.assertEqual(lean._dec_bytes, sum(lean._dec_sizes.values()))
+            md = mapdata.MapData.__new__(mapdata.MapData)
+            import threading
+            from collections import OrderedDict
+            md._mem, md._slim, md._mem_lock, md.cip = OrderedDict(), {}, threading.Lock(), lean
+            md.rail_tags = md.lane_tags = None
+            md.clear_memory()
+            self.assertEqual((lean.held(), len(lean._dec), len(lean._mem)), (0, 0, 0))
+            self.assertEqual(lean.one(keys[1], "m:water")["a"].tobytes(), plain.one(keys[1], "m:water")["a"].tobytes())
+        # the parts of any range of tile ids: the list's own answer
+        rng = np.random.default_rng(3)
+        edges = np.unique(rng.integers(0, 5000, 400))
+        edges = edges[:len(edges) // 2 * 2].reshape(-1, 2)
+        parts = [{"first": int(a), "last": int(b), "file": f"cells.{i}.pmtiles"} for i, (a, b) in enumerate(edges)]
+        arch = plain.archive()
+        arch._parts = [(p["first"], p["last"], bnwt.Part(arch, i, p["file"])) for i, p in enumerate(parts)]
+        arch._firsts = [p[0] for p in arch._parts]
+        compact = bnwt._Parts(arch, parts)
+        near = sorted({int(v) + d for v in edges.ravel() for d in (-1, 0, 1)})
+        for a in near[::3] + [0, 6000]:
+            for n in (1, 7, 300):
+                self.assertEqual([(p.i, p.url) for p in compact.between(a, a + n)],
+                                 [(p.i, p.url) for p in arch.parts_in(a, a + n)], (a, n))
+
 
 if __name__ == "__main__":
     unittest.main()

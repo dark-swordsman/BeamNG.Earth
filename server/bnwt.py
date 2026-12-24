@@ -294,10 +294,38 @@ class Part(pmtiles.Archive):
         return got
 
 
+class _Parts:
+    """An index's parts, [(first tile id, last tile id, Part)] in order, as arrays: a Part (its header, lock and leaf
+    directories) is made when its tiles are asked for (cip.LEAN: the planet build's 17,203 were ~21 MB a process)."""
+
+    def __init__(self, arch, parts):
+        self.arch = arch
+        self.first = np.array([int(p["first"]) for p in parts], np.int64)
+        self.last = np.array([int(p["last"]) for p in parts], np.int64)
+        names = [str(p["file"]).encode() for p in parts]
+        self.off = np.cumsum([0] + [len(n) for n in names], dtype=np.int64)
+        self.names = b"".join(names)
+        self.made = {}
+
+    def part(self, i):
+        got = self.made.get(i)
+        if got is None:
+            name = self.names[int(self.off[i]):int(self.off[i + 1])].decode()
+            got = self.made.setdefault(i, Part(self.arch, i, name))
+        return got
+
+    def between(self, a, b):
+        """Archive.parts_in(a, b)."""
+        i = max(0, int(np.searchsorted(self.first, a, "right")) - 1)
+        j = int(np.searchsorted(self.first, b, "left"))
+        return [self.part(k) for k in range(i, j) if self.last[k] >= a]
+
+
 class Archive:
     """One archive of a release: its index (coverage, parts by tile-id range), the parts, the tiles on disk."""
 
     LANE = LANE             # (netfetch's lane of its host: cip.Archive's own)
+    LEAN = False            # its parts as _Parts, and no list of them in meta (cip.LEAN)
 
     def __init__(self, reader, name):
         self.r, self.name = reader, name
@@ -355,6 +383,10 @@ class Archive:
         m = json.loads(b)
         self._check(m)
         self._cover = [tuple(int(v) for v in r) for r in m["coverage"]]
+        if self.LEAN:
+            self._parts = _Parts(self, m["parts"])
+            self.meta = {k: v for k, v in m.items() if k not in ("parts", "shards")}
+            return
         self._parts = [(int(p["first"]), int(p["last"]), Part(self, i, p["file"])) for i, p in enumerate(m["parts"])]
         self._firsts = [p[0] for p in self._parts]
         self.meta = m
@@ -374,6 +406,8 @@ class Archive:
 
     def parts_in(self, a, b):
         """The parts holding tile ids of [a, b)."""
+        if self.LEAN:
+            return self._parts.between(a, b)
         i = max(0, bisect.bisect_right(self._firsts, a) - 1)
         out = []
         for first, last, part in self._parts[i:]:
@@ -532,7 +566,7 @@ class Reader(pmtiles.Reader):
                     if not os.path.exists(arch._tile_path(*_zxy(t))):
                         by_content.setdefault((part.i, off, ln), []).append(t)
         stats["tiles"] += len(have)
-        parts = {p.i: p for _f, _l, p in arch._parts}
+        parts = arch._parts.made if arch.LEAN else {p.i: p for _f, _l, p in arch._parts}
         todo = sorted(by_content)
         i = 0
         while i < len(todo):                # (chunks of tiles near each other in one part)
