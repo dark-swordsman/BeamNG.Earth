@@ -61,6 +61,7 @@ import hkdtm as hkdtmmod
 import hklidar
 import hrdem as hrdemmod
 import lidarbc as lidarbcmod
+import memcaps
 import mtrelease
 from mtrelease import COVERAGE_URL, MT_RELEASE, mapterhorn_cache_prefix, pinned_release, release_dir
 import netfetch
@@ -735,6 +736,7 @@ class Dem:
         # readers were told: a cell planned later from the kept stand-in counted as complete), and it is made again
         # after SHORT_RETRY_S (kept, it stood in for the session: no read of it was ever complete again)
         self._lru_short = {}
+        memcaps.track("dem", self.held_memory)
         self._inflight = {}             # (z, x, y) -> Future
         self._lock = threading.Lock()
         # (z, x, y) -> (raw body, decoded tile) of an unbound Mapterhorn read that _bound decoded before binding it (a
@@ -796,6 +798,17 @@ class Dem:
             except OSError:
                 continue
 
+
+    def _tiles_kept(self):
+        """The decoded tiles this process keeps: mem_tiles, or fewer by memcaps' cap (1 MB each; not the memory-mapped
+        mirror's, whose pages are the system's; never under a sample's 16)."""
+        cap = memcaps.cap("dem") if MIRROR_ZSTD else None
+        return self.mem_tiles if cap is None else min(self.mem_tiles, max(16, cap // (TILE * TILE * 4)))
+
+    def held_memory(self):
+        """The bytes of the decoded tiles kept (memcaps' log)."""
+        with self._lock:
+            return memcaps.held_bytes(self._lru)
 
     def clear_memory(self):
         """Drop the decoded tiles kept in memory (budget.maybe_shed)."""
@@ -2066,6 +2079,8 @@ class Dem:
                 else:
                     futs[k] = self._inflight[k] = pool.submit(self._as, caller, self._load_marked, k)
                     new.append(k)
+        memcaps.hit("dem", len(out))
+        memcaps.miss("dem", len(new))
         for marks in short:     # (kept copies made short of something: this reader is too)
             _replay(marks)
         # Outside the lock: the callback runs at once if the future is already done.
@@ -2109,7 +2124,7 @@ class Dem:
             self._lru_short.pop(key, None)
         else:
             self._lru_short[key] = marks
-        while len(self._lru) > self.mem_tiles:
+        while len(self._lru) > self._tiles_kept():
             self._lru_short.pop(self._lru.popitem(last=False)[0], None)
 
     def _load_marked(self, key):

@@ -52,6 +52,7 @@ import missindex
 import os
 import struct
 import threading
+import weakref
 from collections import OrderedDict
 from runtimeprofiler import ThreadPoolExecutor
 from dataclasses import dataclass, replace as dc_replace
@@ -65,6 +66,7 @@ import dem as demmod
 import fast     # Rust kernels (earthfast): the warp, mips and BC1 blocks
 import dmath
 import dnp
+import memcaps
 import netfetch
 import revisit
 import season
@@ -650,6 +652,9 @@ class FarPhoto:
         return size
 
 
+_ALL = weakref.WeakSet()    # this process's Imagery objects: memcaps' cap is shared out among them
+
+
 class Imagery:
     disk = cachemod.NONE    # the server's cache.Cache (last use per file, the size cap); set by earthd
     # strict: a source that fails (offline: its tile not on disk) fails the render instead of the next source
@@ -712,10 +717,25 @@ class Imagery:
         self._far_keys = {}                 # ... tag -> (its item, its lazy keys, [any fetched]) (the warm thread's)
         self._inflight = {}
         self._lock = threading.RLock()     # RLock: a done future's callback runs at once
+        _ALL.add(self)
+        memcaps.track("photo", self.held_memory)
         self._sharp = {}                    # sharp_zoom: (lat, lon) ~5 km square -> zoom
         self._local = threading.local()     # per fetch thread: the kind of the request being loaded
         self.stats = {}                     # counters ("usgs:net", "eox2016:404", ...), and fetch times
         self.fetch_ms = []                  # network fetch latencies (ms), for the log / measurements
+
+    @staticmethod
+    def _kept(most, part):
+        """How many 192 KB tiles one of the memories keeps: most, or fewer by this object's part of memcaps' cap, never
+        under 32 (two far textures' tiles)."""
+        cap = memcaps.cap("photo")
+        return most if cap is None else min(most, max(32, int(part * cap / max(1, len(_ALL)) / (256 * 256 * 3))))
+
+    def held_memory(self):
+        """The bytes of its tiles in memory (memcaps' log)."""
+        with self._lock:
+            return self._fin_bytes + memcaps.held_bytes([t.rgb for t in self._lru.values() if t is not None],
+                                                        [d[1] for d in self._fin_rgb.values()])
 
     def clear_memory(self):
         """Release source pixels and finished textures, keeping their disk files and in-flight work."""
@@ -1931,7 +1951,7 @@ class Imagery:
                 del self._inflight[key]
             if not fut.cancelled() and fut.exception() is None:
                 self._lru[key] = fut.result()
-                while len(self._lru) > self.mem_tiles:
+                while len(self._lru) > self._kept(self.mem_tiles, 0.4):
                     self._lru.popitem(last=False)
 
     # --- the finished pyramid (geotiles phase 3a) ------------------------------------------------
@@ -2064,7 +2084,9 @@ class Imagery:
                 self._fin_bytes -= old.nbytes()
             self._fin[key] = f
             self._fin_bytes += f.nbytes()
-            while self._fin_bytes > self.mem_finished and len(self._fin) > 1:
+            cap = memcaps.cap("photo")
+            most = self.mem_finished if cap is None else min(self.mem_finished, 0.35 * cap / max(1, len(_ALL)))
+            while self._fin_bytes > most and len(self._fin) > 1:
                 self._fin_bytes -= self._fin.popitem(last=False)[1].nbytes()
 
     def finished(self, keys, pending=None):
@@ -2077,6 +2099,7 @@ class Imagery:
         for k in keys:
             with self._lock:
                 f = self._fin.get(k)
+                (memcaps.miss if f is None else memcaps.hit)("photo")
                 if f is not None:
                     self._fin.move_to_end(k)
             if f is None:
@@ -2327,7 +2350,7 @@ class Imagery:
                             key, f = jpeg_of[i]
                             self._fin_rgb[key] = (f, rgb)
                             self._fin_rgb.move_to_end(key)
-                    while len(self._fin_rgb) > MEM_DECODED:
+                    while len(self._fin_rgb) > self._kept(MEM_DECODED, 0.25):
                         self._fin_rgb.popitem(last=False)
             if hits:
                 used[store_of(src)] = used.get(store_of(src), 0) + int(hits)     # (bngs2fine: bngs2's credit)

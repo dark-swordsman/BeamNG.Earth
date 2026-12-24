@@ -29,9 +29,11 @@ import os
 import fast
 import geodesy
 import threading
+import weakref
 from collections import OrderedDict
 
 import numpy as np
+import memcaps
 import staging
 from PIL import Image
 
@@ -143,6 +145,11 @@ def grid_u(frame, elev_fn, cx=0.0, cy=0.0, size=SIZE, keep=None):
     return surface(frame, elev_fn, xs, ys, keep)[1]
 
 
+CHUNK_BYTES = CHUNK * CHUNK * 8
+CHUNKS_LEAST = 5 * (SIZE // CHUNK) ** 2     # (memcaps' cap never takes a frame under this many: 5 blocks')
+_CACHES = weakref.WeakSet()
+
+
 class ChunkCache:
     """Surface heights (grid_u's values) and optional geodetic coordinates per CHUNK×CHUNK lattice chunk of one frame,
     so a block that moved by a grid step computes only its new samples (a 512² block moving 128 m shares 7/8 of its samples
@@ -156,10 +163,13 @@ class ChunkCache:
         self.dirty = set()                      # chunks computed in a build that read something short (blockcache.py:
                                                 # never kept on disk, nor any block made with them)
         self.lock = threading.Lock()
+        _CACHES.add(self)
+        memcaps.track("chunks", self.held_memory)
 
     def get(self, k):
         with self.lock:
             got = self.chunks.get(k)
+            (memcaps.miss if got is None else memcaps.hit)("chunks")
             if got is not None:
                 self.chunks.move_to_end(k)
                 if k in self.geo:
@@ -179,6 +189,20 @@ class ChunkCache:
     def _trim_geo(self):
         while len(self.geo) > CHUNK_GEO_CACHE:
             self.geo.popitem(last=False)
+        cap = memcaps.cap("chunks")
+        if cap is not None:         # (this frame's part; the coordinates first, worked out again exactly. Never fewer
+            #                         chunks than a build's own and its neighbours': CHUNKS_LEAST, its dirty marks go with them)
+            cap //= max(1, len(_CACHES))
+            while self.geo and len(self.chunks) * CHUNK_BYTES + len(self.geo) * 2 * CHUNK_BYTES > cap:
+                self.geo.popitem(last=False)
+            while len(self.chunks) > CHUNKS_LEAST and len(self.chunks) * CHUNK_BYTES > cap:
+                k, _ = self.chunks.popitem(last=False)
+                self.dirty.discard(k)
+
+    def held_memory(self):
+        """Its bytes (memcaps' log)."""
+        with self.lock:
+            return memcaps.held_bytes(self.chunks, self.geo)
 
     def put_geo(self, k, geo):
         with self.lock:

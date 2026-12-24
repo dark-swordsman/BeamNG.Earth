@@ -8385,23 +8385,8 @@ def mapped_plan(p, fn):
 
 
 def _pack_bytes(pack):
-    """The bytes of a PlanPack's arrays, its last slope window's (_batter_window) with them. A window's array that is
-    a view of the pack's, or shared by two names, counts once."""
-    seen, n = set(), 0
-    stack = [pack]
-    while stack:
-        o = stack.pop()
-        if isinstance(o, np.ndarray):
-            while isinstance(o.base, np.ndarray):
-                o = o.base
-            if id(o) not in seen:
-                seen.add(id(o))
-                n += o.nbytes
-        elif isinstance(o, (tuple, list)):
-            stack.extend(o)
-        elif hasattr(o, "__dict__"):
-            stack.extend(list(vars(o).values()))
-    return n
+    """The bytes of a PlanPack's arrays, its last slope window's (_batter_window) with them."""
+    return memcaps.held_bytes(pack)
 
 
 def _new_plan_bytes(plans, cells_own):
