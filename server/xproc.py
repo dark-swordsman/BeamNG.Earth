@@ -1171,6 +1171,12 @@ def release(lock):
     _WAKE.set()
 
 
+def hand_over(lock):
+    """The calling thread's lock is another thread's of this process to release from now on (holds_none: not this
+    thread's any more)."""
+    getattr(_MINE, "held", set()).discard(where(lock))
+
+
 def break_dead(lock, seen=None):
     """Remove lock when its holder is gone, under its guard: its holder read again there (alive: kept), and
     with seen (the token the caller saw with the dead holder) only that same lock, never a new holder's that another

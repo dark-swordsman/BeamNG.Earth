@@ -82,6 +82,23 @@ def _array_value(spec, scalar):
     return a[0] if scalar else a.reshape(shape).copy()
 
 
+def value(v):
+    """The value _enc(v) was made from (its JSON read back)."""
+    if type(v) is list:
+        return [value(x) for x in v]
+    if type(v) is dict:
+        if len(v) == 1:
+            (k, x), = v.items()
+            if k == _T:
+                return tuple(value(y) for y in x)
+            if k == _D:
+                return {value(a): value(b) for a, b in x}
+            if k in (_A, _S):
+                return _array_value(x, k == _S)
+        return {k: value(x) for k, x in v.items()}
+    return v
+
+
 def key(code, stamp, rails, lanes, switches, osm):
     """The key of a decode: the code, the layer file's stamp, the rail / lane / OSM road tags' builds it joined, the
     switches."""
@@ -284,6 +301,8 @@ def _write(d, want, table, raw, meta):
 ASYNC = os.environ.get("BNE_ROADS_DEC_ASYNC", "on") not in ("off", "0", "false")
 PENDING_MAX = 16            # writes queued at most (~2.6 MB a city cell's; past it the decode writes its own)
 _queue = []
+_writing = []               # (folder, key) of the write the writer thread is at
+_after = {}                 # (folder, key) -> [functions to call once its write is over] (after)
 _cv = threading.Condition()
 _busy = [0]
 _thread = []
@@ -317,6 +336,7 @@ def _writer():
                 _cv.wait()
             got, on_written = _queue.pop(0)
             _busy[0] += 1
+            _writing.append(got[:2])
         try:
             size = _write(*got)
             if size and on_written is not None:
@@ -326,7 +346,25 @@ def _writer():
         finally:
             with _cv:
                 _busy[0] -= 1
+                _writing.remove(got[:2])
+                calls = _after.pop(got[:2], ())
                 _cv.notify_all()
+            for fn in calls:
+                try:
+                    fn()
+                except Exception as e:
+                    log.debug("road layer write's end: %s: %s", type(e).__name__, e)
+
+
+def after(d, want, fn):
+    """Call fn() once this process's write of folder d under key want is over, on the writer thread; at once, here, when
+    none is queued or being written (written already, or never)."""
+    with _cv:
+        if (d, want) in _writing or any(g[0] == d and g[1] == want for g, _cb in _queue):
+            _after.setdefault((d, want), []).append(fn)
+            return False
+    fn()
+    return True
 
 
 def flush(timeout=None):
