@@ -262,7 +262,8 @@ def rebuild_stats(R, engine, H, mins, skip_s):
             c["over50"] += 1
             c["lost_ms"] = r1(c["lost_ms"] + slow[f] - 50)
     out = {"n": len(rows), "per_min": r1(len(rows) / mins), "causes": causes, "log_on": R.get("logOn"), "parts": R.get("parts"),
-           "refresh_on": R.get("refreshOn"), "refresh": R.get("refresh"), "ahead_lead_s": R.get("aheadLeadS")}
+           "refresh_on": R.get("refreshOn"), "refresh": R.get("refresh"), "ahead_lead_s": R.get("aheadLeadS"),
+           "keep_same": R.get("keepSame"), "skins_kept": R.get("skinsKept")}
     if engine:
         out["engine"] = {"n": len(engine), "mean_ms": r1(st.mean(e[0] for e in engine) * 1000),
                          "max_ms": r1(max(e[0] for e in engine) * 1000), "mean_mb": r1(st.mean(e[2] for e in engine))}

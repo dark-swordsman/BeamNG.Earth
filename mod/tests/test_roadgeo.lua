@@ -195,6 +195,37 @@ roads.collisionRebuilt()
 T.check(roads.settledFor(1, car.x, car.y), 'settled: the geotile under the car made with its skin')
 T.check(roads.readyAround(1, car.x, car.y, 50) == false or true, 'readyAround runs')
 
+do  -- KEEP_SAME_SKIN: the same skin sent again (its digest h) is left alone, anything else is applied as before
+  local made = function() return S.calls['createObject_TSStatic'] or 0 end
+  local function send(h, keep)
+    local m = skinOf(1, A)
+    m.h = h
+    roads.KEEP_SAME_SKIN = keep
+    local n = made()
+    T.check(roads.onSkin(m, 1) == true, 'the skin accepted')
+    run(1, A)
+    return made() - n
+  end
+  local all = send('aa', false)
+  T.check(all >= 3 and send('aa', false) == all, 'off: the same skin made again, every part')
+  T.check(send('aa', true) == 0 and roads.skinsKept == 1, 'on: the same skin kept, nothing made')
+  T.check(#objsWith('rs_1_road') == 1 and #objsWith('rs_1_walk.') == 1, '... its parts still there, once')
+  T.check(send('bb', true) == all and roads.skinsKept == 1, 'on: another digest is made')
+  T.check(send(nil, true) == all and send(nil, true) == all, 'on: no digest (an older server): made')
+  T.check(send('bb', true) == all, 'after one without a digest: made')
+  local o = objsWith('rs_1_road')[1]
+  o:delete()
+  T.check(send('bb', true) == all and #objsWith('rs_1_road') == 1, 'on: a part gone: the whole skin made again')
+  local kept = roads.skinsKept
+  T.check(roads.onSkin((function() local m = skinOf(1, A); m.h = 'cc'; return m end)(), 1), 'another one arrives')
+  T.check(roads.onSkin((function() local m = skinOf(1, A); m.h = 'cc'; return m end)(), 1) and roads.skinsKept == kept + 1,
+    'on: the same one while its parts are still queued: kept')
+  run(1, A)
+  T.check(#objsWith('rs_1_road') == 1 and #objsWith('rs_1_walk.') == 1 and #objsWith('rs_1_puddle') == 1, '... and made once')
+  roads.KEEP_SAME_SKIN = false
+  roads.collisionRebuilt()
+end
+
 -- the rebase to B: nothing made or deleted, everything placed again
 local made0 = S.calls['createObject_TSStatic'] or 0
 local del0 = S.calls['delete_TSStatic'] or 0

@@ -229,7 +229,8 @@ function R.dump(dir)
   end
   writeFile(dir .. '/rebuilds.json', jsonEncode({ rebuilds = R.rebuilds or {}, parts = loaded('rebuildlog', 'stats'),
     logOn = loaded('rebuildlog', 'on') or false, refreshOn = loaded('refreshhold', 'ON') or false,
-    refresh = loaded('refreshhold', 'stats'), aheadLeadS = loaded('roads', 'AHEAD_LEAD_S') }))
+    refresh = loaded('refreshhold', 'stats'), aheadLeadS = loaded('roads', 'AHEAD_LEAD_S'),
+    keepSame = loaded('roads', 'KEEP_SAME_SKIN') or false, skinsKept = loaded('roads', 'skinsKept') }))
   return jsonEncode({ bins = #(R.bins or {}), spikes = #(R.spikes or {}), hitches = #(R.hitches or {}), dir = dir })
 end
 

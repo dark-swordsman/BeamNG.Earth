@@ -112,6 +112,7 @@ class SkinResendTest(unittest.TestCase):
         self.assertGreaterEqual(r, 1)
         self.assertEqual(sent, list(range(2, 2 + r)) + [1 + r] * 3)
         self.assertTrue(all(m["path"] == "/x/rs.json" for m in self.conn.skins()))
+        self.assertTrue(all(m["h"] == "s1" for m in self.conn.skins()))       # (the digest: the mod may keep what it has)
 
     def test_a_changed_skin_starts_its_resends_again(self):
         self.first_short()

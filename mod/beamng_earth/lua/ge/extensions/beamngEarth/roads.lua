@@ -1350,7 +1350,27 @@ function M.onGeoTile(msg, currentAnchor, a)
   return true
 end
 
--- Server message `roads_skin` {anchorId, key, data / path, slots}: the draped surfaces of a geotile for this anchor.
+-- (switch, off by default: docs/research/game-smooth-02-bridge-and-resends.md) A skin the server sends again with the
+-- digest of the one the tile has (msg.h: its description's and all its files' bytes; roads.py sends a short tile's skin
+-- up to three times like that, for a mod that failed to apply it) is left as it is: no mesh made again, no collider,
+-- no collision rebuild. Only when every part of it is there or still queued: one that failed is made again as before.
+M.KEEP_SAME_SKIN = false
+M.skinsKept = 0
+function M.sameSkin(t, msg)
+  local sk = t.skin
+  if type(msg.h) ~= 'string' or msg.swap ~= nil or not sk or sk.h ~= msg.h or sk.anchor ~= msg.anchorId
+    or sk.cliffs ~= M._cliffsOn or not sk.road or (swapState and swapState.tiles[t]) then return false end
+  local queued = {}
+  for _, list in ipairs({ walkQ, parked, held }) do
+    for _, q in ipairs(list) do if q.tile == t and q.skin then queued[q.what] = true end end
+  end
+  for _, w in ipairs(M.SKIN_WHATS) do
+    if sk[w] and not queued[w] and not (t[w] and scenetree.findObjectById(t[w])) then return false end
+  end
+  return true
+end
+
+-- Server message `roads_skin` {anchorId, key, h, data / path, slots}: the draped surfaces of a geotile for this anchor.
 -- The old skin's objects stay until the new ones are made (per part; what the new skin lacks: with its road mesh).
 function M.onSkin(msg, currentAnchor)
   local t = tiles[geoKey(msg.key)]
@@ -1362,6 +1382,11 @@ function M.onSkin(msg, currentAnchor)
     end
   end
   if not t or msg.anchorId ~= currentAnchor then release(); return false end
+  if M.KEEP_SAME_SKIN and M.sameSkin(t, msg) then
+    release()
+    M.skinsKept = M.skinsKept + 1
+    return true
+  end
   local ok, data = true, msg.data
   if type(data) ~= 'table' then ok, data = pcall(jsonDecode, readFile(msg.path) or '') end
   if not ok or type(data) ~= 'table' then release(); lastError = 'unreadable road skin ' .. tostring(msg.path); return false end
@@ -1420,7 +1445,7 @@ function M.onSkin(msg, currentAnchor)
   t.colWant.walk, t.colWant.walkcol = nil, nil
   local pv = type(data.pivot) == 'table' and data.pivot or {}
   local hadSkin = t.skin ~= nil
-  t.skin = { anchor = msg.anchorId, anchorObj = anchorObj, pending = 0,
+  t.skin = { anchor = msg.anchorId, anchorObj = anchorObj, pending = 0, h = msg.h, cliffs = M._cliffsOn,
     pivot = { tonumber(pv[1]) or t.cx or 0, tonumber(pv[2]) or t.cy or 0, tonumber(pv[3]) or 0 }, q = tonumber(data.q) or 0 }
   local road = type(data.road) == 'table' and data.road.shape and type(data.road.pos) == 'table' and data.road
   M.loadWalkMaterials(data.walk)

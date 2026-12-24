@@ -18313,6 +18313,9 @@ class GeoTracker:
 
         def skin_msg(path, token=None):
             m = {"type": "roads_skin", "anchorId": aid, "key": gkey, "path": path}
+            h = (sk0[1] or {}).get("h") if len(sk0) > 1 else None
+            if h is not None:           # (its digest: the mod may keep the same one it has, roads.lua KEEP_SAME_SKIN)
+                m["h"] = h
             if token is not None:       # (staged by the mod, committed with the swap's terrain)
                 m["swap"] = token
             data = staging.inline_from(pre, out_dir, path)
