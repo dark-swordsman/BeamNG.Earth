@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import memcaps  # noqa: E402
 
 COMPACT = {"main": 1, "block": 1, "road": 2, "far": 1}
+SMALL = {"main": 1, "block": 1, "road": 3, "far": 1, "late": 1}
 LARGE = {"main": 1, "block": 2, "road": 3, "far": 3, "farbld": 1, "late": 1}
 
 
@@ -22,23 +23,37 @@ class MemCapsTest(unittest.TestCase):
         self.assertTrue(all(memcaps.cap(c) is None for c in memcaps.CACHES))
 
     def test_tables(self):
-        for r, row in memcaps.SHARES.items():
-            self.assertEqual(sum(row.values()), 100, r)
-            self.assertEqual(set(row), set(memcaps.CACHES))
-            self.assertIn(r, memcaps.WORK_MB)
-            self.assertIn(r, memcaps.WEIGHT)
+        for r in memcaps.WORK_MB:
+            self.assertEqual({"mapdata", *memcaps.SMALL_MB[r]}, set(memcaps.CACHES), r)
+            self.assertIn(r, memcaps.MAP_VALUE)
+            self.assertIn(r, memcaps.MAP_GOOD_MB)
 
     def test_plan_fits(self):
-        for layout, limit in ((COMPACT, 8192), (LARGE, 16384)):
+        for layout, limit in ((SMALL, 8192), (LARGE, 10240), (LARGE, 16384)):
             got, total = memcaps.plan(limit, layout)
             self.assertLessEqual(total, limit)
-            held = sum(n * sum(got[r].values()) for r, n in layout.items()) / 2 ** 20
-            self.assertGreater(held, 0.3 * limit)
+            for r, caps in got.items():
+                self.assertGreaterEqual(caps["mapdata"], memcaps.MAP_FLOOR_MB[r] * 2 ** 20)
+                self.assertLessEqual(caps["mapdata"], memcaps.MAP_WANT_MB * 2 ** 20)
+                for c, mb in memcaps.SMALL_MB[r].items():
+                    self.assertGreaterEqual(caps[c], mb * 2 ** 20)
+                    self.assertEqual(caps[c] > 0, mb > 0)
+
+    def test_the_room_goes_to_the_map_layers_first(self):
+        got, total = memcaps.plan(8192, SMALL)
+        self.assertGreater(total, 8192 - 5, "all of it used")
+        self.assertGreater(got["block"]["mapdata"], got["road"]["mapdata"])
+        self.assertGreater(got["road"]["mapdata"], got["main"]["mapdata"])
+        self.assertEqual(got["road"]["dem"], 32 * 2 ** 20)
+        got, _ = memcaps.plan(20480, LARGE)
+        self.assertEqual({c["mapdata"] for c in got.values()}, {memcaps.MAP_WANT_MB * 2 ** 20})
+        self.assertEqual(got["road"]["dem"], 64 * 2 ** 20)
 
     def test_too_many_processes_said(self):
-        got, total = memcaps.plan(4096, LARGE)
-        self.assertGreater(total, 4096)
-        self.assertEqual(got["road"]["mapdata"], memcaps.FLOOR_MB["mapdata"] * 2 ** 20)
+        got, total = memcaps.plan(8192, LARGE)
+        self.assertGreater(total, 8192)
+        self.assertEqual(got["road"]["mapdata"], memcaps.MAP_FLOOR_MB["road"] * 2 ** 20)
+        self.assertEqual(got["block"]["mapdata"], memcaps.MAP_FLOOR_MB["block"] * 2 ** 20)
 
     def test_publish_then_worker(self):
         import budget
@@ -54,6 +69,18 @@ class MemCapsTest(unittest.TestCase):
     def test_by_hand(self):
         with mock.patch.dict(os.environ, {"BNGE_MEM_CAP_MB": "plans=48, dem=x,nope=3,sea=0"}):
             self.assertEqual((memcaps.cap("plans"), memcaps.cap("dem"), memcaps.cap("sea")), (48 * 2 ** 20, None, None))
+
+    def test_by_hand_for_one_kind(self):
+        with mock.patch.dict(os.environ, {"BNGE_MEM_CAP_MB": "mapdata=100,block.mapdata=192,nope.dem=3,road.x=1"}):
+            self.assertEqual(memcaps.cap("mapdata"), 100 * 2 ** 20)
+            memcaps.set_role("block")
+            self.assertEqual((memcaps.cap("mapdata"), memcaps.cap("dem")), (192 * 2 ** 20, None))
+            hand = memcaps._overrides()
+        self.assertEqual(set(hand), {"mapdata", "block.mapdata"})
+        got, total = memcaps.plan(8192, SMALL, {"block.mapdata": 250 * 2 ** 20})
+        self.assertEqual(got["block"]["mapdata"], 250 * 2 ** 20)
+        self.assertGreater(got["road"]["mapdata"], memcaps.plan(8192, SMALL)[0]["road"]["mapdata"], "the rest shared")
+        self.assertLessEqual(total, 8192)
 
     def test_admit(self):
         with mock.patch.object(memcaps, "ADMIT", True), mock.patch.object(memcaps, "_started", []):

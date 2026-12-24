@@ -9,15 +9,17 @@ The interface (a cache's owner needs only these):
 
 BNGE_MEM_CAPS=1       caps from the server's limit (budget.LIMIT_MB) and its processes (publish: earthd, before the
                       workers start). Off (the default): cap() is None.
-BNGE_MEM_CAP_MB=...   "plans=48,dem=64": those caches' caps in MB in every process, whether or not the other is on.
+BNGE_MEM_CAP_MB=...   "plans=48,dem=64": those caches' caps in MB in every process, whether or not the other is on;
+                      "block.mapdata=192": in that kind of process (ROLES) alone, before one for every process. With
+                      BNGE_MEM_CAPS the rest is divided round them.
 BNGE_MEM_ADMIT=1      a far job starts only where its room is there (admit_mb, pools.RespawningPool._open).
 BNGE_CACHE_LOG_S=s    a log line per process every s: each cache's MB held, its cap, hits and misses since the last.
 
 BNGE_SHED_MORE=1      more caches answer a memory shed: the merged plan sets and the sea rasters in every process, the
                       photos in the server's own (register_sheds).
 
-Caps change what is kept, never what is made. The tables below are first guesses from one snapshot of a cold downtown
-drive (docs/research/server-ram-06-bounds.md): not tuned."""
+Caps change what is kept, never what is made. The tables below come from four runs of one cold drive, one run each
+(docs/research/server-ram-06-bounds.md); what is by hand says so."""
 import json
 import logging
 import os
@@ -32,23 +34,34 @@ CACHES = ("mapdata", "cip", "dem", "plans", "chunks", "photo", "sea")
 # A role's processes: pool name -> role (pools._named_init); the server's own process is "main".
 ROLES = {"block": "block", "photo": "photo", "far tile": "far", "road tile": "road", "far building": "farbld",
          "late": "late", "fast pre-cache": "road"}
-# MB a process holds beside these caches while it works (its start 108 MB; the snapshot's rest, objects, native memory
-# and freed memory not given back, was ~470 a process).
-WORK_MB = {"main": 900, "block": 550, "road": 550, "far": 400, "farbld": 400, "late": 400, "photo": 300}
+# MB a process holds beside these caches while it works: about the 90th percentile of anon + swap less the caches held, in
+# two 8 GB runs of one cold drive (docs/research/server-ram-06-bounds.md); photo a guess (no such process ran).
+WORK_MB = {"main": 1350, "block": 950, "road": 700, "far": 350, "farbld": 330, "late": 350, "photo": 300}
 HEADROOM = 0.08                     # of the limit, left for the jobs' peaks
-WEIGHT = {"main": 1.0, "block": 1.2, "road": 1.4, "far": 1.0, "farbld": 0.7, "late": 0.8, "photo": 0.5}
-# Each role's part of its process's cache room (each row adds up to 100)
-SHARES = {
-    "main": dict(mapdata=35, cip=5, dem=15, plans=5, chunks=0, photo=35, sea=5),
-    "block": dict(mapdata=35, cip=10, dem=20, plans=15, chunks=10, photo=5, sea=5),
-    "road": dict(mapdata=48, cip=12, dem=15, plans=20, chunks=0, photo=0, sea=5),
-    "far": dict(mapdata=35, cip=10, dem=30, plans=10, chunks=0, photo=10, sea=5),
-    "farbld": dict(mapdata=60, cip=10, dem=25, plans=5, chunks=0, photo=0, sea=0),
-    "late": dict(mapdata=48, cip=12, dem=15, plans=20, chunks=0, photo=0, sea=5),
-    "photo": dict(mapdata=30, cip=5, dem=20, plans=0, chunks=0, photo=40, sea=5),
+# MB each cache but the map layers gets first (0: that process has none), by what a miss costs: the cell archive hardly
+# ever hits at any size; elevation (~0.6 ms a miss) and plan sets (~16 ms) hit 93-98 % at ~30 MB in block and road
+# processes. chunks: its own least (320 chunks, 40 MB) with room to spare.
+SMALL_MB = {
+    "main": dict(cip=8, dem=32, plans=24, chunks=0, photo=16, sea=8),
+    "block": dict(cip=8, dem=32, plans=32, chunks=64, photo=16, sea=8),
+    "road": dict(cip=8, dem=32, plans=40, chunks=0, photo=0, sea=8),
+    "far": dict(cip=8, dem=32, plans=24, chunks=0, photo=16, sea=8),
+    "farbld": dict(cip=8, dem=32, plans=8, chunks=0, photo=0, sea=0),
+    "late": dict(cip=8, dem=32, plans=40, chunks=0, photo=0, sea=8),
+    "photo": dict(cip=8, dem=32, plans=0, chunks=0, photo=48, sea=8),
 }
-# MB under which a cache no longer holds what one job reads: never less, whatever the limit
-FLOOR_MB = dict(mapdata=96, cip=16, dem=24, plans=24, chunks=64, photo=12, sea=10)
+# ... and grows to, with room left once every process has MAP_WANT_MB (more than this gained little)
+SMALL_WANT_MB = dict(cip=32, dem=64, plans=64, chunks=64, photo=64, sea=32)
+# The map layers (a miss: 38-72 ms of decoding) share the rest: at least MAP_FLOOR_MB, at most MAP_WANT_MB (what they
+# hold uncapped), each process by its kind's MAP_VALUE: from the misses the 96 MB cap added over the uncapped run
+# (block ~6.5 a MB, main ~3.8, far building ~2.2, far ~1.9). road by hand: its count hardly rose, but its hit rate fell
+# from 83 to 61 % and the player waits for its tiles. main lowered by hand: its jobs are not waited for as a block is.
+# The block processes have the first claim: over half of the extra decoding at 8 GB was theirs at 96 MB.
+MAP_FLOOR_MB = {"main": 96, "block": 192, "road": 96, "far": 96, "farbld": 96, "late": 96, "photo": 96}
+MAP_WANT_MB = 384
+MAP_VALUE = {"main": 1.0, "block": 3.0, "road": 2.5, "far": 1.0, "farbld": 1.0, "late": 0.7, "photo": 0.7}
+# MB of map layers a process works well with: what poollayout.fit asks for before it starts one
+MAP_GOOD_MB = {"main": 150, "block": 300, "road": 200, "far": 150, "farbld": 150, "late": 150, "photo": 150}
 # MB a job of a held pool may add before the next look at the server's memory (admit_mb)
 JOB_MB = {"far tile": 300, "far building": 300}
 ADMIT_FRESH_S = 15.0                # s a started job's MB is still set aside: memwatch looks every 5 s
@@ -61,30 +74,76 @@ _hits, _misses, _sizes = {}, {}, {}
 
 
 def _overrides(text=None):
+    """{cache or "role.cache": bytes} of BNGE_MEM_CAP_MB."""
     out = {}
     for part in (os.environ.get("BNGE_MEM_CAP_MB", "") if text is None else text).split(","):
         name, _, v = part.partition("=")
+        name = name.strip()
+        r, dot, c = name.rpartition(".")
         try:
-            if name.strip() in CACHES and float(v) > 0:
-                out[name.strip()] = int(float(v) * 2 ** 20)
+            if c in CACHES and (not dot or r in WORK_MB) and float(v) > 0:
+                out[name] = int(float(v) * 2 ** 20)
         except ValueError:
             pass                    # (malformed: ignored, the cache's own bound stays)
     return out
 
 
-def plan(limit_mb, layout):
+def _by_hand(r, hand):
+    """{cache: bytes} set by hand for a process of kind r (hand: _overrides())."""
+    out = {c: hand[c] for c in CACHES if c in hand}
+    out.update({c: hand[f"{r}.{c}"] for c in CACHES if f"{r}.{c}" in hand})
+    return out
+
+
+def _procs(layout):
+    return {r: int(n) for r, n in layout.items() if n and int(n) > 0 and r in WORK_MB}
+
+
+def need_mb(limit_mb, layout):
+    """The MB {role: processes} needs to work well: headroom, working memory, the small caches and MAP_GOOD_MB. Pure."""
+    return HEADROOM * limit_mb + sum(n * (WORK_MB[r] + sum(SMALL_MB[r].values()) + MAP_GOOD_MB[r])
+                                     for r, n in _procs(layout).items())
+
+
+def _fill(room, rows):
+    """rows [(processes, span, weight)] -> [MB of each], room MB shared by weight x span, none over its span."""
+    got, left = [0.0] * len(rows), max(0.0, room)
+    while left > 0.5:
+        open_ = [i for i, (_n, span, _w) in enumerate(rows) if got[i] < span - 0.5]
+        weight = sum(rows[i][0] * rows[i][1] * rows[i][2] for i in open_)
+        if not weight:
+            break
+        t, spent = left / weight, 0.0
+        for i in open_:
+            n, span, w = rows[i]
+            add = min(span - got[i], t * span * w)
+            got[i] += add
+            spent += n * add
+        left -= spent
+    return got
+
+
+def plan(limit_mb, layout, hand=None):
     """{role: {cache: bytes}} for a limit in MB and {role: processes}, and the MB they add up to with everything else
-    the processes hold: over limit_mb when the floors do not fit (too many processes for the limit). Pure."""
-    procs = {r: int(n) for r, n in layout.items() if n and r in SHARES}
-    base = sum(WORK_MB[r] * n for r, n in procs.items()) + HEADROOM * limit_mb
-    room = max(0.0, limit_mb - base)
-    weights = sum(WEIGHT[r] * n for r, n in procs.items()) or 1.0
-    out, total = {}, base
-    for r, n in procs.items():
-        mine = room * WEIGHT[r] / weights
-        out[r] = {c: int(max(FLOOR_MB[c] if s else 0, mine * s / 100.0) * 2 ** 20) for c, s in SHARES[r].items()}
-        total += n * sum(out[r].values()) / 2 ** 20
-    return out, total
+    the processes hold: over limit_mb when the floors do not fit (too many processes for the limit). The small caches
+    get SMALL_MB, the map layers what is left up to MAP_WANT_MB, the small ones the rest of it. hand
+    (_overrides()): caps set by hand, taken off first. Pure."""
+    procs = _procs(layout)
+    held = {r: {c: b / 2 ** 20 for c, b in _by_hand(r, hand or {}).items()} for r in procs}
+    mb = {r: {"mapdata": float(MAP_FLOOR_MB[r]), **SMALL_MB[r], **held[r]} for r in procs}
+    base = HEADROOM * limit_mb + sum(WORK_MB[r] * n for r, n in procs.items())
+
+    def left():
+        return limit_mb - base - sum(n * sum(mb[r].values()) for r, n in procs.items())
+    maps = [r for r in procs if "mapdata" not in held[r]]
+    for r, more in zip(maps, _fill(left(), [(procs[r], MAP_WANT_MB - MAP_FLOOR_MB[r], MAP_VALUE[r]) for r in maps])):
+        mb[r]["mapdata"] += more
+    small = [(r, c) for r in procs for c, v in SMALL_MB[r].items()
+             if v and c not in held[r] and SMALL_WANT_MB[c] > v]
+    for (r, c), more in zip(small, _fill(left(), [(procs[r], SMALL_WANT_MB[c] - mb[r][c], 1.0) for r, c in small])):
+        mb[r][c] += more
+    out = {r: {c: int(mb[r][c] * 2 ** 20) for c in CACHES} for r in procs}
+    return out, base + sum(n * sum(out[r].values()) for r, n in procs.items()) / 2 ** 20
 
 
 def publish(layout, limit_mb):
@@ -94,7 +153,7 @@ def publish(layout, limit_mb):
     global _caps
     os.environ[LAYOUT_ENV] = json.dumps(layout, sort_keys=True)
     _caps = None
-    got, total = plan(limit_mb, layout)
+    got, total = plan(limit_mb, layout, _overrides())
     for r in sorted(got):
         log.info("memory caps: %s x%d: %s MB", r, layout[r],
                  ", ".join(f"{c} {b / 2 ** 20:.0f}" for c, b in got[r].items() if b))
@@ -119,9 +178,9 @@ def _work_out():
         import budget
         limit = budget.LIMIT_MB or budget.limit_mb()
         if layout and limit:
-            caps = dict(plan(limit, {**layout, role: max(1, layout.get(role, 0))})[0].get(role, {}))
+            caps = dict(plan(limit, {**layout, role: max(1, layout.get(role, 0))}, _overrides())[0].get(role, {}))
             caps = {c: b for c, b in caps.items() if b}
-    caps.update(_overrides())
+    caps.update(_by_hand(role, _overrides()))
     return caps
 
 
