@@ -71,7 +71,7 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Optimisation | Switch | Gain | State | More |
 |---|---|---|---|---|
 | Plans wait up to 30 s for lidar, first ground does not | `BNGE_LIDAR_PLAN_WAIT=30` | 9,482 -> 765 core-s on a cold start; Manhattan's first ground 45 -> 7 s | drive (3) | [flight-perf-05](flight-perf-05-lidar-plan-wait.md) |
-| First ground after a teleport from the cells under it alone | `BNGE_L0_OWN_CELLS` | 4.1 -> 1.7 CPU-s for downtown Chicago's first ground, same files; the ~9 s wait for neighbour cells on a first visit is being measured | isolated | this line |
+| First ground after a teleport from the cells under it alone | `BNGE_L0_OWN_CELLS` | first visit to Chicago: stand-in ground ready in 13.0 / 11.8 -> 7.0 / 6.4 s; 4.1 -> 1.7 CPU-s with the map on disk, same files | drive (2, replay of the first 75 s) | this line |
 | Runway smoother's matrix made once per shape | `BNGE_RUNWAY_DTD_MEMO` | far tiles -6 % CPU | drive (3) | [flight-perf-02](flight-perf-02-runway-dtd-memo.md) |
 | Same matrix written from its diagonals | `BNGE_RUNWAY_DTD_BAND` | airport start: first ground 18.3 -> 16.7 s | drive (3) | [flight-perf-08](flight-perf-08-runway-dtd-band.md) |
 | Tunnels under a ground question found by their boxes | `BNGE_COVER_BOXES` | 1 km block's ground 956-1,148 -> 114-121 ms (downtown) | isolated | [cpu-03](server-cpu-03-shared-work.md) |
