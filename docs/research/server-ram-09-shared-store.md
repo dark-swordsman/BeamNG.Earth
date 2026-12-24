@@ -40,7 +40,8 @@ switch keeps the packed mirror, holds as many tiles as the cap says, checks file
 - **Disk full, or under 2 GB free:** nothing is written for a minute, and tiles are private as before.
 - A tile made while a download failed is never shared.
 
-MEASURED, 300 real tiles, a tile:
+MEASURED, 300 real tiles, a tile. Other tests were running, so go by the CPU column. The files were on a RAM disk: writing to a real
+disk was not timed.
 
 | | Wall ms | CPU ms |
 |---|---|---|
@@ -63,7 +64,7 @@ The design of note 07, with these points settled:
 - The pruner counts and removes `roads.bin` with the switch on or off.
 - Layers have their own key, so changing the switch on a filled cache makes each road layer once more.
 
-MEASURED, 300 stored cells, read back and held:
+MEASURED, 300 stored cells, read back and held (files on a RAM disk too):
 
 | | Today | Shared |
 |---|---|---|
@@ -78,8 +79,10 @@ MEASURED, 300 stored cells, read back and held:
 ## Does anything write into a shared array?
 
 - They are read-only: a write raises an error, it can't change data silently.
-- A temporary change froze every array of every map layer, then 170 test modules ran. All 25 write errors came from lines
+- A temporary change froze every array of every map layer, then 170 test modules ran. Every write error (43 tests) came from lines
   in the tests that alter their own made-up layers. None came from server code. (Not committed.)
+- In that run `test_build_decisions` failed once on a count (28 plans, not 27). It passed on both repeats with the arrays frozen; the
+  cause wasn't found.
 - `test_shared_layers` runs the road readers on made-up towns with every array mapped: same answers.
 
 ## Caps
