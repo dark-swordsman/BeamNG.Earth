@@ -5563,7 +5563,8 @@ def far_paint(lat, lon, x0, y0, size, rgb, pads):
 # --- CPU accounting ---------------------------------------------------------------------------------------------------
 # Each job's CPU seconds by kind, logged by the process every CPU_LOG_S at debug level ("worker <pid> cpu: ..."), so a
 # recorded session says which pool (road tiles, far buildings, far geometry, terrain blocks) the server's CPU went to.
-CPU_LOG_S = 30.0
+JOB_CPU = os.environ.get("BNGE_JOB_CPU", "").strip().lower() in ("1", "on", "true", "yes")
+CPU_LOG_S = 10.0 if JOB_CPU else 30.0
 _cpu = {}
 _cpu_logged = [time.monotonic()]
 
@@ -5597,11 +5598,14 @@ def _log_cpu():
         # (measuring the decoded DEM mirror: its tiles written here vs the decodes it saved here)
         st = getattr(_s.dem, "stats", {}) or {}
         log.info("worker %d dem: %s", os.getpid(), {k: v for k, v in st.items() if k.startswith("dem:")})
-    log.debug("worker %d cpu: %s%s", os.getpid(),
-              ", ".join(f"{k} {v[0]} jobs {v[1]:.1f} s" for k, v in sorted(_cpu.items())),
-              "; shared road plans " + ", ".join(f"{k} {sum(st[k] for st in shared):.0f}"
-                                                 for k in ("read", "written", "waited", "wait_s"))
-              if shared else "")
+    say = log.info if JOB_CPU else log.debug
+    say("worker %d cpu: %s%s%s", os.getpid(),
+        ", ".join(f"{k} {v[0]} jobs {v[1]:.1f} s" for k, v in sorted(_cpu.items())),
+        "; shared road plans " + ", ".join(f"{k} {sum(st[k] for st in shared):.0f}"
+                                           for k in ("read", "written", "waited", "wait_s"))
+        if shared else "",
+        f"; process {time.process_time():.1f} s, road skins {_geo_stats['skins']} built {_geo_stats['skin_hits']} found, "
+        f"contents {_geo_stats['content_built']} built {_geo_stats['content_hits']} found" if JOB_CPU else "")
 
 
 build = _accounted(build)
@@ -5616,6 +5620,13 @@ far_tile = _accounted(far_tile)
 far_paint = _accounted(far_paint)
 base_photo = _accounted(base_photo)
 navgraph = _accounted(navgraph)
+# BNGE_JOB_CPU=1 (diagnostic, off): the lines at info level, every CPU_LOG_S, with the process's whole CPU, and the jobs
+# the accounting left out: the road geotiles, the trees and the photo's road surfaces, most of the road processes' work.
+if JOB_CPU:
+    roads_geo = _accounted(roads_geo)
+    veg_geo = _accounted(veg_geo)
+    veg_geo_many = _accounted(veg_geo_many)
+    roadsurf_area = _accounted(roadsurf_area)
 
 
 # (BNE_ROADSHAPE=profile, P3b, or BNE_ROADSYS=heights, M2: the plans' second stage pinned from this process's bridge
