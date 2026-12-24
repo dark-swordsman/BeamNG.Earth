@@ -10,6 +10,7 @@ import concurrent.futures
 import budget
 import functools
 import jobtrace
+import memcaps
 import logging
 import os
 import signal
@@ -267,6 +268,8 @@ def _named_init(name, init, *initargs):
             pass
     if jobtrace.ON:                 # (BNGE_JOBTRACE: which pool this process serves)
         jobtrace.proc(name)
+    memcaps.set_role(name)          # (its caches' caps by the pool it serves)
+    memcaps.start_log()
     if init is not None:
         init(*initargs)
 

@@ -208,6 +208,12 @@ ENV_INVENTORY = {
     "BNGE_RUNWAY_DTD_BAND": (ROUTE, "fork experiment: the runway smoother's matrix from its diagonals, the same bits"),
     "BNGE_LATE_EARLY": (KEYED, "fork experiment: when the late pool runs (scheduling)"),
     "BNGE_DEBUG_LOGGERS": (KEYED, "fork experiment: which loggers write debug lines"),
+    # --- route-only: the fork's memory bounds ---
+    "BNGE_MEM_CAPS": (ROUTE, "memcaps: the caches' byte caps from one limit (memory)"),
+    "BNGE_MEM_CAP_MB": (ROUTE, "memcaps: those caps set by hand (memory)"),
+    "BNGE_MEM_ADMIT": (ROUTE, "memcaps: a far job started only where there is room (scheduling)"),
+    "BNGE_MEM_LAYOUT": (ROUTE, "memcaps: the run's process counts handed to its workers"),
+    "BNGE_CACHE_LOG_S": (ROUTE, "memcaps: the caches' hits and sizes in the log"),
     # --- route-only: the fork's diagnostics ---
     "BNGE_BLOCK_VERIFY": (ROUTE, "blockcache: kept blocks built again and compared, log lines"),
     "BNGE_NAV_STATS": (ROUTE, "navgraph: each AI road graph build's trigger and CPU, log lines"),
@@ -450,7 +456,8 @@ IGNORED_UNREAD = {
 # Route-only on this branch, keyed in 1.11.0 (a user who set one by hand gets new keys once). The server start sets
 # only these: BNGE_XPROC_LOCAL and BNGE_XPROC_ROOT for its own workers (above), and BNGE_DEM_LEDGER_KEY in a tokened
 # session, whose keys are the start's own anyway; none of the others.
-NEW_ROUTE = frozenset({"BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
+NEW_ROUTE = frozenset({"BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BNGE_MEM_LAYOUT", "BNGE_CACHE_LOG_S",
+                       "BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
                        "BNGE_SHARED_TABLES", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})

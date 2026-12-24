@@ -957,6 +957,25 @@ def v2_pool(name, n, cls, lane=None, slots=False, classed=False, **kwargs):
     return poolsmod.SlotPool(v2host.sched(), name, n, cls=cls, lane=lane or name, **kwargs)
 
 
+def memory_layout(args, compact, procs, workers):
+    """{role: processes} this start makes (memcaps.publish): main_async's own pool rules, a far-tile burst left out
+    (it starts only while there is room, pools.burst_fits)."""
+    out = {"main": 1}
+    if not workers:
+        return out
+    if procs > 2:
+        out["block"] = 1 if compact else 1 + prefetch_procs()
+        out["photo"] = int(args.near_visual == "detail" and photo_process())
+        far_n = max(args.workers, getattr(args, "far_max", args.workers))
+        out["far"] = min(args.workers, FAR_DRIVE) if FAR_ELASTIC and far_n > min(args.workers, FAR_DRIVE) else far_n
+    if args.roads == "on" and args.road_processes > 0:
+        out["road"] = args.road_processes
+        if not compact:
+            out["farbld"] = int(args.buildings == "on")
+            out["late"] = latework.processes() if latework.ON and revisitmod.ON else 0
+    return out
+
+
 def prefetch_procs():
     """Block processes for the prefetch lane on this machine (PREFETCH_PROCS_*; BNE_PREFETCH_PROCS overrides)."""
     if os.environ.get("BNE_PREFETCH_PROCS"):
@@ -14197,6 +14216,9 @@ async def main_async(args, restart=None):
                   2: "one for the road tiles; the blocks and the far tiles in the server's own"}.get(
                       procs, "none: everything in the server's own process"))
     ctx = multiprocessing.get_context("spawn") if args.block_process == "on" and procs > 1 else None
+    import memcaps      # (fork experiment, off: the caches' caps by this run's processes, before a worker starts)
+    memcaps.publish(memory_layout(args, compact, procs, ctx is not None), budget.LIMIT_MB)
+    memcaps.start_log()
     if ctx is not None and procs > 2:
         for lane in (LANE_REQUEST, LANE_PREFETCH):
             if compact and block_pools:
