@@ -22,6 +22,7 @@ local function using(st, terrain)
   add(st.rebasing and st.rebasing.terrain)
   add(st.refreshLater)
   add(st.deferredRefresh)
+  add(st.refreshHeld and st.refreshHeld.msg) -- (refreshhold.lua)
   if st.swap then
     add(st.swap.oldTerrain)
     add(st.swap.now)

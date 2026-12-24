@@ -1092,6 +1092,32 @@ local function commitTerrain(msg, quiet)
   return true
 end
 
+-- A held terrain_refresh (refreshhold.lua, off by default). _refreshNow: the car waits for ground or nothing moves, so
+-- it is committed at once, as without it. _refreshStep: its step, only in frames that hold one.
+M._refreshHold = require('beamngEarth/refreshhold')
+function M._refreshNow()
+  return st.paused or st.swap ~= nil or st.viewFrame ~= nil or st.rebasing ~= nil or gov.cover
+    or st.placeFrames ~= nil or windowMinimized() or st.guard.pausedByUs == true
+end
+function M._refreshStep()
+  local rh, H, b, pl, p = st.refreshHeld, M._refreshHold, st.block, st.player, st.terrainPending
+  local msg = rh.msg
+  local dueS
+  if b and pl then dueS = follow.timeTo(pl.x, pl.y, pl.vx or 0, pl.vy or 0, b.cx, b.cy, follow.COMMIT_DIST) end
+  local act = H.decide({ now = M._refreshNow(), age = st.clock - rh.at, ready = p ~= nil and p.ready == true, dueS = dueS,
+    valid = b ~= nil and msg.anchorId == st.anchorId and msg.cx == b.cx and msg.cy == b.cy and msg.size == terrain.SIZE })
+  if act == 'wait' then
+    if not rh.waited then rh.waited = true; H.stats.waited = H.stats.waited + 1 end
+    return
+  end
+  if act == 'ask' and not gov:requestHeavy() then return end
+  st.refreshHeld = nil
+  if act == 'drop' then H.stats.dropped = H.stats.dropped + 1; return end
+  local how = act == 'ask' and 'slot' or 'atOnce'
+  H.stats[how] = H.stats[how] + 1
+  if windowMinimized() then st.deferredRefresh = msg else commitTerrain(msg) end
+end
+
 -- A generation swap's frame step (server stale_swap; swapgen.lua has the rules, in seconds as st.clock): the skins
 -- staged by roads.lua and the swap's terrain are committed in one frame with the car held, and the server is told only
 -- once the collision of both is in effect; any failure puts the old ground back whole (the old block from its own
@@ -1556,6 +1582,7 @@ local function onMessage(msg)
       or nil
     pcall(mpsession.setRelease, M._relpin.pinned(M._relpinState))     -- (the level's: BeamMP poses carry it)
     M._trafficvisuals.session(msg.sessionId, msg.trafficVisuals == M._trafficvisuals.PROTO)
+    st.refreshHeld = nil
     st.refreshLater = nil       -- (a restarted server numbers its anchors from 1 again)
     roads.setSession(msg.sessionId)   -- the road / building tiles' pooled shape files belong to this server
     lastHello = {}           -- the server's version and options, for the reports' hardware.json
@@ -1826,7 +1853,16 @@ local function onMessage(msg)
       -- (not the block loaded already, its .ter a revision's own path: a refresh repeated after its answer took it imported
       -- it again, an extra reloadCollision hitch, tq187 final review #6)
       if not (type(msg.ter) == 'string' and st.blockMsg and st.blockMsg.ter == msg.ter) then
-        if windowMinimized() then st.deferredRefresh = msg else commitTerrain(msg) end
+        if M._refreshHold.ON and not M._refreshNow() then       -- (refreshhold.lua: an experiment, off)
+          -- (a newer one of the same block takes the held one's place, not its age)
+          local rh = st.refreshHeld
+          local since = rh and rh.msg.anchorId == msg.anchorId and rh.msg.cx == msg.cx and rh.msg.cy == msg.cy and rh.at
+          st.refreshHeld = { msg = msg, at = since or st.clock }
+          M._refreshHold.stats.held = M._refreshHold.stats.held + 1
+        else
+          st.refreshHeld = nil
+          if windowMinimized() then st.deferredRefresh = msg else commitTerrain(msg) end
+        end
       end
     elseif p and p.ready and p.msg and msg.cx == p.cx and msg.cy == p.cy and msg.size == terrain.SIZE then
       p.msg = msg
@@ -3613,6 +3649,7 @@ local function onUpdate(dtReal, dtSim)
     end
   end
   if st.swap then M._swapStep() end
+  if st.refreshHeld then M._refreshStep() end
   local rl = st.refreshLater
   if rl and rl.anchorId == st.anchorId then     -- (its anchor committed: see 'terrain_refresh')
     st.refreshLater = nil
