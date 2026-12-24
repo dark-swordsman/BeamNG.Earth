@@ -1,0 +1,182 @@
+"""The ground side's CPU switches (docs/research/server-cpu-02-ground.md): the same bytes with each on and off."""
+import os
+import sys
+import unittest
+import unittest.mock
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import railprofile  # noqa: E402
+import railways  # noqa: E402
+import revisit  # noqa: E402
+from test_roads import FRAME, features  # noqa: E402
+
+BRIDGE = np.array([[-10.0, 0.0], [0.0, 0.0], [10.0, 0.0]])
+ROAD = np.array([[0.0, -40.0], [0.0, 0.0], [0.0, 40.0]])
+
+
+class Ground:
+    """An elevation of planes and steps that counts its reads and can be short of a sheet."""
+    def __init__(self, f):
+        self.f, self.reads, self.short = f, 0, False
+
+    def __call__(self, la, lo):
+        self.reads += 1
+        if self.short:
+            revisit.fault(lidar=True)
+        x, y, _ = FRAME.geodetic_to_enu(np.asarray(la, np.float64), np.asarray(lo, np.float64), 0.0)
+        return self.f(np.round(np.asarray(x), 3), np.round(np.asarray(y), 3))
+
+
+class BridgeMemoTest(unittest.TestCase):
+    def setUp(self):
+        railways._LB_MEMO.clear()
+        self.fkey = railways._frame_id(FRAME)
+
+    def ask(self, elev, bridge=BRIDGE, road=ROAD, pt=(0.0, 0.0)):
+        pt = np.array(pt)
+        with unittest.mock.patch.object(railways, "RAW_ELEV", elev), revisit.scope() as a:
+            old = railways.level_bridge(FRAME, bridge, road, float(np.clip(railways._seg_arc(road, pt), 0.0, 1e9)))
+            n = a.n, a.lidar
+        with unittest.mock.patch.object(railways, "RAW_ELEV", elev), revisit.scope() as b:
+            new = railways._level_bridge_kept(FRAME, self.fkey, bridge, road, pt)
+        self.assertIs(type(new), bool)
+        self.assertEqual((old, n), (new, (b.n, b.lidar)))
+        return new
+
+    def test_same_answer_on_edges_and_ties(self):
+        rng = np.random.default_rng(3)
+        fs = [lambda x, y: 0 * x, lambda x, y: np.where(np.abs(x) > 5, 1.5, 0.0),      # (exactly the limit: a tie)
+              lambda x, y: np.where(np.abs(x) > 5, np.nextafter(1.5, 0), 0.0), lambda x, y: np.where(y > 0, 3.0, 0.0),
+              lambda x, y: np.where(np.abs(x) > 5, np.nan, 0.0), lambda x, y: 0.3 * y + 0.1 * x]
+        said = set()
+        for f in fs:
+            e = Ground(f)
+            for _ in range(2):      # (made, then kept)
+                said.add(self.ask(e))
+                self.ask(e, road=ROAD[::-1])
+                self.ask(e, bridge=BRIDGE + rng.normal(0, 3, 2))
+                self.ask(e, pt=(0.0, -40.0))
+                self.ask(e, bridge=np.repeat(BRIDGE[:1], 2, 0))
+        self.assertEqual(said, {True, False})
+
+    def test_a_changed_input_is_asked_again(self):
+        e = Ground(lambda x, y: 0 * x)
+        self.assertTrue(self.ask(e))
+        n = e.reads
+        self.assertTrue(self.ask(e))
+        self.assertEqual(e.reads, n + 1, "the second answer is kept (only the old way read)")
+        road = ROAD.copy()
+        road[1, 0] = np.nextafter(0.0, 1.0)
+        for kw in ({"road": road}, {"bridge": BRIDGE[::-1]}, {"pt": (0.0, 1.0)}):
+            n = e.reads
+            self.ask(e, **kw)
+            self.assertEqual(e.reads, n + 2, str(kw))
+        high = Ground(lambda x, y: np.where(np.abs(x) > 5, 9.0, 0.0))       # (another elevation)
+        self.assertFalse(self.ask(high))
+
+    def test_a_short_or_failed_read_is_not_kept(self):
+        e = Ground(lambda x, y: 0 * x)
+        e.short = True
+        self.ask(e)
+        self.assertFalse(railways._LB_MEMO)
+        e.short = False
+        e.f = lambda x, y: np.where(np.abs(x) > 5, 9.0, 0.0)
+        self.assertFalse(self.ask(e), "the sheet arrived: its answer, not the short one's")
+        railways._LB_MEMO.clear()
+
+        def broken(la, lo):
+            raise OSError("no tile")
+        self.assertFalse(self.ask(broken))
+        self.assertFalse(self.ask(Ground(lambda x, y: np.full_like(x, np.nan))))
+        self.assertFalse(railways._LB_MEMO)
+
+    def test_the_memo_is_bounded(self):
+        e = Ground(lambda x, y: 0 * x)
+        with unittest.mock.patch.object(railways, "RAIL_BRIDGE_MEMO_MAX", 3):
+            for k in range(8):
+                self.ask(e, bridge=BRIDGE + k * 0.01)
+            self.assertLessEqual(len(railways._LB_MEMO), 3)
+
+
+class ShortWindowTest(unittest.TestCase):
+    """BNGE_RAIL_SHORT_JOB: a window read short is made once per build, never served to the next one."""
+    def setUp(self):
+        railprofile._NODES.clear()
+        self.f = features([[(-300.0, 100.0), (586.0, 100.0)]], ["standard_gauge"], subtypes=["rail"])
+        self.made, self.short, self.z = 0, True, 5.0
+        real = railprofile._make_node
+
+        def make(*a):
+            self.made += 1
+            return real(*a)
+        for obj, name, v in ((railways, "cells_near", lambda *a: [0]), (railprofile, "_make_node", make),
+                             (revisit, "HOLD", True)):
+            p = unittest.mock.patch.object(obj, name, v)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def ground(self, xy):
+        if self.short:
+            revisit.fault(lidar=True)
+        return np.full(len(xy), self.z)
+
+    def node(self):
+        return railprofile._node(FRAME, "t", lambda k: self.f, self.ground, 0, 0)
+
+    def test_once_per_build_and_the_build_stays_short(self):
+        with revisit.scope() as b:
+            first = self.node()
+            n = b.lidar
+            with revisit.scope() as inner:
+                self.assertIs(self.node(), first)
+            self.assertEqual(self.made, 1)
+            self.assertFalse(inner.complete, "whoever takes it is told")
+            self.assertEqual(inner.lidar, n)
+            self.assertEqual(b.lidar, 2 * n)
+        self.assertFalse(railprofile._NODES)
+
+    def test_the_next_build_reads_anew(self):
+        with revisit.scope():
+            old = self.node()
+        self.short, self.z = False, 7.0
+        with revisit.scope() as b:
+            new = self.node()
+        self.assertTrue(b.complete)
+        self.assertIsNot(new, old)
+        self.assertEqual(self.made, 2)
+        self.assertTrue(railprofile._NODES)
+
+    def test_changed_layers_or_time_make_it_again(self):
+        with revisit.scope():
+            self.node()
+            self.f.__dict__["_lidar_rule"] = True       # (the layer's own state)
+            self.node()
+            self.assertEqual(self.made, 2)
+            self.f._road_revision = 3
+            self.node()
+            self.assertEqual(self.made, 3)
+            self.f = features([[(-300.0, 100.0), (586.0, 100.0)]], ["standard_gauge"], subtypes=["rail"])
+            self.node()
+            self.assertEqual(self.made, 4)
+            self.node()
+            self.assertEqual(self.made, 4)
+            t = revisit.time.monotonic() + revisit.HOLD_S + 1.0
+            with unittest.mock.patch.object(revisit.time, "monotonic", lambda: t):
+                self.node()
+            self.assertEqual(self.made, 5)
+
+    def test_off_or_without_a_build_nothing_is_held(self):
+        self.node()
+        self.node()
+        self.assertEqual(self.made, 2)
+        with unittest.mock.patch.object(revisit, "HOLD", False), revisit.scope():
+            self.node()
+            self.node()
+        self.assertEqual(self.made, 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

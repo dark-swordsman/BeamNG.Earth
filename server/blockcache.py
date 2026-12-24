@@ -174,6 +174,8 @@ _ENV_IGNORED = frozenset({
     "BNGE_BLOCK_VERIFY",    # (VERIFY: a block kept under its key is built again and compared; the same bytes kept)
     "BNGE_NAV_STATS",       # (navgraph.STATS: log lines)
     "BNGE_JOB_CAPTURE",     # (jobcapture.py: the jobs' arguments written beside the run)
+    "BNGE_RAIL_BRIDGE_MEMO",     # (railways: level_bridge's answers kept, the same answers)
+    "BNGE_RAIL_SHORT_JOB",     # (railprofile: a short window made once per build; that build stays short)
     "BNGE_ROADS_AHEAD",     # (earthd: when the AI road graph and the signs start, never what they make)
     "BNGE_PIN_HOLD_DAYS",   # (pagesdata: when a newer weekly build is taken; the builds a run uses are in the keys)
     "BNGE_KEY_WHY",         # (keywhy.py: a log line and a note of its own beside the caches)

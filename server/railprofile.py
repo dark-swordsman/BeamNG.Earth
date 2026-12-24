@@ -194,6 +194,10 @@ def _node(frame, akey, load, ground, ix, iy):
         if got is not None:
             _NODES.move_to_end(ck)
             return got
+    also = _short_inputs(frame, load, ix, iy) if revisit.HOLD else None
+    got = revisit.held(("rail_node", ck), also)     # (BNGE_RAIL_SHORT_JOB: this build's own short window, while the
+    if got is not None:                             # layers it was made from are still the ones)
+        return got
     t_node = time.perf_counter()
     with revisit.scope() as b:      # (its own reads' faults: this thread's, its pool tasks', the process's)
         out = _make_node(frame, load, ground, ix, iy)
@@ -201,6 +205,8 @@ def _node(frame, akey, load, ground, ix, iy):
         logging.getLogger("earthd.railprofile").info(
             "rail node made %s %d %d complete=%s n=%d lidar=%d in %.3f s pid=%d", akey, ix, iy, b.complete, b.n,
             b.lidar, time.perf_counter() - t_node, os.getpid())
+    if not b.complete:
+        revisit.hold(("rail_node", ck), out, b, also)
     if not b.complete:              # read short (a lidar sheet not there yet, the lidar rule): not kept, so the build
         return out                  # made again on the full DEM makes the node again too, and reads (and faults) anew
     with _NODES_LOCK:
@@ -212,6 +218,18 @@ def _node(frame, akey, load, ground, ix, iy):
         _NODES_PTS[0] += _points(out)
         while _NODES_PTS[0] > NODE_MEMO_POINTS and len(_NODES) > 1:
             _NODES_PTS[0] -= _points(_NODES.popitem(last=False)[1])
+    return out
+
+
+def _short_inputs(frame, load, ix, iy):
+    """The roads layers of node (ix, iy)'s window with what can change on them in place (their road revision, whether
+    they are built on the lidar rule): a held short node is made again when any has changed (revisit.held)."""
+    box = ((ix - 1) * NODE_M, (iy - 1) * NODE_M, (ix + 1) * NODE_M, (iy + 1) * NODE_M)
+    out = []
+    for k in railways.cells_near(frame, box, MARGIN_M):
+        feats = load(k)
+        st = getattr(feats, "__dict__", {})
+        out += [feats, int(st.get("_road_revision", 0)), bool(st.get("_lidar_rule"))]
     return out
 
 
