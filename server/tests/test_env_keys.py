@@ -298,6 +298,7 @@ ENV_INVENTORY = {
     "BNGE_AERIAL_BASE": (KEYED, "imagery: the aerial packs' base (which photos)"),
     "BNGE_AERIAL_REQUEST_URL": (KEYED, "aerialpacks: where packs are requested (set by cdn.py); keyed as in 1.11.0"),
     "BNGE_BDTOPO_WAIT": (KEYED, _KEPT),
+    "BNGE_BLOCK_KEY_STABLE": (KEYED, "fork experiment: a start's own values out of this key (test_block_key_stable); keys itself"),
     "BNGE_BNWT_URL": (KEYED, "bnwt: the prebaked input tiles' source"),
     "BNGE_COARSE_EOX": (KEYED, "earthd: the first photo ramp's sources (photos)"),
     "BNGE_DECISIONS": (KEYED, _KEPT + ": shared plan archives used or not"),

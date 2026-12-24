@@ -226,14 +226,65 @@ def warm():
     threading.Thread(target=_code_id, daemon=True, name="block-cache-code").start()
 
 
-def env_key():
+# BNGE_BLOCK_KEY_STABLE=1 (fork experiment, off): two values new at every server start are not keyed as they are, so
+# that a block kept in one run is found in the next (docs/research/server-ram-05-block-keys.md):
+# - BNGE_GPU_OWNER, the main process's pid (fast.gpu_owner): left out. The GPU kernels make texture blocks (bc1, bc7)
+#   and the photos' seams (colormatch); none makes a height, a material index or a hole, which is all a file here holds.
+#   BNGE_GPU and the rest of the GPU's settings stay keyed.
+# - BNGE_PAGES_SESSION, the run's folder of decided manifests: keyed by the builds decided in it (pagesdata.
+#   session_builds: every dataset but PAGES_UNREAD). A dataset first decided during a build changes the key between its
+#   begin and its finish: not kept, so a kept block's key names every build it can have read. A folder that cannot say
+#   is keyed by its path, as without the switch.
+# The switch is itself in the key (not in _ENV_IGNORED): blocks and place notes kept with it on and off never meet.
+KEY_STABLE = "BNGE_BLOCK_KEY_STABLE"
+_PER_START = ("BNGE_GPU_OWNER", "BNGE_PAGES_SESSION")
+# Datasets no block reads, decided when something else first asks (minutes into a run, or never): in the key they made
+# a run's first blocks other ones than the last run's. tests/test_block_key_stable.py holds their readers to this list.
+PAGES_UNREAD = {
+    "snowpack": "the snow's state (snowfield, roadstate): photos and road skins. A block's snow slot is chosen as its "
+                ".ter is written, on a hit too (surface.write_ter)",
+    "winterpacks:leaftype": "the snow's and the season's photos (snowcover)",
+    "winterpacks:watershare": "the snow's photos (snowcover)",
+    "powerplants:powerplants": "the power plants' stream, the map and the buildings",
+    "nbiskew:nbiskew": "in MapData.versions() whenever a road rule reads it",
+    "nycmassing": "New York's buildings", "nyctanks": "New York's roof tanks",
+}
+
+
+def key_stable():
+    return os.environ.get(KEY_STABLE, "").strip().lower() in ("1", "on", "true", "yes")
+
+
+def pages_unread(name):
+    """Is dataset name (its session ident before the "|") one no terrain block reads (PAGES_UNREAD, the roofs' lod2*)?"""
+    name = name.split("/", 1)[0]
+    return name in PAGES_UNREAD or name == "lod2" or name.startswith("lod2-")
+
+
+def _per_start(note):
+    """What stands in the key for _PER_START's values (KEY_STABLE on); note: for a place's "latest" note, which leaves
+    the data's builds out as it does the map data's versions."""
+    if note:
+        return ()
+    raw = os.environ.get("BNGE_PAGES_SESSION")
+    if raw is None:
+        return ()
+    import pagesdata
+    builds = pagesdata.session_builds(pages_unread)
+    return (("pages", raw if builds is None else builds),)
+
+
+def env_key(note=False):
     # (BNGE_SERVER_ENV keys as its whitespace-split items without the job trace's, joined by one space, empty as unset:
     # tracing on through the launcher's server-only variables keys as off, jobtrace.strip_server_env. Codex r366 P1 #2,
     # r384 P1 #1)
     import jobtrace
-    out = []
+    stable = key_stable()
+    out = list(_per_start(note)) if stable else []
     for k, v in os.environ.items():
         if k.startswith("BNGE_") and k not in _ENV_IGNORED:
+            if stable and k in _PER_START:
+                continue
             if k in _ENV_UNSET_AT and v.strip() == _ENV_UNSET_AT[k]:    # (revisit._ns_parse's reading of "off")
                 continue
             if k == "BNGE_SERVER_ENV":
@@ -459,6 +510,8 @@ class Build:
         # versions, then miss and end the stale mode)
         parts = {n: v for n, v in self.parts.items() if n not in ("code", "plans", "versions")}
         # (the surface's pad switches come on with a session's first pads, as the pads do: not the place's either)
+        if key_stable():
+            parts["env"] = env_key(note=True)
         parts["settings"] = tuple(self.setting)[:9] if isinstance(self.setting, tuple) else self.setting
         # This is a location index. A probe can read the note without building any tops.
         # Its full seat signature is checked in stale_hit before the recorded block is served.
