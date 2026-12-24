@@ -8,7 +8,7 @@ After the first game experiments ([game-smooth-01](game-smooth-01-whats-left.md)
 - **Most of that batch is not valid past km 2.07.** After the State Street bridge our test driver put the car 180 m under the
   city and drove on there, or the car's physics blew up. It is a fault of the driver, not of 06, 07 or the engine patches. Fixed.
 - Only the first 2.03 km can be compared. There **the launcher's engine patches cut frames over 50 ms from about 12.6 to 3.6 a
-  minute**. `AHEAD_LEAD_S` 20 and 30 and `refreshhold` show no effect.
+  minute** (5.4 to 2.3 without the physics bursts, which an unsettled cache adds to). `AHEAD_LEAD_S` 20 and 30 and `refreshhold` show no effect.
 - The batch's cache was not settled: 10 or more waits for road plans in each measured run looked at, none in the settled runs of 12-22.
 - **Every road skin part sent again was byte for byte the one the mod had** (about 150 each of walk, walkcol, road and puddle a
   drive). `roads.KEEP_SAME_SKIN` (new, off) keeps it. Expect fewer 20-40 ms frames, not many fewer 50 ms ones.
@@ -52,7 +52,11 @@ Measured, from 15 s in, car above ground in all runs:
 | lost ms a minute | 37-201 | 317-503 |
 | block swaps over 50 ms: a minute, mean ms, lost ms/min | 1.17, 59, 10.5 | 2.96, 91, 120 |
 
-(on: base, `AHEAD_LEAD_S` 20 and 30, three drives each)
+(on: the patch test's own three, base and refreshhold, three each)
+
+Much of the "off" loss is physics bursts (275 of about 425 lost ms a minute, on: 70 of about 100), and in two of the three "off" drives
+nearly all of those followed a hold, which a settled cache doesn't have. Without the physics frames the patches still cut frames over
+50 ms from 5.4 to 2.3 a minute and lost time from about 150 to 34. That is the safer figure until the runs are repeated.
 
 | over 50 ms a minute, per drive | 1 | 2 | 3 | rebuilds a minute |
 |---|---|---|---|---|
