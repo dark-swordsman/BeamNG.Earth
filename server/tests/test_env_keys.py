@@ -47,6 +47,8 @@ NO_OUTPUT = {
     "BNGE_PLAN_THREADS": "fork experiment: cells planned at once (scheduling)",
     "BNGE_LIDAR_PF_LOG": "fork experiment: a log of the lidar prefetch's faults",
     "BNGE_SHARED_TABLES": "fork experiment: the runway table mapped from one file, the same rows and answers",
+    "BNGE_MAP_RELEASE": "fork experiment: memos let go of map layers the cache dropped, the same answers made again",
+    "BNGE_MAP_COUNT_MEMOS": "fork experiment: a kept map layer counts with its memos (what is kept, not what is made)",
     "BNGE_FACTS_LOG": "a log line per cell's facts",
     "BNGE_NAV_STATS": "navgraph: log lines per AI road graph build",
     "BNGE_DEC_STATS": "tq557 D3 S10: the decision archive's counters as a log line (decisions, mapdata's decode "
@@ -306,6 +308,9 @@ ENV_INVENTORY = {
     # --- route-only: new on this branch (NEW_ROUTE); none is set by any server start ---
     "BNGE_SHARED_TABLES": (ROUTE, "airports: the runway table mapped from one file instead of a copy per worker, the same "
                                   "rows and answers (tests/test_sharedtables.py)"),
+    "BNGE_MAP_RELEASE": (ROUTE, "maprelease: which memos of dropped map layers are kept between jobs; the lane split's "
+                                "neighbour as its joints, all it reads (tests/test_map_release.py)"),
+    "BNGE_MAP_COUNT_MEMOS": (ROUTE, "mapdata.recount: a kept layer counted with its memos against MEM_MB"),
     "BNGE_LIVE_LATE": (ROUTE, "earthd build_roads_geo: which pool runs a live road rebuild (same job, same args)"),
     "BNGE_LATE_PROCS": (ROUTE, "latework.processes: the late pool's process count (which process runs a job)"),
     "BNGE_ROAD_SLOTS": (ROUTE, "earthd: the road pool as n 1-process pools or one n-process executor (same jobs)"),
@@ -451,7 +456,7 @@ IGNORED_UNREAD = {
 # only these: BNGE_XPROC_LOCAL and BNGE_XPROC_ROOT for its own workers (above), and BNGE_DEM_LEDGER_KEY in a tokened
 # session, whose keys are the start's own anyway; none of the others.
 NEW_ROUTE = frozenset({"BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
-                       "BNGE_SHARED_TABLES", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
+                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.

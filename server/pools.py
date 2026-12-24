@@ -11,6 +11,7 @@ import budget
 import functools
 import jobtrace
 import logging
+import maprelease
 import os
 import signal
 import stat
@@ -311,7 +312,11 @@ def _call(fn, args, kwargs):
                         pass
                 try:
                     budget.job_ended()
-                    budget.maybe_shed()
+                    try:
+                        if maprelease.RELEASE or maprelease.COUNT:
+                            maprelease.between_jobs()
+                    finally:
+                        budget.maybe_shed()
                 except Exception:
                     pass
     finally:
