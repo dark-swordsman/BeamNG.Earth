@@ -9,6 +9,7 @@ import collections
 import concurrent.futures
 import budget
 import functools
+import jobcapture
 import jobtrace
 import sampler
 import memcaps
@@ -270,6 +271,8 @@ def _named_init(name, init, *initargs):
             pass
     if jobtrace.ON:                 # (BNGE_JOBTRACE: which pool this process serves)
         jobtrace.proc(name)
+    if jobcapture.DIR:              # (BNGE_JOB_CAPTURE: its set-up written, to run its jobs again alone)
+        jobcapture.process(name, init, initargs)
     memcaps.set_role(name)          # (its caches' caps by the pool it serves)
     memcaps.start_log()
     if init is not None:
@@ -300,6 +303,8 @@ def _call(fn, args, kwargs):
     caches between jobs); never during an idle shed (budget.JOB_LOCK), whose clock it starts again. A job still running
     after HUNG_DUMP_S writes the worker's stacks (_arm_dump)."""
     import budget
+    if jobcapture.DIR:
+        jobcapture.job(fn, args, kwargs)
     armed = _arm_dump()
     try:
         with budget.job_lock():
