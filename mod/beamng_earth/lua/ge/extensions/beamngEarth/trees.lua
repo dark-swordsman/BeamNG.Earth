@@ -136,6 +136,11 @@ M.KEEP_SOLID = false
 M.KEEP_SOLID_M = 450       -- (past the furniture's caps, GROUP_MAX_M: most of it goes without turning at all)
 M.KEEP_SOLID_MAX = 600
 M.keptSolid = 0            -- (items kept solid now, as counted when their tiles stopped being near)
+-- LATE_POINTS (switch, off by default: docs/research/mod-cpu-01-frame-work.md): an item made solid farther out than
+-- CLOSE_M is sent to roads.requestLate as REACH's are, so it is due once the car is within roads.hardReach of it.
+-- Without it such an item has no deadline: it waits for any rebuild, ROLL_DEFER_S (30 s) at most, and a car at 17 m/s
+-- is there in ~12 s. While something else rebuilds every ~10 s no item is late; the rarer the rebuilds, the more are.
+M.LATE_POINTS = false
 -- An item made solid within CLOSE_M of the car (a pass behind on a slow machine), anywhere in a tile BEHIND had kept
 -- from solid while within SOLID_M (the car turned back to it), or in a tile solid only for another player's car (its
 -- focus; roads.focusDue measures from that car), is sent to roads.requestCollision in a box: due by the
@@ -2816,8 +2821,8 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
                   if x > cb[3] then cb[3] = x end
                   if y > cb[4] then cb[4] = y end
                 end
-              elseif t.made[i] and x and t.reach then
-                -- (REACH: due once the car is within roads.hardReach of it, if no rebuild came before: a rebuild
+              elseif t.made[i] and x and (t.reach or M.LATE_POINTS) then
+                -- (REACH, LATE_POINTS: due once the car is within roads.hardReach of it, if no rebuild came before: a rebuild
                 -- without a deadline may wait ROLL_DEFER_S while the car rolls, longer than the 200 m take)
                 lateMade = lateMade or {}
                 lateMade[#lateMade + 1] = x

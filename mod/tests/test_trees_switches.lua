@@ -5,6 +5,7 @@
 --   BAND_OWN, LEAN_ITEMS: the same items made and removed, in the same order, in the same frames.
 --   KEEP_SOLID: the same items drawn after every frame; every item solid without it is solid with it; no more than
 --   KEEP_SOLID_MAX kept; fewer items made; nothing kept is left once the tiles go.
+--   LATE_POINTS: the same items; each one made solid is asked for in a box or with a late point, none without a deadline.
 --   MATCH_RESEND: a tile sent again with rows put in, taken out or moved shows what a new tile of those rows shows, with
 --   only the changed items made and removed; the same rows again: no row looked at. A drive without resends: the same.
 local dir = (arg[0]:match('^(.*)[/\\]') or '.')
@@ -22,6 +23,7 @@ local function hash(s)
   for i = 1, #s do h = bit.tobit(bit.bxor(h, s:byte(i)) * 16777619) end
   seq = h
 end
+local bare, asked, late, solidMade = 0, nil, {}, nil     -- (LATE_POINTS: what asks for a rebuild)
 local realCreate = createObject
 createObject = function(class)
   local o = realCreate(class)
@@ -34,6 +36,7 @@ createObject = function(class)
       made = made + 1
       scene[k] = solid and 1 or 0
       hash('m' .. k .. tostring(solid))
+      if solid and solidMade then solidMade[#solidMade + 1] = m.p end
       return { k = k }
     end
     function fd:removeItem(it)
@@ -59,7 +62,8 @@ package.loaded['beamngEarth/roads'] = {
   behindBy = function(p, d, cx, cy, half)
     return -((cx - p.x) * d.x + (cy - p.y) * d.y) - half * (math.abs(d.x) + math.abs(d.y))
   end,
-  requestCollision = function(b) if b then boxes = boxes + 1 end end,
+  requestCollision = function(b) if b then boxes = boxes + 1; if asked then asked[#asked + 1] = b end else bare = bare + 1 end end,
+  requestLate = function(pts) for i = 1, #pts, 2 do late[pts[i] .. ' ' .. pts[i + 1]] = true end end,
 }
 
 local seed
@@ -201,6 +205,28 @@ do    -- KEEP_SOLID
   T.check(trees.keptSolid == 0, 'KEEP_SOLID: tiles gone, nothing counted as kept (' .. trees.keptSolid .. ')')
   trees.clear()
   T.check(trees.keptSolid == 0 and next(trees.debugTiles()) == nil, 'KEEP_SOLID: cleared')
+end
+
+do    -- LATE_POINTS
+  asked, late, solidMade, bare = {}, {}, {}, 0
+  local n, far, without, badAt = 0, 0, 0, nil
+  local m, r, h, b = drive({ LATE_POINTS = true }, function(f, s)
+    for k, v in pairs(s) do if base[f][k] ~= v then badAt = badAt or f end end
+    for _, q in ipairs(solidMade) do
+      n = n + 1
+      local ok = late[q.x .. ' ' .. q.y]
+      if ok then far = far + 1 end
+      for _, bx in ipairs(asked) do
+        if q.x >= bx[1] and q.x <= bx[4] and q.y >= bx[2] and q.y <= bx[5] then ok = true end
+      end
+      if not ok then without = without + 1 end
+    end
+    asked, late, solidMade = {}, {}, {}
+  end)
+  T.check(badAt == nil and m == bMade and r == bRemoved and h == bSeq and b == bBoxes, 'LATE_POINTS: the same items, in the same order')
+  T.check(far > 50 and without == 0 and bare == 0, string.format(
+    'LATE_POINTS: every item made solid has a deadline (%d, %d of them far out; %d without)', n, far, without))
+  asked, solidMade = nil, nil
 end
 
 do    -- MATCH_RESEND
