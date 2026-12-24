@@ -166,6 +166,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_ROADSURF_T0",     # (the run's start for the road surface verdicts: their digests are in the keys)
     "BNGE_SIM_BUMP",        # (revisit.SIM_BUMP: in the code id, and an older generation's blocks must still be found)
     "BNGE_BLOCK_NOTE_LOG",
+    "BNGE_NAV_STATS",       # (navgraph.STATS: log lines)
     "BNGE_KEY_WHY",         # (keywhy.py: a log line and a note of its own beside the caches)
     "BNGE_STALE_ANY_SWITCHES",
     # (tq384 stage 0's opt-in job trace and its run id: records only, jobtrace.py; through BNGE_SERVER_ENV too, env_key)
