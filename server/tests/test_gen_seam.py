@@ -692,6 +692,7 @@ class HeldTransition(Base):
             mk = roads._ranges_mem_key(f.__dict__, "_lane_flow_home")
             roads._FACTS_MEM.pop(mk, None)
             self.addCleanup(roads._FACTS_MEM.pop, mk, None)
+            roads.nearkept.clear()      # (BNGE_NEAR_KEPT: the other test's clean answer, under this same cell id)
             with revisit.scope():
                 held = f._bnge_neighbours({str(EAST)})      # (held: the hook keeps it by weak reference)
             with revisit.scope() as b:

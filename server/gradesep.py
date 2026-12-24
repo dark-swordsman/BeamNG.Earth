@@ -22,6 +22,7 @@ import numpy as np
 import fast
 import dnp
 import jobtrace
+import layerstats
 import mapcells
 import racedig
 import roads
@@ -231,7 +232,12 @@ def _neighbours(md, key, keys=None):
         if _POOL is None:
             from runtimeprofiler import ThreadPoolExecutor
             _POOL = ThreadPoolExecutor(8, thread_name_prefix="gradesep-cells")
-    futs = [_POOL.submit(lambda k: md.cell(k, layers=("roads",), kind="demand").layers.get("roads"), k) for k in keys]
+    who = layerstats.caller() if layerstats.ON else None
+
+    def read(k):
+        with layerstats.asking(who):    # (a pool thread's stack ends here: the counters name who wants the cells)
+            return md.cell(k, layers=("roads",), kind="demand").layers.get("roads")
+    futs = [_POOL.submit(read, k) for k in keys]
     if jobtrace.ON:     # (BNGE_JOBTRACE, tq449: a plan window's wait for them named, not the bound future's f_lambda)
         return [jobtrace.fut_result("f_gradesep_cells", f) for f in futs]
     return [f.result() for f in futs]

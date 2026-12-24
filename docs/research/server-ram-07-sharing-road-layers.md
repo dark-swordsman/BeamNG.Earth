@@ -195,3 +195,31 @@ One reader still loaded the whole places layer: the bus stations' layout, ~21 MB
 Its Rust code uses only rows whose taxonomy is `bus_station`. Those rows are now cut from the decode that already makes the
 slim places for gas stations and chargers, and are kept with them. They count in the slim places' own 32 MB. Tested on a made-up
 station set only (the same stations either way); not yet on real cells, and the saving in a run isn't measured.
+
+## Neighbour cells read again for the same answers (`BNGE_NEAR_KEPT=1`, off by default)
+
+MEASURED (one 8 GB run, hand layout, split layers kept and the bus stations' places on): the two block workers loaded
+548 road layers, 152 of them repeats, 69 s wall / 18 s CPU. In the one worker split up, 216 of about 240 loads were asked
+through `gradesep`'s neighbour loader.
+
+**The crossing rows are not the thing to keep** (CODE-READ). They are read only by `gradesep._spans`, for cells with a short
+tunnel, and its result is already shared between copies of a layer. The same loader serves other readers, whose answers
+live only on the layer object and are lost when it is evicted:
+
+- a road's bridge and tunnel ranges, taken from the copy in its home cell (`roads.level_ranges`, `_level_lists`);
+- the lane counts solved over nine cells (`_lane_flow_local`, `_lane_flow_home`);
+- which small road classes are mostly unpaved nearby (`regional_unpaved`).
+
+**The switch** (`server/nearkept.py`) keeps those three answers per cell, by the layer's id: cell, map release and tag
+builds. A reloaded layer takes them and reads no neighbour. An answer made with a fault, a stand-in, or a short or expiring
+input isn't kept. Ranges made without the lidar are kept only inside a run, and still say so to each reader. At most
+8 MB a process, least recently used out, counted in the map data's memory cap.
+
+Size, MEASURED on made-up towns, not real cells: about 12 KB counted for a cell of 99 roads and 117 KB for one of 1,159,
+mostly lane counts. Where a cell has fewer counted roads than these towns it is less.
+
+Tests compare every answer with the switch off and on (made-up towns, each layer decoded afresh at each use), and with
+another release. Not measured: real cells, a run, or time saved. **The most it can save directly is the repeats, 152 of
+548 loads**; first loads in a process stay. Which reader asks most isn't known either: the counters named only the loader's
+pool thread. With `BNGE_MAP_STATS=1` they now name the reader behind it. If first loads turn out to matter more, the
+same answers could be shared between processes on disk; that isn't built.

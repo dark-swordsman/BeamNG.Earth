@@ -80,6 +80,7 @@ import mapgeom
 import maprasters
 import maprelease
 import memcaps
+import nearkept
 import bnwt
 import cip
 import netfetch
@@ -2600,12 +2601,12 @@ class MapData:
             maprelease.note(out)
 
     def _over(self):
-        """The least recently used layers past MEM_MB, or past memcaps' cap for the layers and the slim places together,
-        dropped: [layer]. Under _mem_lock."""
+        """The least recently used layers past MEM_MB, or past memcaps' cap for the layers and the slim places and nearkept's
+        answers together, dropped: [layer]. Under _mem_lock."""
         out, limit = [], MEM_MB * 1e6
         cap = memcaps.cap("mapdata")
         if cap is not None:
-            limit = min(limit, max(0, cap - self.__dict__.get("_slim_bytes", 0)))
+            limit = min(limit, max(0, cap - self.__dict__.get("_slim_bytes", 0) - nearkept.held()))
         while self._mem_bytes > limit and len(self._mem) > 1:
             _, (f, _, n) = self._mem.popitem(last=False)
             self._mem_bytes -= n
@@ -2626,8 +2627,8 @@ class MapData:
         return out
 
     def held(self):
-        """The bytes counted against memcaps' cap: the kept layers and the slim places."""
-        return self._mem_bytes + self._slim_bytes
+        """The bytes counted against memcaps' cap: the kept layers, the slim places and the neighbours' answers."""
+        return self._mem_bytes + self._slim_bytes + nearkept.held()
 
     def recount(self, budget_s):
         """Each kept layer whose memos changed since it was last measured counts as what it holds when that is more than
