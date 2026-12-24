@@ -36,6 +36,9 @@ DROP = ("revisit", "blocks", "plans", "paintmaking", "trash", "xproc-servers", "
 SKIP_ENV = ("BNGE_JOBTRACE", "BNGE_JOBTRACE_RUN", "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_SAMPLE", "BNGE_JOB_CAPTURE")
 
 
+VOLATILE = ("time", "stages", "stage_s", "cpu_s", "wall_s", "took_s")        # (timings in a job's answer: never the same twice)
+
+
 def load(p):
     with open(p, "rb") as f:
         return pickle.load(f)
@@ -94,6 +97,7 @@ def feed(h, v, pairs, seen):
     elif v is None or isinstance(v, (int, bool)):
         h.update(repr(v).encode() + b";")
     elif isinstance(v, dict):
+        v = {k: x for k, x in v.items() if k not in VOLATILE}
         h.update(b"D%d" % len(v))
         for k, x in v.items():
             feed(h, k, pairs, seen)
@@ -123,6 +127,18 @@ def digest(v, pairs):
     h = hashlib.sha256()
     feed(h, v, pairs, set())
     return h.hexdigest()[:16]
+
+
+def parts(v, pairs, deep=3, at=""):
+    """{place in v: digest} of a dict / list / tuple deep levels down: where two answers differ."""
+    out = {}
+    items = v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, (list, tuple)) and len(v) < 40 else None
+    if items is None or deep == 0:
+        return {at: digest(v, pairs)}
+    for k, x in items:
+        if k not in VOLATILE:
+            out.update(parts(x, pairs, deep - 1, f"{at}/{k}"))
+    return out
 
 
 def grab(specs, folder, most):
@@ -306,7 +322,7 @@ def child(a):
                     wrote[f] = hashlib.sha256(fh.read()).hexdigest()[:16]
         had = now
         recs.append({"i": i, "kind": job_kind(r), "cpu": round(c, 4), "wall": round(t, 4), "error": err,
-                     "result": digest(got, back), "files": dict(sorted(wrote.items()))})
+                     "result": digest(got, back), "parts": parts(got, back), "files": dict(sorted(wrote.items()))})
         print(f"{i:4d} {recs[-1]['kind']:22s} {c:8.3f} s  {recs[-1]['result']} {len(wrote)} files {err or ''}"[:200], flush=True)
     if prof:
         prof.dump_stats(a.profile)
@@ -331,10 +347,9 @@ def run(a):
         _name, proc, _paths = pick(a.capture, a.kind, a.proc)
         env = {**{k: v for k, v in os.environ.items() if not k.startswith(("BNGE_", "BNE_"))},
                **{k: remap(v, [(proc["initargs"][0], cache)]) for k, v in proc["env"].items() if k not in SKIP_ENV}}
-        # (the map cells' build, which the server asks the network for: the one the cache holds for the run's release)
-        builds = glob.glob(os.path.join(cache, "mapdata", "raw", "cip", env.get("BNGE_OVERTURE_RELEASE", "?"), "*", "cells"))
-        if len(builds) == 1:
-            env.setdefault("BNE_V2_CIP_BUILD", os.path.basename(os.path.dirname(builds[0])))
+        builds = sorted(glob.glob(os.path.join(cache, "mapdata", "raw", "cip", "*", "*", "cells")))
+        if builds:      # (the map cells' build: the server asks the network for its name; the newest release's kept here)
+            env.setdefault("BNE_V2_CIP_BUILD", os.path.basename(os.path.dirname(builds[-1])))
         for kv in a.env:
             k, _, v = kv.partition("=")
             env[k] = v
@@ -444,7 +459,7 @@ def main():
     p = sub.add_parser("list")
     p.add_argument("capture")
     a = ap.parse_args()
-    if a.cmd in ("run", "child", "list"):      # (the recorded jobs name the server's functions)
+    if a.cmd in ("run", "child", "list"):
         sys.path.insert(0, os.path.join(os.path.abspath(getattr(a, "tree", os.path.dirname(HERE))), "server"))
     sys.exit({"run": run, "child": child, "compare": compare, "list": listing, "calls": calls}[a.cmd](a) or 0)
 

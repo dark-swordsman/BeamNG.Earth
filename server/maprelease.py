@@ -27,6 +27,12 @@ RELEASE = os.environ.get("BNGE_MAP_RELEASE", "0") == "1"
 COUNT = {"1": True, "0": False}.get(os.environ.get("BNGE_MAP_COUNT_MEMOS", ""))      # None: with a cap
 MAIN_AGE_S = 30.0       # the server's own process has no jobs to sweep between: a layer dropped this long ago
 COUNT_S = 0.03          # recount's time between two jobs (at least one layer; the rest at the next)
+# BNGE_MAP_COUNT_LEAN=1 (a fork experiment): recount gets at most this share of the time that passed, one long measurement
+# paid off by the jobs after it, and the layers never measured come first. Without it one drive's workers spent ~50 of
+# ~1,190 CPU-s here: a layer's memos grow in nearly every job, and each time all it holds is walked again.
+LEAN = os.environ.get("BNGE_MAP_COUNT_LEAN", "0") == "1"
+LEAN_SHARE = 0.005
+LEAN_SAVED_S = 0.25     # s of unused time kept at most
 HOLDERS = ("roads", "roadcorners")      # modules with release_layers({id: layer}) -> entries dropped
 
 _lock = threading.Lock()

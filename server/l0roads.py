@@ -58,8 +58,9 @@ def corridors(frame, feats_list, urban_fn, lat, lon):
     import roads as roadsmod
     import roadz
     import surface as surfacemod
-    # (BNGE_LIDAR_PLAN_WAIT: the map's own tags, as the stand-in block's paint: ground_parts waits for the lidar)
-    ground_parts = roadsmod.quick_ground_parts if roadz.PLAN_WAIT_S > 0 else roadsmod.ground_parts
+    # (BNGE_LIDAR_PLAN_WAIT, BNGE_L0_OWN_CELLS: the map's own tags, as the stand-in block's paint: ground_parts waits for the lidar)
+    ground_parts = (roadsmod.quick_ground_parts if roadz.PLAN_WAIT_S > 0 or surfacemod.OWN_CELLS
+                    else roadsmod.ground_parts)
     la0, la1 = float(np.min(lat)), float(np.max(lat))
     lo0, lo1 = float(np.min(lon)), float(np.max(lon))
     m_lat = MARGIN_M / 111320.0
