@@ -176,6 +176,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_STALE_ANY_SWITCHES",
     # (tq384 stage 0's opt-in job trace and its run id: records only, jobtrace.py; through BNGE_SERVER_ENV too, env_key)
     "BNGE_JOBTRACE", "BNGE_JOBTRACE_RUN",
+    "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_NO_THP",        # (debug, fork: memprobe.py, records only)
     # (tq408's opt-in short-retry climb, roads.SHORT_CLIMB: when a short road tile is built again, never what; through
     # BNGE_SERVER_ENV too, env_key)
     "BNGE_SHORT_CLIMB",

@@ -14506,6 +14506,9 @@ async def main_async(args, restart=None):
                     f"{os.path.basename(st.traceback[0].filename)}:{st.traceback[0].lineno} {st.size / 1e6:.0f} MB"
                     for st in top))
         threading.Thread(target=trace_mem, daemon=True, name="trace-mem").start()
+    import memprobe
+    if memprobe.ON:             # (BNGE_MEMPROBE, debug: this process's memory)
+        memprobe.start("main", lambda: [(f"server.{k}", v) for k, v in list(vars(server).items())])
     if os.environ.get("BNGE_MEMATTR_S"):        # debug: which of the Server's attributes hold this process's arrays
         blockworker._memattr_loop(float(os.environ["BNGE_MEMATTR_S"]),
                                   lambda: [(f"server.{k}", v) for k, v in list(vars(server).items())],
@@ -15211,6 +15214,9 @@ def run(ap, args):
         # block took 105-170 s behind the far field and the road tiles (2026-10-20; 1.6 s on a desktop)
         # (the split made at the start, start_cores: no second plan)
         args.sched = "normal" if args.cpu_split.server else "idle"
+    if os.environ.get("BNGE_NO_THP") and sys.platform.startswith("linux"):      # (debug, fork: no huge pages, workers too)
+        import ctypes
+        ctypes.CDLL(None).prctl(41, 1, 0, 0, 0)         # PR_SET_THP_DISABLE
     if args.sched == "idle" and hasattr(os, "sched_setscheduler") and hasattr(os, "SCHED_IDLE"):
         # Linux: CPU time only when a core would idle otherwise (the worker processes and threads made after this
         # inherit it). A recorded session (2026-10-15): with the server over 3 cores the game's physics fell behind
