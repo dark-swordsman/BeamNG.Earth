@@ -46,6 +46,14 @@ IMAGERY_RETIRED = ("eox2023",)
 MAX_CAP_GB = 1e6            # cache.MAX_CAP_GB
 
 
+class Given(int):
+    """An int option written on the command line: argparse converts only what is given, a default stays a plain int, so
+    a value equal to the default can be told from it (poollayout.kept)."""
+
+
+Given.__name__ = "int"      # (argparse names the type in its error text)
+
+
 def light_parse_chain(text):
     """imagery.parse_chain over IMAGERY_SOURCES (no imagery import)."""
     if text.strip().lower() == "off":
@@ -123,7 +131,7 @@ def build_parser(spec, home=None, parser_class=argparse.ArgumentParser):
     ap.add_argument("--max-ram-gb", type=float, default=None, metavar="GB",
                     help="the most memory the whole server may hold, in GB (0: Auto, a third of the RAM, 60 %% from 22 GB, 1.5 to 24 GB; "
                          "default: the settings page's Max RAM for BeamNG.Earth, else Auto; budget.py, memwatch.py)")
-    ap.add_argument("--workers", type=int, default=spec.workers, help="far-tile worker threads (keep <= 3: the game needs the cores)")
+    ap.add_argument("--workers", type=Given, default=spec.workers, help="far-tile worker threads (keep <= 3: the game needs the cores)")
     ap.add_argument("--far-format", choices=spec.far_formats, default="cdae",
                     help="far-tile shape format: binary .cdae (default, ~5x faster to load) or Collada .dae")
     ap.add_argument("--lod-k", type=float, default=None,
@@ -241,7 +249,7 @@ def build_parser(spec, home=None, parser_class=argparse.ArgumentParser):
     ap.add_argument("--trees", choices=("on", "off"), default="off",
                     help="trees, bushes and rocks near the player (vegetation.py): from the canopy height model and "
                          "land cover, Forest items of stock shapes in the mod")
-    ap.add_argument("--road-processes", type=int, default=spec.road_processes,
+    ap.add_argument("--road-processes", type=Given, default=spec.road_processes,
                     help="processes building the road tiles (--block-process on); 0 = threads in the server; left at "
                     "the default: 2-4 by the machine's threads and memory (budget.road_processes)")
     ap.add_argument("--download-ahead", choices=("on", "off"), default="on",

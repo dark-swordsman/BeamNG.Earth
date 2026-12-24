@@ -219,6 +219,8 @@ ENV_INVENTORY = {
     "BNGE_MEM_CAP_MB": (ROUTE, "memcaps: those caps set by hand (memory)"),
     "BNGE_MEM_ADMIT": (ROUTE, "memcaps: a far job started only where there is room (scheduling)"),
     "BNGE_MEM_LAYOUT": (ROUTE, "memcaps: the run's process counts handed to its workers"),
+    "BNGE_LAYOUT": (ROUTE, "poollayout: how many worker processes (scheduling, memory)"),
+    "BNGE_WATCH_LATE": (ROUTE, "memwatch: the late pool's processes replaced as the others' (memory)"),
     "BNGE_CACHE_LOG_S": (ROUTE, "memcaps: the caches' hits and sizes in the log"),
     "BNGE_MAP_STATS": (ROUTE, "layerstats: the map layers' loads by layer and step in the log"),
     "BNGE_MMAP_KB": (ROUTE, "budget: the size from which freed memory goes straight back (memory)"),
@@ -476,6 +478,7 @@ IGNORED_UNREAD = {
 # session, whose keys are the start's own anyway; none of the others.
 NEW_ROUTE = frozenset({"BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BNGE_MEM_LAYOUT", "BNGE_CACHE_LOG_S",
                        "BNGE_MAP_STATS",
+                       "BNGE_LAYOUT", "BNGE_WATCH_LATE",
                        "BNGE_MMAP_KB", "BNGE_TRIM_S", "BNGE_TRIM_JOB_S", "BNGE_SHED_MORE",
                        "BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
                        "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
