@@ -36,6 +36,9 @@ DROP = ("revisit", "blocks", "plans", "paintmaking", "trash", "xproc-servers", "
 SKIP_ENV = ("BNGE_JOBTRACE", "BNGE_JOBTRACE_RUN", "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_SAMPLE", "BNGE_JOB_CAPTURE")
 
 
+VOLATILE = ("time", "stages", "started", "finished", "stage_s", "cpu_s", "wall_s", "took_s")        # (timings in a job's answer: never the same twice)
+
+
 def load(p):
     with open(p, "rb") as f:
         return pickle.load(f)
@@ -94,11 +97,10 @@ def feed(h, v, pairs, seen):
     elif v is None or isinstance(v, (int, bool)):
         h.update(repr(v).encode() + b";")
     elif isinstance(v, dict):
+        v = {k: x for k, x in v.items() if k not in VOLATILE}
         h.update(b"D%d" % len(v))
         for k, x in v.items():
             feed(h, k, pairs, seen)
-            if k == "stages" or (k in ("started", "finished") and "stages" in v):      # (a block build's own times)
-                continue
             feed(h, x, pairs, seen)
     elif isinstance(v, (list, tuple)):
         h.update(f"L{type(v).__name__}{len(v)}".encode())
@@ -125,6 +127,18 @@ def digest(v, pairs):
     h = hashlib.sha256()
     feed(h, v, pairs, set())
     return h.hexdigest()[:16]
+
+
+def parts(v, pairs, deep=3, at=""):
+    """{place in v: digest} of a dict / list / tuple deep levels down: where two answers differ."""
+    out = {}
+    items = v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, (list, tuple)) and len(v) < 40 else None
+    if items is None or deep == 0:
+        return {at: digest(v, pairs)}
+    for k, x in items:
+        if k not in VOLATILE:
+            out.update(parts(x, pairs, deep - 1, f"{at}/{k}"))
+    return out
 
 
 def grab(specs, folder, most):
@@ -308,7 +322,7 @@ def child(a):
                     wrote[f] = hashlib.sha256(fh.read()).hexdigest()[:16]
         had = now
         recs.append({"i": i, "kind": job_kind(r), "cpu": round(c, 4), "wall": round(t, 4), "error": err,
-                     "result": digest(got, back), "files": dict(sorted(wrote.items()))})
+                     "result": digest(got, back), "parts": parts(got, back), "files": dict(sorted(wrote.items()))})
         print(f"{i:4d} {recs[-1]['kind']:22s} {c:8.3f} s  {recs[-1]['result']} {len(wrote)} files {err or ''}"[:200], flush=True)
     if prof:
         prof.dump_stats(a.profile)

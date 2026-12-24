@@ -15,6 +15,7 @@ player, kind "prefetch"); the blocks built after it arrives have the right surfa
 pure function of the cached land cover and the heights, so a block rebuilt from a complete cache is
 the same every time.
 """
+import contextlib
 import hashlib
 from runtimeprofiler import step as profile_step
 import logging
@@ -1873,6 +1874,42 @@ def write_ter(out_dir, name, qgrid, idx):
     return name, used
 
 
+# BNGE_L0_OWN_CELLS=1 (a fork experiment, off by default): a stand-in block's roads (blockworker.build provisional) are
+# flattened and painted from the cells under it alone. Their specs asked each cell's eight neighbours for their roads
+# (regional surfaces, lane flows, grade separations), which a teleport to a new place has still to download: ~9 s of the
+# first ground's ~12.5 s in Chicago. Here the stand-in reads copies of the layers without a way to their neighbours,
+# their cell or a store: what is found on a copy stays on it, and the graded block that follows reads the layers
+# themselves, as before. The stand-in's widths and surfaces may differ a little from the graded block's.
+OWN_CELLS = os.environ.get("BNGE_L0_OWN_CELLS", "0") == "1"
+_OWN = threading.local()
+
+
+@contextlib.contextmanager
+def own_cells(on=True):
+    """Within it, on this thread, Surface.roads gives such copies (one a layer, kept until its end)."""
+    if not (on and OWN_CELLS):
+        yield
+        return
+    _OWN.views = {}
+    try:
+        yield
+    finally:
+        _OWN.views = None
+
+
+def own_view(f, views):
+    """The copy of roads layer f (None stays None): its arrays shared, nothing found on f carried over or back."""
+    if f is None:
+        return None
+    got = views.get(id(f))
+    if got is None:
+        import dataclasses
+        g = type(f)(**{x.name: getattr(f, x.name) for x in dataclasses.fields(f)})
+        g.attrs, g.rules = dict(f.attrs), dict(f.rules)
+        got = views[id(f)] = (f, g)     # (f held: its id stays its own)
+    return got[1]
+
+
 class Surface:
     """Land cover for the blocks, from the map-data cache, never waiting for the network."""
 
@@ -1973,6 +2010,11 @@ class Surface:
     def roads(self, lat, lon):
         """(the "roads" Features of the cells around the points that are cached, complete). Never waits:
         missing cells are fetched in the background."""
+        got = self._roads(lat, lon)
+        views = getattr(_OWN, "views", None)
+        return got if views is None else ([own_view(f, views) for f in got[0]], got[1])
+
+    def _roads(self, lat, lon):
         lat = np.asarray(lat, np.float64)
         lon = np.asarray(lon, np.float64)
         out, complete = [], True

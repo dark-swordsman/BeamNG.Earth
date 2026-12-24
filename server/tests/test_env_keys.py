@@ -48,6 +48,8 @@ NO_OUTPUT = {
     "BNGE_LIDAR_PF_LOG": "fork experiment: a log of the lidar prefetch's faults",
     "BNGE_SHARED_TABLES": "fork experiment: the runway table mapped from one file, the same rows and answers",
     "BNGE_MAP_RELEASE": "fork experiment: memos let go of map layers the cache dropped, the same answers made again",
+    "BNGE_L0_OWN_CELLS": "fork experiment: a stand-in block's roads read without their neighbour cells (never kept)",
+    "BNGE_MAP_COUNT_LEAN": "fork experiment: when a kept map layer is measured (what is kept, not what is made)",
     "BNGE_MAP_COUNT_MEMOS": "fork experiment: a kept map layer counts with its memos (what is kept, not what is made)",
     "BNGE_MAP_MAPPED_FREE": "fork experiment: a kept layer's mapped file pages count 0 (what is kept, not what is made)",
     "BNGE_LAZY_TAGS": "fork experiment: the map layers' tags column without its padding, the same values",
@@ -397,6 +399,8 @@ ENV_INVENTORY = {
     "BNGE_NEAR_KEPT": (ROUTE, "nearkept: what a cell's roads took from the cells round it kept in the process, the same "
                               "ranges, lanes and surfaces (tests/test_nearkept.py)"),
     "BNGE_CIP_LEAN": (ROUTE, "cip: how much of the cell archive a process keeps in memory (tests/test_cip.py Lean)"),
+    "BNGE_L0_OWN_CELLS": (ROUTE, "surface.own_cells: the provisional block alone, replaced by the graded one"),
+    "BNGE_MAP_COUNT_LEAN": (ROUTE, "mapdata.recount: its share of the time (what is kept)"),
     "BNGE_MAP_COUNT_MEMOS": (ROUTE, "mapdata.recount: a kept layer counted with its memos against MEM_MB"),
     "BNGE_LIVE_LATE": (ROUTE, "earthd build_roads_geo: which pool runs a live road rebuild (same job, same args)"),
     "BNGE_LATE_PROCS": (ROUTE, "latework.processes: the late pool's process count (which process runs a job)"),
@@ -550,7 +554,7 @@ NEW_ROUTE = frozenset({"BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BN
                        "BNGE_LAYOUT", "BNGE_WATCH_LATE",
                        "BNGE_MMAP_KB", "BNGE_TRIM_S", "BNGE_TRIM_JOB_S", "BNGE_SHED_MORE",
                        "BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
-                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_PIN_HOLD_DAYS", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_RAIL_BRIDGE_MEMO", "BNGE_RAIL_SHORT_JOB", "BNGE_VEG_ONCE", "BNGE_GROUND_LAYER_MEMO", "BNGE_FAST_KERNELS", "BNGE_FAST_PNG", "BNGE_LOTS_AT_ONCE", "BNGE_FAR_SQ_ONCE", "BNGE_GORES_NEAR", "BNGE_ROADS_AHEAD", "BNGE_JOB_CAPTURE", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE", "BNGE_SKIN_KEY_SHOWN", "BNGE_JOB_CPU", "BNGE_TUNNEL_SPOT", "BNGE_COVER_BOXES", "BNGE_RIVER_CLEAR", "BNGE_MEMWATCH_LIGHT", "BNGE_LANE_ROWS", "BNGE_LANE_JOINTS", "BNGE_ROADS_ONCE", "BNGE_SKIN_STATE_HOLD", "BNGE_SEA_WINDOWS", "BNGE_SEA_ONCE", "BNGE_SHARED_DEM", "BNGE_SHARED_LAYERS",
+                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_PIN_HOLD_DAYS", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_RAIL_BRIDGE_MEMO", "BNGE_RAIL_SHORT_JOB", "BNGE_VEG_ONCE", "BNGE_GROUND_LAYER_MEMO", "BNGE_FAST_KERNELS", "BNGE_FAST_PNG", "BNGE_LOTS_AT_ONCE", "BNGE_FAR_SQ_ONCE", "BNGE_GORES_NEAR", "BNGE_ROADS_AHEAD", "BNGE_JOB_CAPTURE", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE", "BNGE_SKIN_KEY_SHOWN", "BNGE_JOB_CPU", "BNGE_TUNNEL_SPOT", "BNGE_COVER_BOXES", "BNGE_RIVER_CLEAR", "BNGE_MEMWATCH_LIGHT", "BNGE_LANE_ROWS", "BNGE_LANE_JOINTS", "BNGE_ROADS_ONCE", "BNGE_SKIN_STATE_HOLD", "BNGE_SEA_WINDOWS", "BNGE_SEA_ONCE", "BNGE_SHARED_DEM", "BNGE_SHARED_LAYERS", "BNGE_MAP_COUNT_LEAN", "BNGE_L0_OWN_CELLS",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.

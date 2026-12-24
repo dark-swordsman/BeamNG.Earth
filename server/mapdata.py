@@ -2752,10 +2752,20 @@ class MapData:
     def recount(self, budget_s):
         """Each kept layer whose memos changed since it was last measured counts as what it holds when that is more than
         its estimate (BNGE_MAP_COUNT_MEMOS; maprelease.between_jobs), the most recently used first, for budget_s."""
-        end = time.perf_counter() + budget_s
+        t0 = time.perf_counter()
+        if maprelease.LEAN:             # (its share of the time since the last call, what that one overran taken off)
+            left, at = self.__dict__.get("_count_time", (maprelease.LEAN_SAVED_S, t0))
+            left = min(maprelease.LEAN_SAVED_S, left + (t0 - at) * maprelease.LEAN_SHARE)
+            self._count_time = (left, t0)
+            if left <= 0.0:
+                return
+            budget_s = min(budget_s, left)
+        end = t0 + budget_s
         with self._mem_lock:
             entries = list(self._mem.items())
         old, now = self.__dict__.get("_counted", {}), {}
+        if maprelease.LEAN:             # (reversed below: those never measured first)
+            entries.sort(key=lambda ke: ke[0] not in old)
         measured = False
         for k, e in reversed(entries):
             f = e[0]
@@ -2778,6 +2788,9 @@ class MapData:
             if was is not None:
                 now[k] = was
         self._counted = now
+        if maprelease.LEAN:
+            t1 = time.perf_counter()
+            self._count_time = (left - (t1 - t0), t1)
         with self._mem_lock:
             out = self._over()
         if out:
