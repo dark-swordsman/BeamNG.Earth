@@ -14893,7 +14893,7 @@ def machine_profile(args, small):
                  "off (budget.py; BNGE_BUDGET=desktop for the desktop sizes)",
                  {"lean": "low-memory", "emergency": "very low memory"}.get(args.tier, "small"),
                  budget.total_gb() or 0, args.workers, args.road_processes)
-    elif args.road_processes == ROAD_PROCESSES:
+    elif args.road_processes == ROAD_PROCESSES and os.environ.get("BNGE_ROAD_PROCS_ASIS") != "1":   # (debug: 2 kept)
         # (by the threads, and at most what the RAM limit holds: budget.desktop_sizes, ~1.2 GB a road process)
         sizes = budget.desktop_sizes()
         args.road_processes = min(budget.road_processes(), sizes[4]) if sizes else budget.road_processes()
