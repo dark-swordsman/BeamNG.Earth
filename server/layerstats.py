@@ -122,7 +122,7 @@ def end(r):
             _seen.add(k)
 
 
-_THROUGH = ("mapdata", "mapcells", "runtimeprofiler", "thread", "threading", "layerstats")     # (passed on the way to the asker)
+_THROUGH = ("mapdata", "mapcells", "runtimeprofiler", "thread", "threading", "layerstats", "revisit")     # (passed on the way to the asker)
 _NAMES = ("<lambda>", "infra_fn", "water_fn", "land_fn", "bld_fn", "cell_fn", "one")
 
 

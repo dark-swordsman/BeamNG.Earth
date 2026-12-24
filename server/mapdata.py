@@ -346,6 +346,36 @@ MEM_MB = 256        # (192 before 2026-11-10: with places slimmed, a Manhattan 3
 # decodes of 97 cells for a Manhattan 3 x 3 road tile build, ~12 % of its instructions, 2026-11-10).
 PLACES_SLIM_MB = 32     # the slim places kept per process (a Manhattan cell's ~3 MB)
 
+# BNGE_PLACES_BUS=1 (a fork experiment): the bus stations' layout reads its cells' places as bus_places_of's few rows,
+# made with the slim places from the same decode and kept with them, not as the whole layer: it was the last reader of
+# the whole one, ~21 MB a load in the road workers' cache (257 loads of a car drive).
+PLACES_BUS = os.environ.get("BNGE_PLACES_BUS", "0") == "1"
+_BUS_COLS = ("class", "subtype", "name", "tags", "height", "min_height", "num_floors", "roof_shape", "surface",
+             "basic_category", "taxonomy", "subclass", "roof_color", "roof_material")    # (busstations._item_memo's)
+
+
+def bus_places_of(f):
+    """places layer f's rows the bus stations' layout can use, whole, in their order: the ones whose taxonomy is
+    "bus_station" (busstation/layout.rs reads no other place), and any row with the id of one (items_from_layers takes
+    an id's first row)."""
+    if f is None or not len(f):
+        return f
+    col = f.attrs.get("taxonomy")
+    if col is None:
+        keep = np.zeros(len(f), bool)
+    else:           # (the text as features.rs' attr() reads it: str, stripped)
+        col = np.asarray(col)
+        if col.dtype.kind == "U":
+            keep = np.char.strip(col) == "bus_station"
+        else:
+            keep = np.array([str(v).strip() == "bus_station" for v in col], bool)
+    ids = np.asarray(f.ids)
+    if keep.any():
+        keep |= np.isin(ids, ids[keep])
+    cut = mapgeom.Features(f.layer, f.ids, f.kind, f.part_off, f.ring_off, f.coord_off, f.lonlat, None, None, None,
+                           {k: f.attrs[k] for k in _BUS_COLS if f.attrs.get(k) is not None}, {})
+    return mapgeom.take(cut, keep)
+
 
 def slim_places(f):
     """places layer f cut down to its fuel stations' candidates (gasstations._candidates), EV chargers'
@@ -381,6 +411,8 @@ def slim_places(f):
     cid = f.__dict__.get("_bnge_cell")
     if cid is not None:     # (its own facts' key: the whole layer's findings are by its rows)
         out.__dict__["_bnge_cell"] = (cid[0], "places_slim", cid[2])
+    if PLACES_BUS:
+        out.__dict__["_bus_places"] = bus_places_of(f)
     if "_bnge_fallback" in f.__dict__:     # (a stand-in's slim is one too, from the same time: _fact_cell, _stand_in_stale)
         out.__dict__["_bnge_fallback"] = f.__dict__["_bnge_fallback"]
     return out
@@ -399,6 +431,7 @@ def _slim_nbytes(f):
     return int(sum(getattr(v, "nbytes", 0) for v in (f.ids, f.kind, f.lonlat, f.en, f.own, f.clipped,
                                                     f.__dict__.get("_development_pois")))
                + sum(getattr(v, "nbytes", 0) for v in f.attrs.values())       # (the whole layer when kept as it is)
+               + (_slim_nbytes(f.__dict__["_bus_places"]) if f.__dict__.get("_bus_places") is not None else 0)
                + 200 * (len(f.__dict__.get("_fuel_candidates", ())) + len(f.__dict__.get("_ev_candidates", ())))) + 1024
 
 
@@ -2473,6 +2506,16 @@ class MapData:
                     _, (_, m) = self._slim.popitem(last=False)
                     self._slim_bytes -= m
             return _slim_taken(slim)
+
+    def places_bus(self, key, kind="demand"):
+        """Cell key's places as the bus stations' layout reads them (bus_places_of), kept with places_slim's."""
+        slim = self.places_slim(key, kind)
+        if slim is None or not len(slim) and "_bus_places" not in slim.__dict__:
+            return slim
+        got = slim.__dict__.get("_bus_places")
+        if got is None:         # (slim_places kept the whole layer)
+            got = slim.__dict__["_bus_places"] = bus_places_of(slim)
+        return got
 
     def _slim_get(self, k):
         """places_slim's kept (slim, bytes) of cell k, or None; a stand-in's dropped once it is STAND_IN_S old (the
