@@ -184,6 +184,8 @@ _ENV_IGNORED = frozenset({
     "BNGE_BLOCK_VERIFY",    # (VERIFY: a block kept under its key is built again and compared; the same bytes kept)
     "BNGE_NAV_STATS",       # (navgraph.STATS: log lines)
     "BNGE_JOB_CAPTURE",     # (jobcapture.py: the jobs' arguments written beside the run)
+    "BNGE_SHARED_LAYERS",   # (roadlayercache: finished roads layers mapped from one file, the same layers)
+    "BNGE_SHARED_DEM",      # (demstore: decoded elevation tiles mapped from one file, the same values)
     "BNGE_ROADS_AHEAD",     # (earthd: when the AI road graph and the signs start, never what they make)
     "BNGE_PIN_HOLD_DAYS",   # (pagesdata: when a newer weekly build is taken; the builds a run uses are in the keys)
     "BNGE_SKIN_KEY_SHOWN",  # (blockworker: when a road skin is found again; its key names what it shows)

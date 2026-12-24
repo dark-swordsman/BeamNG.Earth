@@ -16,12 +16,19 @@ cells the lane sections read with their files' stamps (checked again at each rea
 
 Only a complete layer is kept: nothing it read failed (revisit.thread_faults unchanged), every neighbour cell was read,
 and it holds nothing this file cannot give back exactly (an unknown value type, an attribute on the layer this file
-does not know: not kept, made again as before). A read gives arrays of its own (copies, writable: as a decode's)."""
+does not know: not kept, made again as before). A read gives arrays of its own (copies, writable: as a decode's).
+
+BNGE_SHARED_LAYERS=1 (a fork experiment, mapdata.SHARED_LAYERS): the arrays uncompressed in RAW instead (mapdata._pack),
+and a read gives them as read-only views of its mapping, one copy for every process that reads the cell (a file of at
+most mapdata.MIRROR_SMALL: copies). Their crc32 is in the marker, checked at a process's first read of a file. Its layers have a key of their
+own, so each way only reads what it wrote."""
+import io
 import json
 import logging
 import os
 import threading
 import time
+import zlib
 
 import numpy as np
 
@@ -99,10 +106,15 @@ def value(v):
     return v
 
 
+def _shared():
+    import mapdata          # (mapdata imports this module where it calls it)
+    return mapdata.SHARED_LAYERS
+
+
 def key(code, stamp, rails, lanes, switches, osm):
     """The key of a decode: the code, the layer file's stamp, the rail / lane / OSM road tags' builds it joined, the
     switches."""
-    return json.dumps([FORMAT, code, stamp, rails, lanes, switches, osm], sort_keys=True)
+    return json.dumps([f"{FORMAT}raw" if _shared() else FORMAT, code, stamp, rails, lanes, switches, osm], sort_keys=True)
 
 
 def encode(f):
@@ -147,14 +159,14 @@ def encode(f):
     return arrays, meta
 
 
-def decode(arrays, meta):
-    """The Features of encode's (arrays, meta): arrays of its own."""
+def decode(arrays, meta, copy=True):
+    """The Features of encode's (arrays, meta): arrays of its own (copy=False: arrays as they are)."""
     import fast
     fast.require(664, "road_cache_items")
 
     def own(name):
         a = arrays.get(name)
-        return None if a is None else np.array(a)       # (a copy: writable, not the file's mapping)
+        return a if a is None or not copy else np.array(a)       # (a copy: writable, not the file's mapping)
     f = mapgeom.Features(meta["layer"], own("f.ids"), own("f.kind"), own("f.part_off"), own("f.ring_off"),
                          own("f.coord_off"), own("f.lonlat"), own("f.en"), own("f.own"), own("f.clipped"))
     for k in meta["attrs"]:
@@ -173,6 +185,7 @@ def decode(arrays, meta):
 
 
 BLOB = "roads.zst"          # the arrays' bytes one after another, one zstd frame (level 1: a city cell's 2.6 MB of
+RAW = "roads.bin"           # (or mapped, BNGE_SHARED_LAYERS: the arrays as they are, mapdata._pack)
 LEVEL = 1                   # coordinates and fixed-width strings in ~0.4 MB; mapped files would be the layer again on disk)
 
 
@@ -217,6 +230,17 @@ def load(d, want, stamp_of):
         for cell, stamp in head["meta"]["ctx"]:
             if stamp_of(cell) != stamp:
                 return None
+        if head.get("raw"):
+            with layerstats.span("r-read"):
+                arrays = _mapped(os.path.join(d, RAW), head)
+            if arrays is None:
+                return None
+            with layerstats.span("r-make"):
+                f = decode(arrays, head["meta"], copy=False)
+            os.utime(os.path.join(d, "ok"))
+            if t0 is not None:
+                jobtrace.ms_rlc(time.perf_counter() - t0, head["size"])
+            return f
         with layerstats.span("r-read"), open(os.path.join(d, BLOB), "rb") as fh:
             z = fh.read()
         with layerstats.span("r-unpack"):
@@ -237,6 +261,30 @@ def load(d, want, stamp_of):
         return None
 
 
+_checked = {}               # RAW path -> (inode, mtime, crc) of the file whose crc this process checked
+
+
+def _mapped(path, head):
+    """{name: array} of a RAW file, views of its mapping (mapdata._unpack), or None when it is not the one its marker was
+    written with."""
+    import mapdata
+    # (one mapping whatever is a view of it: every array of a file worth one, else none)
+    small = head["size"] if head["size"] <= mapdata.MIRROR_SMALL else 0
+    arrays = mapdata._unpack(path, head["arrays"], small)
+    st = os.stat(path)
+    now = (st.st_ino, st.st_mtime_ns, head["crc"])
+    if st.st_size != head["size"]:
+        return None
+    if _checked.get(path) != now:
+        with open(path, "rb") as fh:        # (read, not through the mapping: only the pages used come into this process)
+            if zlib.crc32(fh.read()) != head["crc"]:
+                return None
+        if len(_checked) > 8192:
+            _checked.clear()
+        _checked[path] = now
+    return arrays
+
+
 def has(d, want):
     """Is a layer kept in folder d under key want (its marker's first line, and its BLOB there: an eviction cut short
     leaves the marker without it, and a marker alone kept the layer from being written again: Codex r2 P2 on our take
@@ -245,7 +293,7 @@ def has(d, want):
         with open(os.path.join(d, "ok"), encoding="utf-8") as fh:
             if fh.readline().rstrip("\n") != want:
                 return False
-        return os.path.isfile(os.path.join(d, BLOB))
+        return os.path.isfile(os.path.join(d, RAW if _shared() else BLOB))
     except OSError:
         return False
 
@@ -268,6 +316,11 @@ def _prepare(d, want, f, ctx):
         return None
     meta["ctx"] = [[c, s] for c, s in ctx]
     try:
+        if _shared():
+            import mapdata
+            buf = io.BytesIO()
+            table, raw = mapdata._pack(buf, arrays)[0], buf.getbuffer()
+            return d, want, table, raw, meta
         table, raw = _blob(arrays)
     except Exception as e:
         log.debug("road layer %s: not written: %s: %s", d, type(e).__name__, e)
@@ -278,15 +331,19 @@ def _prepare(d, want, f, ctx):
 def _write(d, want, table, raw, meta):
     """store's part that writes (the frame packed, the folder renamed into place): the bytes written, or 0."""
     try:
-        z = bytes(_ef().zstd_pack(raw, LEVEL))
+        shared = isinstance(raw, memoryview)        # (_prepare's, BNGE_SHARED_LAYERS: written as it is)
+        z = raw if shared else bytes(_ef().zstd_pack(raw, LEVEL))
+        head = {"arrays": table, "size": len(raw), "meta": meta}
+        if shared:
+            head.update(raw=1, crc=zlib.crc32(raw))
         # (another key's, or another process's of the same: moved aside whole by the publish, never deleted here;
         # only the root process's pruner deletes in the mirror, mapdata._MirrorTmp)
         import mapdata
         with mapdata._MirrorTmp(d) as t:
-            with t.open(BLOB) as fh:
+            with t.open(RAW if shared else BLOB) as fh:
                 fh.write(z)
             with t.open("ok", text=True) as fh:
-                fh.write(want + "\n" + json.dumps({"arrays": table, "size": len(raw), "meta": meta}))
+                fh.write(want + "\n" + json.dumps(head))
             return len(z) if t.publish() else 0
     except Exception as e:
         log.debug("road layer %s: not written: %s: %s", d, type(e).__name__, e)

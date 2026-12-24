@@ -895,7 +895,7 @@ class NtNamesTest(unittest.TestCase):
                 "aux", "com1", "LPT9", "com\u00b9", ".", "..", " ", "~1", "PACK~1", ":", "::$DATA", ":x", "$", "\u200b",
                 "\u212a", "\uff4f\uff4b", "\u043ek", "\t", "\x7f", "*", "?", "<", "|", "/", "\\", "-", "_", "0"]
         ent = {k: mapdata.G("ENTRY", k, 7, "overture", "roads") for k in ("MIRROR", "DEC", "LANES")}
-        exact = {"MIRROR": {"ok", "pack.bin"}, "DEC": {"ok", "roads.zst"}, "LANES": {"ok"}}
+        exact = {"MIRROR": {"ok", "pack.bin"}, "DEC": {"ok", "roads.zst", "roads.bin"}, "LANES": {"ok"}}
         seen = 0
         with mock.patch.object(mapdata, "_NT", True):
             for _ in range(60000):
