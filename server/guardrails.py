@@ -15,6 +15,7 @@ import math
 import numpy as np
 import dmath
 import dnp
+import nativemaths
 
 import mapcells
 import mapgeom
@@ -775,7 +776,7 @@ def _deck_ends(decks):
         line = np.asarray(deck.get("n", ()), np.float64)
         if line.ndim != 2 or len(line) < 2 or line.shape[1] < 3:
             continue
-        arc = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(line[:, :2], axis=0).T))]
+        arc = nativemaths.arcs(line[:, :2])
         if arc[-1] < 3.0:
             continue
         width = float(deck.get("w", 0.0))
@@ -1014,7 +1015,7 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
                 closed_a = closed_b = False         # (an end run on to a deck: it joins the bridge's rail, no cap)
                 if rail and deck_hint is not False:
                     line, closed_a, closed_b = _close_gap_to_deck(line, ends)
-                arc = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(line, axis=0).T))]
+                arc = nativemaths.arcs(line)
                 total = float(arc[-1])
                 if total < 1.0:
                     continue
@@ -1294,7 +1295,7 @@ def bridge_rows(parapets, frame=None):
         left = np.column_stack((-tang[:, 1], tang[:, 0]))
         if float(np.sum(left * (out[:-1] + out[1:]) * 0.5)) < 0.0:
             line, z, out = line[::-1], z[::-1], out[::-1]
-        arc = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(line, axis=0).T))]
+        arc = nativemaths.arcs(line)
         total = float(arc[-1])
         if total < 1.0:
             continue

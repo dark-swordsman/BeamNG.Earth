@@ -3,7 +3,7 @@
 //! bit: its pairwise sums, minimum / maximum / clip with NaN carried on, libm's hypot (dnp.hypot).
 use crate::dm::Dm;
 use crate::levels::np_pairwise;
-use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 
 /// numpy's minimum / maximum: NaN if either is.
@@ -252,10 +252,171 @@ pub fn bnge_crossings(py: Python<'_>, parts: Vec<PyReadonlyArray2<'_, f64>>, gro
     Ok(out)
 }
 
+/// over_tunnel for many tunnels (grading.Grader._over_tunnels): each line's own test, the points sorted once for all of
+/// them and only when a line's box (+ its half width) meets the points'.
+#[pyfunction]
+pub fn bnge_over_tunnels(mut mask: numpy::PyReadwriteArray1<'_, bool>, e: PyReadonlyArray1<'_, f64>,
+                         n: PyReadonlyArray1<'_, f64>, lines: Vec<(PyReadonlyArray2<'_, f64>, f64)>, keep_in: f64)
+                         -> PyResult<()> {
+    let (ev, nv) = (e.as_slice()?, n.as_slice()?);
+    let mv = mask.as_slice_mut()?;
+    let np_ = ev.len();
+    if np_ == 0 || nv.len() != np_ || mv.len() != np_ {
+        return Ok(());
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for i in 0..np_ {
+        x0 = x0.min(ev[i]);
+        x1 = x1.max(ev[i]);
+        y0 = y0.min(nv[i]);
+        y1 = y1.max(nv[i]);
+    }
+    let mut order: Vec<usize> = Vec::new();
+    let mut sorted_e: Vec<f64> = Vec::new();
+    let mut sj: Vec<f64> = Vec::new();
+    for (line, hw) in &lines {
+        let (xv, hw) = (line.as_array(), *hw);
+        let k = xv.nrows();
+        if k < 2 {
+            continue;
+        }
+        if xv.ncols() < 2 {
+            return Err(pyo3::exceptions::PyValueError::new_err("bnge_over_tunnels: lines (k, >= 2)"));
+        }
+        sj.clear();
+        let mut total = -1.0f64;
+        for j in 0..k - 1 {
+            let (a0, a1, b0, b1) = (xv[[j, 0]], xv[[j, 1]], xv[[j + 1, 0]], xv[[j + 1, 1]]);
+            if a0.min(b0) - hw > x1 || a0.max(b0) + hw < x0 || a1.min(b1) - hw > y1 || a1.max(b1) + hw < y0 {
+                continue;
+            }
+            if sj.is_empty() {
+                sj.push(0.0);
+                for q in 0..k - 1 {
+                    let (d0, d1) = (xv[[q + 1, 0]] - xv[[q, 0]], xv[[q + 1, 1]] - xv[[q, 1]]);
+                    let s = sj[q] + (d0 * d0 + d1 * d1).max(1e-12).sqrt();
+                    sj.push(s);
+                }
+                total = sj[k - 1];
+            }
+            if sorted_e.is_empty() {
+                order = (0..np_).filter(|&i| ev[i].is_finite() && nv[i].is_finite()).collect();
+                order.sort_unstable_by(|&p, &q| ev[p].total_cmp(&ev[q]));
+                sorted_e = order.iter().map(|&i| ev[i]).collect();
+                if sorted_e.is_empty() {
+                    return Ok(());
+                }
+            }
+            let (ab0, ab1) = (b0 - a0, b1 - a1);
+            let l2 = (ab0 * ab0 + ab1 * ab1).max(1e-12);
+            let len = l2.sqrt();
+            let (lo_e, hi_e) = (a0.min(b0) - hw, a0.max(b0) + hw);
+            let (lo_n, hi_n) = (a1.min(b1) - hw, a1.max(b1) + hw);
+            let first = sorted_e.partition_point(|&x| x < lo_e);
+            let last = sorted_e.partition_point(|&x| x <= hi_e);
+            for &i in &order[first..last.max(first)] {
+                if mv[i] || nv[i] < lo_n || nv[i] > hi_n {
+                    continue;
+                }
+                let t = ((ev[i] - a0) * ab0 + (nv[i] - a1) * ab1) / l2;
+                if !(t > 0.0 && t < 1.0) {
+                    continue;
+                }
+                let s_ = sj[j] + t * len;
+                if !(s_ > keep_in && s_ < total - keep_in) {
+                    continue;
+                }
+                if ((ev[i] - a0) * ab1 - (nv[i] - a1) * ab0).abs() / len <= hw {
+                    mv[i] = true;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// roads._deck_beside: the lines sampled every step m along them (np.arange, np.interp) and decks::deck_beside on them.
+#[pyfunction]
+pub fn bnge_deck_beside<'py>(py: Python<'py>, lines: Vec<PyReadonlyArray2<'py, f64>>, widths: PyReadonlyArray1<'py, f64>,
+                             step: f64, touch: f64) -> PyResult<Bound<'py, PyArray2<i64>>> {
+    let (mut pts, mut poff, mut qs, mut qoff) = (Vec::new(), vec![0i64], Vec::new(), vec![0i64]);
+    let (mut s, mut x, mut y, mut t) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for l in &lines {
+        let a = l.as_array();
+        let k = a.nrows();
+        if k > 0 && a.ncols() < 2 {
+            return Err(pyo3::exceptions::PyValueError::new_err("bnge_deck_beside: lines (k, >= 2)"));
+        }
+        x.clear(); y.clear(); s.clear(); t.clear();
+        x.extend((0..k).map(|i| a[[i, 0]]));
+        y.extend((0..k).map(|i| a[[i, 1]]));
+        for i in 0..k {
+            pts.push(x[i]);
+            pts.push(y[i]);
+        }
+        poff.push(poff[poff.len() - 1] + k as i64);
+        if k >= 2 {
+            s.push(0.0);
+            let mut c = 0.0f64;
+            for i in 0..k - 1 {
+                let d = (x[i + 1] - x[i]).dhypot(y[i + 1] - y[i]);
+                c = if i == 0 { d } else { c + d };
+                s.push(c);
+            }
+            let n = ((s[k - 1] + 1e-9) / step).ceil();
+            if !n.is_finite() || n > 1e8 {
+                return Err(pyo3::exceptions::PyValueError::new_err("bnge_deck_beside: a line's length"));
+            }
+            t.extend((0..n.max(0.0) as usize).map(|i| i as f64 * step));
+            let (qx, qy) = (crate::dm::interp(&t, &s, &x, None, None), crate::dm::interp(&t, &s, &y, None, None));
+            for i in 0..t.len() {
+                qs.push(qx[i]);
+                qs.push(qy[i]);
+            }
+        }
+        qoff.push((qs.len() / 2) as i64);
+    }
+    let two = |v: Vec<f64>| numpy::ndarray::Array2::from_shape_vec((v.len() / 2, 2), v).unwrap().into_pyarray(py);
+    let (q, p) = (two(qs), two(pts));
+    Ok(crate::decks::deck_beside(py, q.readonly(), qoff.into_pyarray(py).readonly(), p.readonly(),
+                                 poff.into_pyarray(py).readonly(), widths, touch))
+}
+
+/// The arcs along a polyline's first two columns, 0 first: np.r_[0, cumsum of its segments' lengths]; hyp: dnp.hypot's
+/// lengths, else dnp.norm's (the root of the squares' sum).
+#[pyfunction]
+pub fn bnge_arc<'py>(py: Python<'py>, line: PyReadonlyArray2<'py, f64>, hyp: bool) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let a = line.as_array();
+    let k = a.nrows();
+    if a.ncols() < 2 {
+        return Err(pyo3::exceptions::PyValueError::new_err("bnge_arc: a line (k, >= 2)"));
+    }
+    let mut out = Vec::with_capacity(k.max(1));
+    out.push(0.0);
+    let mut c = 0.0f64;
+    for i in 1..k {
+        let (dx, dy) = (a[[i, 0]] - a[[i - 1, 0]], a[[i, 1]] - a[[i - 1, 1]]);
+        let d = if hyp { dx.dhypot(dy) } else { (dx * dx + dy * dy).sqrt() };
+        c = if i == 1 { d } else { c + d };
+        out.push(c);
+    }
+    Ok(out.into_pyarray(py))
+}
+
+/// Is BNGE_NATIVE_MATHS on (for the switch's parts inside other kernels)?
+pub fn on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BNGE_NATIVE_MATHS")
+        .is_ok_and(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "on" | "true" | "yes")))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bnge_curve_try, m)?)?;
     m.add_function(wrap_pyfunction!(bnge_seg_dist, m)?)?;
     m.add_function(wrap_pyfunction!(bnge_point_line, m)?)?;
     m.add_function(wrap_pyfunction!(bnge_crossings, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_over_tunnels, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_deck_beside, m)?)?;
+    m.add_function(wrap_pyfunction!(bnge_arc, m)?)?;
     Ok(())
 }

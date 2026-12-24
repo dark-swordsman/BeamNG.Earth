@@ -18,6 +18,15 @@ pub(super) fn val(d: &Obj, k: &str) -> PyResult<f64> {
     }
 }
 fn centre(d: &Obj) -> PyResult<Point> {
+    if crate::chainmaths::on() {        // (its kept centroid read here: a station group asks 100,000 times)
+        if let Ok(it) = d.cast::<pyo3::types::PyDict>() {
+            if let Some(c) = it.get_item("_c")? {
+                if !c.is_none() {
+                    return point(&c);
+                }
+            }
+        }
+    }
     point(
         &d.py()
             .import("busstations")?

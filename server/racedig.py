@@ -31,6 +31,7 @@ import os
 import numpy as np
 
 import dnp
+import nativemaths
 
 log = logging.getLogger("earthd.racedig")
 ON = os.environ.get("BNE_RACEWAY_DIG", "off") == "on"
@@ -232,7 +233,7 @@ def track_surface(frame, elev, races, pts, base):
         if got:
             zones.append(got)
             which.append(r)
-            starts.append((s0, i0, len(win), np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(win, axis=0).T))]))
+            starts.append((s0, i0, len(win), nativemaths.arcs(win)))
     if not zones:
         return base.copy()
     # (no fade at the band's edge: the surface itself on the band; apply fades it to the ground over its last

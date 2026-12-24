@@ -117,6 +117,62 @@ class Same(unittest.TestCase):
                 self.assertEqual([r[2].tobytes() for r in flat], [r[2].tobytes() for r in b if isinstance(r, tuple)])
         self.assertGreater(n, 200)
 
+    def test_arcs(self):
+        import roadmarkings
+        rng = np.random.default_rng(7)
+        for turn in range(300):
+            xy = np.cumsum(rng.normal(0, 9, (int(rng.integers(1, 40)), 2 + turn % 2)), 0)
+            if len(xy) > 3:
+                xy[2] = xy[1]
+            if turn % 7 == 0:
+                xy = np.asfortranarray(xy)
+            if turn % 11 == 0:
+                xy = xy.astype(np.float32)
+            for fn in (nativemaths.arcs, roadmarkings.arc):
+                a, b = both(lambda: fn(xy))
+                self.assertEqual((a.dtype, bits(a)), (b.dtype, bits(b)))
+
+    def test_deck_beside(self):
+        rng = np.random.default_rng(8)
+        n = 0
+        for turn in range(200):
+            lines = []
+            for _ in range(int(rng.integers(0, 12))):
+                a, k = rng.uniform(0, 6.28), int(rng.integers(0, 30))
+                lines.append(rng.uniform(-60, 60, 2) + np.arange(k)[:, None] * 4 * np.array([np.cos(a), np.sin(a)]))
+            if lines and turn % 3 == 0 and len(lines[0]):
+                lines.append(np.c_[lines[0] + [0, 16.0], np.zeros(len(lines[0]))])      # (sampled lengths of whole steps)
+            widths = [float(w) for w in rng.uniform(3, 15, len(lines))]
+            a, b = both(lambda: roads._deck_beside(lines, widths))
+            self.assertEqual(a, b)
+            n += len(a)
+        self.assertGreater(n, 100)
+
+    def test_over_tunnels(self):
+        import fast
+        rng = np.random.default_rng(9)
+        hits = 0
+        for turn in range(200):
+            m = int(rng.integers(1, 400))
+            e, n = rng.uniform(-90, 90, m), rng.uniform(-90, 90, m)
+            if turn % 3 == 0:
+                e, n = np.round(e), np.round(n)
+            if turn % 10 == 0:
+                e[0] = np.nan
+            zones = []
+            for _ in range(int(rng.integers(0, 9))):
+                k = int(rng.integers(0, 12))
+                xy = np.cumsum(rng.uniform(-25, 25, (k, 2)), 0) + rng.uniform(-140, 140, 2)
+                zones.append((np.round(xy) if turn % 3 == 0 else xy, float(rng.integers(2, 12))))
+            keep = float(rng.choice([0.0, 12.0]))
+            a, b = np.zeros(m, bool), np.zeros(m, bool)
+            for xy, hw in zones:
+                fast._ef.over_tunnel(a, e, n, np.ascontiguousarray(xy), hw, keep)
+            nativemaths.over_tunnels(b, e, n, zones, keep)
+            self.assertEqual(a.tobytes(), b.tobytes())
+            hits += int(a.sum())
+        self.assertGreater(hits, 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

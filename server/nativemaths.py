@@ -8,10 +8,12 @@ import os
 
 import numpy as np
 
+import dnp
 import fast
 
 WANTED = os.environ.get("BNGE_NATIVE_MATHS", "").strip().lower() in ("1", "on", "true", "yes")
-NAMES = ("bnge_curve_try", "bnge_seg_dist", "bnge_point_line", "bnge_crossings")
+NAMES = ("bnge_curve_try", "bnge_seg_dist", "bnge_point_line", "bnge_crossings", "bnge_over_tunnels",
+         "bnge_deck_beside", "bnge_arc")
 HAVE = all(callable(getattr(fast._ef, n, None)) for n in NAMES) and not isinstance(fast._ef, getattr(fast, "_Missing", ()))
 ON = WANTED and HAVE
 if WANTED and not HAVE:
@@ -39,3 +41,33 @@ def seg_dist(p, a, b):
 def point_line(q, line, eps):
     """The least distance from q (2,) to the polyline line (k >= 2, >= 2 columns)."""
     return fast._ef.bnge_point_line(float(q[0]), float(q[1]), np.asarray(line, np.float64), eps)
+
+
+def arcs(xy):
+    """np.r_[0, cumsum of the lengths of polyline xy's segments] (dnp.hypot's)."""
+    if ON:
+        a = np.asarray(xy)
+        if a.ndim == 2 and a.dtype == np.float64 and a.shape[1] in (2, 3):
+            return fast._ef.bnge_arc(a, True)
+    return np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+
+
+def arc(points):
+    """roadmarkings.arc: the same over the first two columns, by dnp.norm."""
+    a = np.asarray(points)
+    if ON and a.ndim == 2 and a.dtype == np.float64 and a.shape[1] >= 2:
+        return fast._ef.bnge_arc(a, False)
+    return np.r_[0., np.cumsum(dnp.norm(np.diff(points[:, :2], axis=0), axis=1))]
+
+
+def over_tunnels(mask, e, n, zones, keep_in):
+    """fast over_tunnel for every (line, half width) of zones, into mask."""
+    fast._ef.bnge_over_tunnels(mask, _C(e, np.float64), _C(n, np.float64),
+                               [(np.asarray(xy, np.float64), float(hw)) for xy, hw in zones], float(keep_in))
+
+
+def deck_beside(lines, widths, step, touch):
+    """roads._deck_beside."""
+    got = fast._ef.bnge_deck_beside([np.asarray(ln, np.float64) for ln in lines], np.asarray(widths, np.float64),
+                                    float(step), float(touch))
+    return [(int(a), int(b)) for a, b in got]

@@ -23,6 +23,7 @@ import numpy as np
 
 import fast
 import dnp
+import nativemaths
 
 VERSION = 5                     # bump when the arcs change (mapdata.versions(): the derived caches are built again)
 # On by default since 2026-11-12 (the user: "the road don't smoothly curve in some places ... most obvious with
@@ -146,7 +147,7 @@ def smooth_pinned(xy, radius, pins):
         seg = np.asarray(xy[c0:c1 + 1], np.float64)
         got = smooth_line(seg, radius) if len(seg) >= 3 else None
         if got is None:
-            d = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(seg, axis=0).T))]
+            d = nativemaths.arcs(seg)
             got = (seg, d, d)
         else:
             any_change = True

@@ -7,6 +7,7 @@ from collections import namedtuple
 
 import numpy as np
 import dnp
+import nativemaths
 
 Profile = namedtuple('Profile', 'travel ramp solid')
 # the US default (states without their own row): lane lines 3.0 / 9.2 m and exit / drop (auxiliary) lines 1.0 / 2.8 m,
@@ -36,6 +37,8 @@ def for_road(spec, country=None, lon=0.):
 
 
 def arc(points):
+    if nativemaths.ON:
+        return nativemaths.arc(points)
     return np.r_[0., np.cumsum(dnp.norm(np.diff(points[:, :2], axis=0), axis=1))]
 
 

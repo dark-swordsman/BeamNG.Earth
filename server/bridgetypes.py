@@ -637,7 +637,7 @@ def _longest_wet(parts, wet_fn):
         xy = np.asarray(xy, np.float64)
         if len(xy) < 2:
             continue
-        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+        s = nativemaths.arcs(xy)
         wet = np.asarray(wet_fn(xy), bool)
         i = 0
         while i < len(wet):
@@ -803,7 +803,7 @@ def truss_members(parts, info, ground_fn, wet_fn=None, with_piers=False, road_li
     P = [(np.asarray(xy, np.float64), np.asarray(z, np.float64), float(w)) for xy, z, w in parts if len(xy) >= 2]
     if not P:
         return ([], []) if with_piers else []
-    arcs = [np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))] for xy, _, _ in P]
+    arcs = [nativemaths.arcs(xy) for xy, _, _ in P]
     tans = []
     for xy, _, _ in P:
         t = np.gradient(xy, axis=0)
@@ -995,7 +995,7 @@ def _station(P, tans, k, sc, arcs):
 
 def _prep(parts):
     P = [(np.asarray(xy, np.float64), np.asarray(z, np.float64), float(w)) for xy, z, w in parts if len(xy) >= 2]
-    arcs = [np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))] for xy, _, _ in P]
+    arcs = [nativemaths.arcs(xy) for xy, _, _ in P]
     tans = []
     for xy, _, _ in P:
         t = np.gradient(xy, axis=0)

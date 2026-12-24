@@ -35,6 +35,7 @@ import os
 import numpy as np
 import dmath
 import dnp
+import nativemaths
 import mapgeom
 
 MODE = os.environ.get("BNE_ROADSHAPE", "off")
@@ -512,12 +513,12 @@ def deck_bank(spec, xy, goes_on):
         p = xy[0] if e == 0 else xy[-1]
         if float(dnp.hypot(*(ln[-1] - p))) < float(dnp.hypot(*(ln[0] - p))):
             ln = ln[::-1]                       # (from the deck's end outward)
-        a = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln, axis=0).T))]
+        a = nativemaths.arcs(ln)
         keep = a <= BANK_CONTEXT_M
         ln = ln[keep][1:]
         parts.append(ln[::-1] if e == 0 else ln)
     joined = np.concatenate([parts[0], xy, parts[1]])
-    s_j = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(joined, axis=0).T))]
+    s_j = nativemaths.arcs(joined)
     if s_j[-1] <= 1.0:
         return None
     n = max(2, int(math.ceil(s_j[-1] / grading.PROFILE_STEP)) + 1)
@@ -527,7 +528,7 @@ def deck_bank(spec, xy, goes_on):
     if b is None:
         return None
     a0 = float(s_j[len(parts[0])])
-    s_d = a0 + np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    s_d = a0 + nativemaths.arcs(xy)
     out = dnp.interp(s_d, t, np.asarray(b, np.float64))
     return out if np.any(out != 0.0) else None
 
@@ -985,7 +986,7 @@ def _pin_stations(xy, two):
     """(the knots' arcs, stations, their distance from the nearest abutment) along an approach's knots xy (P3c):
     PIN_FINE_STEP_M apart from PIN_END_IN_M to PIN_FINE_M off each abutment end (its start; its far end too when two),
     the knots past that."""
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    s = nativemaths.arcs(xy)
     L = float(s[-1])
     fine = PIN_END_IN_M + PIN_FINE_STEP_M * np.arange(int(PIN_FINE_M / PIN_FINE_STEP_M) + 1, dtype=np.float64)
     fine = fine[fine < L - PIN_END_IN_M]
@@ -1013,7 +1014,7 @@ def _built(comp, parts, keys, decks, koff, nd, ameta, allxy, zsol, halves, frame
     for n, k in enumerate(keys):
         a, b = koff[n], koff[n + 1]
         xy = decks[n]
-        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+        s = nativemaths.arcs(xy)
         _kn, tk, _s = _knots(xy, PROF_STEP_M)
         out[k] = np.asarray(dnp.interp(s, tk, zsol[a:b]), np.float64)
         back.append(np.asarray(dnp.interp(tk, s, out[k]), np.float64))
@@ -1209,7 +1210,7 @@ def _knots(xy, step):
     """(knots (n + 1, 2), their arcs, the line's arcs): xy cut in n equal pieces of at most step m (profile.rs's
     resample)."""
     xy = np.asarray(xy, np.float64)[:, :2]
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    s = nativemaths.arcs(xy)
     n = max(1, int(math.ceil(s[-1] / step)))
     t = s[-1] * np.arange(n + 1, dtype=np.float64) / n
     t[-1] = s[-1]
@@ -1473,7 +1474,7 @@ def profile_chain(store, comp, parts, ground, reqs, short=False):
             if k not in idx:
                 continue
             ln = np.asarray(lines[int(r[0])], np.float64)[:, :2]
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln, axis=0).T))]
+            s = nativemaths.arcs(ln)
             p = (float(dnp.interp(float(r[1]), s, ln[:, 0])), float(dnp.interp(float(r[1]), s, ln[:, 1])))
             c = float(r[3]) if len(r) > 3 and r[3] is not None else clear
             lower = float(r[2])

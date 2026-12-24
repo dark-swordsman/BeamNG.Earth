@@ -40,6 +40,7 @@ from runtimeprofiler import ThreadPoolExecutor
 import numpy as np
 import dmath
 import dnp
+import nativemaths
 
 import bumps
 import drivefeat
@@ -1243,7 +1244,7 @@ def bend_zone(xy):
     m = np.asarray(fast._ef.tight_bends(xy, float(HAIRPIN_SPAN_M), float(HAIRPIN_TURN_DEG)))
     if not m.any():
         return m
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    s = nativemaths.arcs(xy)
     sb = s[m]
     return np.abs(s[:, None] - sb[None, :]).min(axis=1) <= HAIRPIN_PAD_M
 
@@ -1578,7 +1579,7 @@ def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_
         if bank_xy is not None:
             b = b[bext[0]:len(bank_xy) - bext[1]]
         if not built:           # a dirt road's lean: level across where it meets another road (after the trim: the
-            sp = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(np.asarray(xy, np.float64)[:, :2], axis=0).T))]  # ramp
+            sp = nativemaths.arcs(np.asarray(xy, np.float64)[:, :2])  # ramp
             b = b * dirt_taper(sp, float(sp[-1]))                                      # was trimmed away with ext)
         plan.bank = b[keep]
     return plan
@@ -1623,7 +1624,7 @@ def dirt_bank(xy, spec, ext=(0, 0), step=PROFILE_STEP):
     xy = np.asarray(xy, np.float64)[:, :2]
     if len(xy) < 3:
         return None
-    s_ = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    s_ = nativemaths.arcs(xy)
     seed = (int(round(float(xy[0, 0]) * 11.0)) * 2654435761 + int(round(float(xy[0, 1]) * 11.0)) * 40503) & 0x7FFFFFFF
     rng = _dirt_noise(seed)
     out = np.zeros(len(xy))
@@ -1832,7 +1833,7 @@ def couple_neighbours(plans, specs, trend):
             continue
         # smoothed along the road (a Gaussian over arc length), as a fraction of the coupled share: it fades out where the
         # neighbour ends instead of stepping
-        s_ = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(P, axis=0).T))]
+        s_ = nativemaths.arcs(P)
         kern = dnp.exp(-0.5 * dnp.sq((s_[:, None] - s_[None, :]) / NEIGHBOUR_SMOOTH_M))
         kern /= kern.sum(1, keepdims=True)
         p.z = np.asarray(p.z, np.float64) + dnp.matmul(kern, delta)
@@ -2021,7 +2022,7 @@ def pad_plane(z, grades, dirs, auth, cross=None):
 
 
 def _arcs(p):
-    return np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(np.asarray(p.xy, np.float64)[:, :2], axis=0).T))]
+    return nativemaths.arcs(np.asarray(p.xy, np.float64)[:, :2])
 
 
 def _pad_nodes(plans, rank, boxes):
@@ -3762,7 +3763,7 @@ class _Planner:
         if z is None:
             return None
         z = np.asarray(z, np.float64)
-        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(bridge, axis=0).T))]
+        s = nativemaths.arcs(bridge)
         at_end = bool(dnp.hypot(*(bridge[-1] - xy)) < dnp.hypot(*(bridge[0] - xy)))
         d = (s[-1] - s) if at_end else s
         near = np.flatnonzero(np.isfinite(z) & (d <= OBS_END_M))
@@ -3776,7 +3777,7 @@ class _Planner:
         unless at least half of it is measured."""
         import roadz
         b = np.asarray(bridge, np.float64)[:, :2]
-        sb = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(b, axis=0).T))]
+        sb = nativemaths.arcs(b)
         a = np.linspace(corridor[0], corridor[1], max(2, int(math.ceil((corridor[1] - corridor[0]) / roadsmod.DECK_STEP)) + 1))
         line = np.stack([dnp.interp(a, sb, b[:, 0]), dnp.interp(a, sb, b[:, 1])], axis=1)
         if roadz.PROVIDER is None:      # (no survey: nothing measured, as its handler answered before)
@@ -4353,7 +4354,7 @@ class _Planner:
             if not cr:
                 continue
             xy = lines[i]
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             ab = np.diff(xy, axis=0)
             for c in cr:
                 bi, arc_b, pt = c[0], c[1], np.asarray(c[2], f64)
@@ -4368,7 +4369,7 @@ class _Planner:
                 corridor = np.clip([arc_b - roadsmod.DECK_CLEAR_REACH_M, arc_b + roadsmod.DECK_CLEAR_REACH_M], 0.0, L)
                 cz, measured = None, False
                 if CW_ON and not rail_span[bi]:
-                    sb = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(b, axis=0).T))]
+                    sb = nativemaths.arcs(b)
                     cpts = np.stack([dnp.interp(corridor, sb, b[:, 0]), dnp.interp(corridor, sb, b[:, 1])], axis=1)
                     cz = self._cw_z_at(b, np.r_[cpts, pt[None]])
                 if cz is not None:
@@ -4570,7 +4571,7 @@ class _Planner:
         for i, sc, _d in cands:
             sg, med = smooth[i]
             xy = lines[i]
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             k = int(math.ceil(3.0 * sg / PROFILE_STEP))
             raw = sc + PROFILE_STEP * np.arange(-k, k + 1)
             a = np.clip(raw, 0.0, s[-1])
@@ -5151,7 +5152,7 @@ class _Planner:
                 continue
             base = str(fid).split(":")[0]
             z = np.array(p.z, np.float64)
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             prof = self._cw_z_at(xy, xy, base)      # (None where a vertex is off the profile: ends read one by one)
             out = z.copy()
             for end, flag in ((0, ab[0]), (-1, ab[1])):
@@ -5186,7 +5187,7 @@ class _Planner:
             if len(xy) < 2:
                 continue
             z = np.array(p.z, np.float64)
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             out = z.copy()
             for end in (0, -1):
                 near = [q for q in pins if math.hypot(q[0] - xy[end][0], q[1] - xy[end][1]) <= SEAM_SIDE_M]
@@ -6302,7 +6303,7 @@ class _Planner:
         u0, u1 = xs.end_dirs(bridge)
         t_end = [xs.trusted_over(ends[0], u0, z_at), xs.trusted_over(ends[1], u1, z_at)]
         base = np.array([g if t is None else max(g, min(t, g + xs.FILL_MAX_M)) for g, t in zip(g_end, t_end)], f64)
-        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(bridge, axis=0).T))]
+        s = nativemaths.arcs(bridge)
         clear = roadsmod.deck_road_clear(roadsmod.deck_depth(roadsmod.geom_span([bridge]))) + ROAD_LIFT
         low_ground = bool(np.min(base) < seatiles.SEA_E + xs.LOW_M)
         fixed = str(cls) in APPROACH_SKIP
@@ -6779,7 +6780,7 @@ class _Planner:
             if len(xy) < 2:
                 continue
             z = np.array(p.z, np.float64)
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             moves = []
             for end, flag in ((0, ab[0]), (-1, ab[1])):
                 if not flag:
@@ -7319,7 +7320,7 @@ class _Planner:
             pts, need = [], []
             for k, arc, base, c in req:
                 ln = lines[k]
-                s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln, axis=0).T))]
+                s = nativemaths.arcs(ln)
                 pts.append([dnp.interp(arc, s, ln[:, 0]), dnp.interp(arc, s, ln[:, 1])])
                 need.append(base + c)
             d = dnp.hypot(*(np.asarray(pts) - np.asarray(xy)[:2]).T)
@@ -7627,7 +7628,7 @@ class _Planner:
             if not kind or len(xy) < 2:
                 continue
             same = lambda m: 0 <= m < len(secs) and secs[m][0] == fid     # noqa: E731
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             hw = spec.width / 2 + shoulder(spec)
             for at_start in (True, False):
                 endpoint = xy[0 if at_start else -1]
@@ -8349,6 +8350,9 @@ class _Planner:
         import fast
         fast.require(0, "over_tunnel")
         mask = np.zeros(len(e), bool)
+        if nativemaths.ON:
+            nativemaths.over_tunnels(mask, e, n, zones, 0.0)
+            return mask if mask.any() else None
         ee, nn = np.ascontiguousarray(e, np.float64), np.ascontiguousarray(n, np.float64)
         for xy, hw in zones:
             fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw), 0.0)
@@ -8364,6 +8368,9 @@ class _Planner:
         import fast
         fast.require(0, "over_tunnel")      # (Rust: per segment near the points, without the GIL)
         mask = np.zeros(len(e), bool)
+        if nativemaths.ON:
+            nativemaths.over_tunnels(mask, e, n, zones, TUNNEL_KEEP_IN_M)
+            return mask if mask.any() else None
         ee, nn = np.ascontiguousarray(e, np.float64), np.ascontiguousarray(n, np.float64)
         for xy, hw in zones:
             fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw),
@@ -9480,7 +9487,7 @@ def bridge_lifts(line, all_bridges, ground_lines, z_at, chain=None, rail_lines=(
     line = np.asarray(line, np.float64)[:, :2]
     if len(line) < 2:
         return []
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(line, axis=0).T))]
+    s = nativemaths.arcs(line)
     # (a short part, or one no road crosses under, still raises its free end for the roads under the rest of its chain:
     # the deck carried a few metres onto the road joined at its end (roads._skew_decks) left that end unraised and the
     # whole deck ~4.5 m low over BR-343 at Teresina, GitHub #306)
@@ -9747,7 +9754,7 @@ def _piece_feature(pid):
 def _along(line, d):
     """Points (n, 2) d m along polyline line (k, 2) from its start (clipped to its length). Pure."""
     line = np.asarray(line, np.float64)[:, :2]
-    sl = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(line, axis=0).T))]
+    sl = nativemaths.arcs(line)
     d = np.asarray(d, np.float64)
     d = d[d <= sl[-1] + 1e-9]
     return np.stack([dnp.interp(d, sl, line[:, 0]), dnp.interp(d, sl, line[:, 1])], axis=1)
@@ -9961,7 +9968,7 @@ def street_runs(lines, classes, requirements):
             first.append(sum(len(q) for q in xy) - (1 if xy else 0))
             xy.append(p if not xy else p[1:])
         xy = np.vstack(xy)
-        sx = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+        sx = nativemaths.arcs(xy)
         got = (xy, sx, {m: (float(sx[k]), rev, float(edges[m][2][-1])) for (m, rev), k in zip(seq, first)}, ring)
         for m, _rev in seq:
             memo[m] = got
@@ -10057,7 +10064,7 @@ def ramp_envelope(plans, specs, seeds, held=(), floor=None):
     for i in seeds:
         near |= ((lo <= hi[i] + reach) & (hi >= lo[i] - reach)).all(axis=1)
     cand = np.flatnonzero(near).tolist()
-    arcs = [np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))] if len(xy) >= 2 and near[i] else
+    arcs = [nativemaths.arcs(xy) if len(xy) >= 2 and near[i] else
             np.zeros(max(len(xy), 1)) for i, xy in enumerate(xys)]
     # nodes: clusters of road ends (a grid of RAMP_NODE_M cells, its neighbours looked in); members (plan, arc position,
     # vertex index)

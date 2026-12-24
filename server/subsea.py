@@ -14,6 +14,7 @@ import numpy as np
 import carriageways
 import fast
 import dnp
+import nativemaths
 
 log = logging.getLogger("earthd.roads")
 
@@ -400,7 +401,7 @@ def _profiles(owner, comp, pool, roads_ground=None):
         pieces, offset = [], 0.
         for index, reverse in seq:
             key, xy = parts[index]
-            ss = np.r_[0., np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            ss = nativemaths.arcs(xy)
             if len(xy) < 2 or ss[-1] <= 0:
                 return None
             locations[key] = (len(chains), offset + (ss[-1] - ss if reverse else ss))
@@ -408,7 +409,7 @@ def _profiles(owner, comp, pool, roads_ground=None):
             pieces.append(q if not pieces else q[1:])
             offset += ss[-1]
         xy = np.concatenate(pieces)
-        arc = np.r_[0., np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+        arc = nativemaths.arcs(xy)
         if arc[-1] <= 0 or node(xy[0]) == node(xy[-1]):
             if _final(owner, xy[[0, -1]], "a chain without portals (a loop)"):
                 return LEFT_OUT

@@ -2667,7 +2667,7 @@ def _clear_end(feats, i, ring, at_start, half, race_only=False):
     kx, ky = 111320.0 * dmath.cos(math.radians(p0[1])), 111320.0      # m per degree there
     m = (ring - p0) * [kx, ky]
     tail = m if at_start else m[::-1]                                  # from the end inwards
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(tail, axis=0).T))]
+    s = nativemaths.arcs(tail)
     if s[-1] < 1.0:
         return ring
     q = tail[min(np.searchsorted(s, 3.0), len(tail) - 1)]
@@ -5429,7 +5429,7 @@ def _tie_beside(lines, zs, specs, measured=None):
     zs = [np.asarray(z, np.float64).copy() for z in zs]
     pts = [np.asarray(ln, np.float64)[:, :2] for ln in lines]
     n = len(pts)
-    arcs = [np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(p, axis=0).T))] if len(p) >= 2 else np.zeros(len(p)) for p in pts]
+    arcs = [nativemaths.arcs(p) if len(p) >= 2 else np.zeros(len(p)) for p in pts]
 
     def project(j, q):
         """(distance, height) of q on part j's line."""
@@ -5633,7 +5633,7 @@ def _merge_overlaps(lines, zs, widths, levels, rounds=3, pins=None):
         zs = new
     out = []
     for i, z in enumerate(zs):                  # re-smoothed, ends kept
-        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(lines[i][:, :2], axis=0).T))]
+        s = nativemaths.arcs(lines[i][:, :2])
         sm = _smooth_pinned(z, s[-1] / max(len(s) - 1, 1), DECK_SIGMA) if len(z) > 3 else z
         out.append(np.maximum(sm, floors[i]))
     return out
@@ -5726,7 +5726,7 @@ def _deck_profile(lines, ground_fn, crossings, clear, grade, lift, levels, width
     if not over and not stacks:
         zs = _merge_overlaps(lines, zs, widths, levels, pins=pins) if widths is not None and not _no_merge() else zs
         return _ease(lines, zs, ground_fn, lift) if bridge_profile_mode() == "curve" else zs
-    arcs = [np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln[:, :2], axis=0).T))] for ln in lines]
+    arcs = [nativemaths.arcs(ln[:, :2]) for ln in lines]
     # curve mode: one round. Its grades carry a requirement along the line to the parts joined to it whatever their
     # level, so a ramp under the upper deck rose with it and lifted it again each round (the Morrison Bridge 21 ->
     # 41 m over the Willamette, 2026-10-19)
@@ -5771,7 +5771,7 @@ def _deck_stacks(lines, levels, widths, step=STACK_STEP_M):
     if levels is None or n < 2:
         return out
     pts = [np.asarray(ln, np.float64)[:, :2] for ln in lines]
-    arcs = [np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(p, axis=0).T))] for p in pts]
+    arcs = [nativemaths.arcs(p) for p in pts]
     lo_b = [p.min(0) for p in pts]
     hi_b = [p.max(0) for p in pts]
     for i in range(n):
@@ -5814,13 +5814,15 @@ def _deck_beside(lines, widths, step=STACK_STEP_M):
     + MERGE_TOUCH_M of part j's line. earthfast.deck_beside (Rust) on the samples. Pure."""
     import fast
     fast.require(89, "deck_beside")
+    if nativemaths.ON:
+        return nativemaths.deck_beside(lines, widths, step, MERGE_TOUCH_M)
     pts = [np.asarray(ln, np.float64)[:, :2] for ln in lines]
     qs = []
     for p in pts:
         if len(p) < 2:
             qs.append(np.zeros((0, 2)))
             continue
-        si = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(p, axis=0).T))]
+        si = nativemaths.arcs(p)
         t = np.arange(0.0, si[-1] + 1e-9, step)
         qs.append(np.c_[dnp.interp(t, si, p[:, 0]), dnp.interp(t, si, p[:, 1])])
     off = lambda arrs: np.r_[0, np.cumsum([len(a) for a in arrs])].astype(np.int64)      # noqa: E731
@@ -5892,7 +5894,7 @@ def _end_step(lines, zs):
         if len(ln) < 2:
             continue
         z = np.asarray(z, np.float64)
-        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln[:, :2], axis=0).T))]
+        s = nativemaths.arcs(ln[:, :2])
         run = max(min(END_STEP_RUN_M, float(s[-1])), 0.5)
         for a in (0, -1):
             if (deckgeom.ends_near(ends, ln[a, :2], 0.75) if deckgeom.ON else
@@ -6235,13 +6237,13 @@ def _path_curve(lines, order, ground_fn, crossings, spans, clear, lift, max_grad
     pts, off, info = [], 0.0, {}
     for k, rev in order:
         ln = np.asarray(lines[k], np.float64)[:, :2]
-        a = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln, axis=0).T))]
+        a = nativemaths.arcs(ln)
         info[k] = (off, rev, a)
         seq = ln[::-1] if rev else ln
         pts.append(seq if not pts else seq[1:])
         off += a[-1]
     P = np.concatenate(pts)
-    S = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(P, axis=0).T))]
+    S = nativemaths.arcs(P)
     L = S[-1]
     if L < 1.0 or len(P) < 2:
         return None
@@ -6325,7 +6327,7 @@ def _dir_at(ln, start):
     p = np.asarray(ln, np.float64)[:, :2]
     if not start:
         p = p[::-1]
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(p, axis=0).T))]
+    s = nativemaths.arcs(p)
     t = min(TURN_LOOK_M, float(s[-1]))
     q = np.array([dnp.interp(t, s, p[:, 0]), dnp.interp(t, s, p[:, 1])])
     u = (q - p[0]) if start else (p[0] - q)
@@ -6482,7 +6484,7 @@ def _ease(lines, zs, ground_fn, lift=None):
             out.append(z)
             continue
         xy = np.asarray(ln, np.float64)[:, :2]
-        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+        s = nativemaths.arcs(xy)
         L = s[-1]
         n = int(round(DECK_EASE_M))
         if L < 2 * n:
@@ -7398,7 +7400,7 @@ def way_lines(ex, feats, i, spec, pts, lon, left_hand, country, ws=None, shift=N
     if len(parts) < 2 or level_ranges(feats, i):
         return ex
     import markings
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(pts[:, :2], axis=0).T))]
+    s = nativemaths.arcs(pts[:, :2])
     t = s / max(s[-1], 1e-9)
     at = lambda f: np.array([[dnp.interp(f, t, pts[:, c]) for c in range(3)]])       # noqa: E731
     out = [e for e in ex if e[0].get("kind") not in ("centre", "lane")]
@@ -7989,8 +7991,8 @@ def walk_drives(run0, lines, curb0=None):
     got = list(fast._ef.walk_crossings(xy, pts, off, np.array([h for _, h in near], np.float64)))
     if curb0 is None or not got:
         return _merge_drives(got)
-    sc = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
-    sk = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(np.asarray(curb0, np.float64)[:, :2], axis=0).T))]
+    sc = nativemaths.arcs(xy)
+    sk = nativemaths.arcs(np.asarray(curb0, np.float64)[:, :2])
     # (beyond the ends: the end's own scale; a range's middle mapped, its half width kept)
     out = []
     for a, b in got:
@@ -8095,7 +8097,7 @@ def _drape_walks_v2(frame, elev, walks, ground):
         if kind == "corner":
             c = wk["corner"]
             arc = data
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(arc[:, :2], axis=0).T))]
+            s = nativemaths.arcs(arc[:, :2])
             fallback = c.get("roll_ends", (0.0, 0.0))
             r_ends = []
             for q, fb in ((arc[0, :2], fallback[0]), (arc[-1, :2], fallback[1])):
@@ -8528,7 +8530,7 @@ def strip_runs(pts, paved):
                         bool)
     if not inside.any():
         return [(pts, (False, False), 0.0, None)]
-    sl = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(line[:, :2], axis=0).T))]
+    sl = nativemaths.arcs(line[:, :2])
     out, i, n = [], 0, len(line)
     while i < n:
         if inside[i]:
@@ -8773,7 +8775,7 @@ def _clearance_deficits(lines, zs, crossings, depth=None):
     """
     out = []
     for pi, sc, zc in crossings:
-        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(lines[pi][:, :2], axis=0).T))]
+        s = nativemaths.arcs(lines[pi][:, :2])
         if min(sc, s[-1] - sc) <= AT_GRADE_REACH_M:
             continue
         lo, hi = max(0.0, sc - DECK_CLEAR_REACH_M), min(s[-1], sc + DECK_CLEAR_REACH_M)
@@ -8873,7 +8875,7 @@ def pier_sites(xy, z, width, ground_fn, road_lines=(), wet_fn=None, depth=None):
     xy = np.asarray(xy, np.float64)
     if len(xy) < 2 or not np.isfinite(z).all():
         return []
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    s = nativemaths.arcs(xy)
     L = float(s[-1])
     g_all = np.asarray(ground_fn(xy), np.float64)
     h = float(np.median(z - g_all))
@@ -9015,7 +9017,7 @@ class BridgeProfiles:
             xy = np.asarray(ln, np.float64)[:, :2]
             if len(xy) < 2:
                 continue
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             la, lo, _ = self.frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
             w = np.asarray(self.wet(la, lo), np.float64) > 0.5
             if not w.any():
@@ -9591,7 +9593,7 @@ class BridgeProfiles:
         final = self._observed(comp, pool, lines, zs, pins=pins) if ons else zs
         for k, at, j, arc in ons:
             lj = np.asarray(lines[j], np.float64)[:, :2]
-            sj = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(lj, axis=0).T))]
+            sj = nativemaths.arcs(lj)
             zt = float(dnp.interp(arc, sj, np.asarray(final[j], np.float64)))
             if np.isfinite(zt) and abs(zt - float(final[k][at])) > END_ON_STEP_M:
                 q = np.asarray(lines[k], np.float64)[at, :2]
@@ -9683,7 +9685,7 @@ class BridgeProfiles:
                 if z is not None:
                     la, lo, _ = self.frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
                     ok = np.isfinite(z)
-                    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+                    s = nativemaths.arcs(xy)
                     zf = dnp.interp(s, s[ok], np.asarray(z)[ok])         # (the ends past the last measurement: flat)
                     got = np.asarray(self.frame.geodetic_to_enu(la, lo, zf)[2], np.float64)
             except Exception as ex:             # the inference rather than no bridge
@@ -9761,7 +9763,7 @@ class BridgeProfiles:
                 out.append(z)
                 continue
             xy = np.asarray(ln, np.float64)[:, :2]
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             zz = np.asarray(fast._ef.deck_blend(s, np.ascontiguousarray(base), float(t0), float(t1), OBS_BLEND_DG,
                                                 OBS_BLEND_MIN_M, 0.5), np.float64)
             # (every part, however short: a 4 m deck of three points skipped this, and a measurement 5 m over its ends
@@ -9826,7 +9828,7 @@ class BridgeProfiles:
         out = []
         for k, (ln, g) in enumerate(zip(lines, gs)):
             xy = np.asarray(ln, np.float64)[:, :2]
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             low = g <= lo + GAP_LOW_M
             for at in np.arange(0.0, s[-1] + 1e-9, WATER_STEP_M):
                 if low[min(int(np.searchsorted(s, at)), len(s) - 1)]:
@@ -11078,7 +11080,7 @@ class TunnelProfiles(BridgeProfiles):
             ends_xy.setdefault(b, xy[-1])
             ea.append(a)
             eb.append(b)
-            ss.append(np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))])
+            ss.append(nativemaths.arcs(xy))
             gs.append(np.asarray(gfn(xy), np.float64))
             sd = tunnel_side_ground(xy, ss[-1], gs[-1], pool[k][0], gfn, ground)
             sls.append(sd[0] if sd is not None else np.full(len(xy), np.nan))
@@ -11282,7 +11284,7 @@ class TunnelProfiles(BridgeProfiles):
             if len(xy) < 2:
                 out.append(np.full(len(xy), np.nan))
                 continue
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             g = uw_pre[k][0] if k in uw_pre else np.asarray(gfn(xy), np.float64)
             g_raw = g
             underwater = k in underwater_floors
@@ -11701,7 +11703,7 @@ class TunnelProfiles(BridgeProfiles):
         xys, ss, gs, ks = [], [], [], []
         for k in keys:
             xy = np.asarray(pool[k][1], np.float64)
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            s = nativemaths.arcs(xy)
             g = np.asarray(gfn(xy), np.float64)
             floor = underwater_floors[k]
             la, lo, _ = self.frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.)
@@ -12809,7 +12811,7 @@ def mouth_tops(tunnels, cell_fn, frame, box):
             if not on:
                 continue
             pl, zl = (xy, z) if at == 0 else (xy[::-1], z[::-1])
-            sl = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(pl, axis=0).T))]
+            sl = nativemaths.arcs(pl)
             n = int(np.searchsorted(sl, MOUTH_TOPS_M)) + 1
             pl, zl = pl[:max(n, 2)], zl[:max(n, 2)]
             d = np.diff(pl, axis=0)
@@ -13260,7 +13262,7 @@ WALL_TOP_FIXED = os.environ.get("BNE_WALL_FIXED", "on") != "off"
 def _taper(xy, run):
     """Per point of a road's wall sample line xy (k, 2): its wall's height factor, 0 at the ends of each run of run (k,)
     rising (smoothstep) to 1 over WALL_TAPER_M (no full-height wall ending in a cliff, the user 2026-10-21). Pure."""
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(np.asarray(xy, np.float64)[:, :2], axis=0).T))]
+    s = nativemaths.arcs(np.asarray(xy, np.float64)[:, :2])
     f = np.zeros(len(xy))
     i = 0
     while i < len(run):
@@ -13434,7 +13436,7 @@ def cliff_rows(walls, roads=()):
         tw = np.asarray(w["toward"], np.float64)
         road_z, top = np.asarray(w["road_z"], np.float64), np.asarray(w["top"], np.float64)
         clear = np.asarray(w["clear"], np.float64)
-        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(b, axis=0).T))]
+        s = nativemaths.arcs(b)
         at = 0.0
         while at <= s[-1]:
             i = min(int(np.searchsorted(s, at)), len(b) - 1)
@@ -13611,7 +13613,7 @@ def slope_rocks(frame, roads, elev, exact, decks=(), owner=None):
         near = (xy[:, 0] >= x0 - m_) & (xy[:, 0] < x1 + m_) & (xy[:, 1] >= y0 - m_) & (xy[:, 1] < y1 + m_)
         if not near.any():
             continue
-        z = dnp.interp(s, np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(line, axis=0).T))], np.asarray(pts[:, 2], np.float64))
+        z = dnp.interp(s, nativemaths.arcs(line), np.asarray(pts[:, 2], np.float64))
         d = np.gradient(xy, axis=0)
         d /= np.maximum(dnp.hypot(*d.T), 1e-9)[:, None]
         nl = np.stack([-d[:, 1], d[:, 0]], axis=1)
@@ -13944,7 +13946,7 @@ def twin_tunnels(parts):
         if i in taken or len(xa) < 2:
             continue
         xa = np.asarray(xa, np.float64)
-        sj = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xa, axis=0).T))]
+        sj = nativemaths.arcs(xa)
         if sj[-1] < 1.0:
             continue
         ss = np.linspace(0.0, sj[-1], max(2, int(sj[-1] / TWIN_STEP_M) + 1))
@@ -13966,7 +13968,7 @@ def twin_tunnels(parts):
             near = d < reach
             if near.mean() < TWIN_SHARE:
                 continue
-            tb = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xb, axis=0).T))]
+            tb = nativemaths.arcs(xb)
             _, qb = _line_near(q, xb)           # (q on xb: its floor by the arc to it)
             sb_at = np.array([tb[k] + dnp.hypot(*(qb[n] - xb[k])) for n, k in enumerate(
                 [int(np.argmin(dnp.hypot(*(xb[:-1] - p).T) + dnp.hypot(*(xb[1:] - p).T))) for p in qb])])
@@ -14549,7 +14551,7 @@ def _fork(parts):
     d = []
     for line, _z, _h in parts:
         ln = np.asarray(line, np.float64)[:, :2]
-        s_ = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln, axis=0).T))]
+        s_ = nativemaths.arcs(ln)
         v = ln[min(int(np.searchsorted(s_, 10.0)), len(ln) - 1)] - ln[0]
         n = float(dnp.hypot(*v))
         if n < 1e-6:
@@ -14626,7 +14628,7 @@ def _abutment_end(part, ground_fn):
         return part
     if not np.isfinite(gz) or z[0] - gz > ABUT_GROUND_M:
         return part
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(line, axis=0).T))]
+    s = nativemaths.arcs(line)
     if s[-1] <= PAD_ABUT_REACH_M:
         return part
     keep = s < PAD_ABUT_REACH_M
@@ -14786,7 +14788,7 @@ def deck_pads(decks, ground_roads, box, ground_fn, own=True, skip=()):
         for e in near:
             line, half = gl[e >> 1]
             ln = line if e & 1 == 0 else line[::-1]
-            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln, axis=0).T))]
+            s = nativemaths.arcs(ln)
             keep = s <= PAD_REACH_M + 2 * PAD_STEP_M
             ln = ln[keep] if keep.sum() >= 2 else ln[:2]
             zz = np.asarray(ground_fn(ln), np.float64)
@@ -15055,7 +15057,7 @@ def _deck_shape_ends(ch, line, rec, drawn):
 
 def _arc(p):
     p = np.asarray(p, np.float64)
-    return np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(p[:, :2], axis=0).T))]
+    return nativemaths.arcs(p[:, :2])
 
 
 def _insert_at(pts, s, xy, z=None):
@@ -15903,7 +15905,7 @@ def drains(run, side, caps, walk_w=None):
     end if that is a real end (caps: (start, end) real) and every DRAIN_EVERY m along it. Pure."""
     import sidewalks
     curb, out = sidewalks.run_geometry(run, side, walk_w or SIDEWALK["w"])
-    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(curb[:, :2], axis=0).T))]
+    s = nativemaths.arcs(curb[:, :2])
     L = s[-1]
     if L < 2 * DRAIN_IN:
         return []
@@ -18763,7 +18765,7 @@ def collider_boxes(walks, chunks):
 
     def add(what, pts, half_w, z_lo, z_hi):
         pts = np.asarray(pts, np.float64)
-        seg = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(pts[:, :2], axis=0).T))] if len(pts) > 1 else np.zeros(1)
+        seg = nativemaths.arcs(pts[:, :2]) if len(pts) > 1 else np.zeros(1)
         cut = np.floor(seg / COLLIDER_PIECE_M).astype(int)
         for k in np.unique(cut):
             idx = np.flatnonzero(cut == k)
