@@ -51,6 +51,7 @@ import numpy as np
 
 import fast
 import heightmap
+import keywhy
 import revisit
 
 log = logging.getLogger("earthd.blockcache")
@@ -165,6 +166,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_ROADSURF_T0",     # (the run's start for the road surface verdicts: their digests are in the keys)
     "BNGE_SIM_BUMP",        # (revisit.SIM_BUMP: in the code id, and an older generation's blocks must still be found)
     "BNGE_BLOCK_NOTE_LOG",
+    "BNGE_KEY_WHY",         # (keywhy.py: a log line and a note of its own beside the caches)
     "BNGE_STALE_ANY_SWITCHES",
     # (tq384 stage 0's opt-in job trace and its run id: records only, jobtrace.py; through BNGE_SERVER_ENV too, env_key)
     "BNGE_JOBTRACE", "BNGE_JOBTRACE_RUN",
@@ -427,6 +429,7 @@ class Build:
         self.cells = heightmap.block_chunks(cx, cy, size)
         self.scope = revisit.begin()        # (this block's own faults: revisit.scope; ended by finish)
         self.base, self.pads = self._keys()
+        self.block_key0 = self.block_key.hex()      # (as begun: _short makes the keys again)
         self.disk = ChunkDisk(self)
         self.hit_info = None
 
@@ -494,13 +497,37 @@ class Build:
                 if revisit.stale_only():
                     revisit.end(self.scope)
                     raise revisit.StaleMiss("block")
+                if keywhy.ON:
+                    keywhy.miss(self.cache_dir, "block", self._label(), self._place(), self.block_key.hex(),
+                                self._why_parts())
                 return None
+        if keywhy.ON:
+            keywhy.hit("block", self._label() + ("" if gid is None else f" (generation {gid})"))
         info = self._write(got, out_dir, name, ter_name, ground_at)
         if gid is not None:
             info["stale"] = gid
             revisit.note_stale_hit(gid)
         self.hit_info = info
         return info
+
+    # ---- keywhy.py's view of the key (BNGE_KEY_WHY) ----
+
+    def _label(self):
+        return f"{self.cx:g},{self.cy:g}"
+
+    def _place(self):
+        return self.parts["frame"], float(self.cx), float(self.cy), int(self.size), float(self.q)
+
+    def _why_parts(self):
+        """The key's parts by name (_keys)."""
+        p = dict(self.parts, env=keywhy.env_parts(self.parts["env"]))
+        p["versions"] = json.loads(p["versions"]) if p["versions"] else None
+        p["settings"] = {str(i): v for i, v in enumerate(self.setting)} if isinstance(self.setting, tuple) else self.setting
+        cpads, bpad = self.pads
+        p["pads"] = {"block": bpad[0], "chunks": tuple(c[0] for c in cpads)}
+        p["tags"] = {"block": bpad[1], "chunks": tuple(c[1] for c in cpads)}
+        p["seat"] = None if self.seat is None else self.seat.key
+        return p
 
     def _latest_path(self):
         """The file of this block place's "latest" note: keyed by every part of the block's key but the generation's
@@ -630,7 +657,10 @@ class Build:
         revisit.end(self.scope)
         computed = self.disk.computed
         ks = [k for _, _, k in self.cells]
+        parts = self._why_parts() if keywhy.ON else None        # (_short makes self.parts again)
         why = self._short(info, keep, g, ks)
+        if parts is not None:
+            keywhy.built(self.cache_dir, "block", self._place(), self.block_key0, parts, why is None, why)
         if why is not None:
             if computed and self.chunks is not None:
                 self.chunks.mark_dirty([k for k, _ in computed])
