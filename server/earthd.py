@@ -14360,6 +14360,8 @@ async def main_async(args, restart=None):
         budget.register_shed(rangeread.clear_memory)
         import roadcorners          # (its entries pin road cells the map data let go: 645 MB at the floor, tq444)
         budget.register_shed(roadcorners.clear_memory)
+        memcaps.register_sheds(server.sea, lambda: [im for im in (server.imagery, getattr(server, "_coarse_im", None))
+                                                    if im])
     if hasattr(getattr(server.far_pool, "local", server.far_pool), "want"):
         getattr(server.far_pool, "local", server.far_pool).want = server.far_limit     # (ElasticPool: extras on a boost)
     server.update_check = args.update_check == "on"
