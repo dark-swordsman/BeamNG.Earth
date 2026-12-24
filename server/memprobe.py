@@ -377,10 +377,20 @@ def _split_roots(facts):
                       "est": round(md.__dict__.get("_mem_bytes", 0) / 2 ** 20, 1),
                       "slim_est": round(md.__dict__.get("_slim_bytes", 0) / 2 ** 20, 1),
                       "by_layer": {k: round(v, 1) for k, v in est.most_common(12)}})
+        # (the map data's other parts, one level into its objects: cip._arch, osm_shards._mem ...)
+        for k, v in list(vars(md).items()):
+            d = getattr(v, "__dict__", None)
+            if k == "_mem" or id(v) in stops:
+                continue
+            if isinstance(d, dict) and not callable(v):
+                stops.add(id(v))
+                roots += [(f"mapdata.{k}.{k2}", v2) for k2, v2 in list(d.items())]
+            else:
+                roots.append((f"mapdata.{k}", v))
     for t in ("_Planner", "BridgeProfiles", "TunnelProfiles"):
         facts.append({"cache": t, "n": len(found[t])})
         for o in found[t]:
-            roots += [(f"{t}.{k}", v) for k, v in list(getattr(o, "__dict__", {}).items())]
+            roots += [(f"{t}.{k}", v) for k, v in list(getattr(o, "__dict__", {}).items()) if id(v) not in stops]
     for t in ("Dem", "SeaCarver", "Imagery"):
         for o in found[t]:
             facts.append({"cache": t, **{k: len(v) for k, v in list(vars(o).items())
