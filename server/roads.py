@@ -42,6 +42,7 @@ import jobtrace
 import junctions
 import mapcells
 import mapgeom
+import nearkept
 import racedig
 import roadmesh
 import roadsurf
@@ -410,6 +411,77 @@ def home_copy(feats, i):
     return None if j is None else (other, j)
 
 
+def _home_kept(feats):
+    """(key, HomeRanges) of the ranges layer feats took from its home cells' copies (nearkept), or (None, None)."""
+    if not nearkept.ON or feats.__dict__.get("_bnge_neighbours") is None:
+        return None, None
+    import roadz
+    k = nearkept.key(feats, "home", bool(LIDAR_GAPS_ON), id(getattr(roadz, "PROVIDER", None)), HOME_MAP_ON)
+    return k, None if k is None else nearkept.get(k)
+
+
+def _home_said(kept, i, home):
+    """What kept (HomeRanges or None) has for feature i at home in cell home: nearkept.OWN, its ranges (a list, not to be
+    changed), or None: not known, or on the lidar rule where a seated terrain asks for the lidar again (_fact_cell)."""
+    s = kept.state[i] if kept is not None else 0
+    if s in (0, nearkept.OWN):
+        return s or None
+    if home in kept.rule:
+        import deckseat
+        if deckseat.active():
+            return None
+    return kept.rows[i] if s == nearkept.ROW else []
+
+
+def _home_keep(feats, homes, cells):
+    """Keep what feats' features at home in cells (just read) have from there, all of them, for its next copies: from a
+    home layer at hand that is whole, of the same versions as feats, its ranges done and not short. Reads and makes
+    nothing, says no fault."""
+    k, kept = _home_kept(feats)
+    hook = feats.__dict__.get("_bnge_neighbours")
+    if k is None or not hasattr(hook, "names"):
+        return
+    todo = [c for c in cells if c in hook.names and (kept is None or c not in kept.done)]
+    if not todo:
+        return
+    import mapdata
+    layers = hook(())                   # (those at hand: none asked for)
+    grown = False
+    for c in todo:
+        other = layers[hook.names.index(c)]
+        st = getattr(other, "__dict__", None)
+        if (st is None or mapdata._layer_stale(other) or _fact_cell(st, run_ranges=True) != (c,) + tuple(k[0][1:])
+                or st.get("_ranges_state") != "done" or st.get("_ranges_short_until") is not None):
+            continue
+        snap, rule = st.get("_rows"), bool(st.get("_lidar_rule"))
+        if snap is None or snap.rule and not rule or rule and _run_facts_path(st) is None:
+            continue                    # (ranges on the rule: kept as long as the run's own file keeps them, no longer)
+        pos = st.get("_id_pos")
+        if pos is None:
+            pos = st["_id_pos"] = {fid: j for j, fid in enumerate(other.ids.tolist())}
+        ids, lvl = feats.ids, snap.lvl
+        mine = [(i, pos.get(ids[i])) for i, h in enumerate(homes) if h == c]
+        if any(j is not None and j not in lvl for _i, j in mine):
+            continue                    # (made by this very copy on the rule: on its short side, not among the shared
+                                        # rows; the next copy, which loads them, is kept)
+        if kept is None:
+            kept = nearkept.HomeRanges(len(feats))
+        for i, j in mine:
+            if j is None:
+                kept.state[i] = nearkept.OWN
+            elif not lvl[j]:
+                kept.state[i] = nearkept.EMPTY
+            else:
+                kept.rows[i] = list(home_ranges(feats, i, other, j, lvl[j]))
+                kept.state[i] = nearkept.ROW    # (last: a reader that sees it finds the row)
+        if rule:
+            kept.rule.add(c)
+        kept.done.add(c)
+        grown = True
+    if grown:
+        nearkept.put(k, kept, kept.size())
+
+
 HOME_MAP_ON = os.environ.get("BNE_HOME_RANGES_MAP", "on") != "off"
 HOME_MAP_TOL_M = 1.0        # m: a copy's end this near its home copy's line lies on it (the copies are one segment's)
 
@@ -531,9 +603,25 @@ def level_ranges(feats, i, _home=True):
     if MAPPED_RANGES():
         return tag_level_ranges(feats, i)
     if _home and HOME_RANGES_ON:
-        h = home_copy(feats, i)
-        if h is not None:
-            return list(home_ranges(feats, i, h[0], h[1], level_ranges(h[0], h[1], _home=False)))
+        k, kept = _home_kept(feats)
+        home = _home_cells(feats)[i] if k is not None else None
+        if home is not None and home != k[0][0]:        # (nearkept: no home layer read for what is known)
+            got = _home_said(kept, i, home)
+            if got is None:
+                h = home_copy(feats, i)
+                got = level_ranges(h[0], h[1], _home=False) if h is not None else nearkept.OWN
+                _home_keep(feats, _home_cells(feats), (home,))
+                if h is not None:
+                    return list(home_ranges(feats, i, h[0], h[1], got))
+            elif got is not nearkept.OWN:
+                if home in kept.rule:
+                    import revisit      # (as below, for the home layer's: nothing built on it is kept)
+                    revisit.fault(lidar=True)
+                return list(got)
+        else:
+            h = home_copy(feats, i)
+            if h is not None:
+                return list(home_ranges(feats, i, h[0], h[1], level_ranges(h[0], h[1], _home=False)))
     st = feats.__dict__
     snap = st.get("_rows")
     got = snap.lvl.get(i) if snap is not None else None
@@ -570,13 +658,24 @@ def _level_lists(feats, idx):
         return {i: tag_level_ranges(feats, i) for i in idx}
     import mapdata
     import revisit
-    out, own, by = {}, [], {}
+    out, own, by, keep = {}, [], {}, ()
     me = feats.__dict__.get("_bnge_cell")
     hook = feats.__dict__.get("_bnge_neighbours")
     if HOME_RANGES_ON and me is not None and hook is not None and len(idx):
         homes = _home_cells(feats)
         near = {}
-        away = {homes[i] for i in idx if homes[i] != me[0]}
+        k, kept = _home_kept(feats)
+        said, ruled = {}, set()
+        if kept is not None:            # (nearkept: what an earlier copy of this layer took from its home cells)
+            for i in idx:
+                got = _home_said(kept, i, homes[i]) if homes[i] != me[0] else None
+                if got is not None:
+                    said[i] = got
+                    if got is not nearkept.OWN and homes[i] in kept.rule:
+                        ruled.add(homes[i])
+            for _c in ruled:
+                revisit.fault(lidar=True)       # (once a home layer, as _level_memo of it)
+        away = {homes[i] for i in idx if homes[i] != me[0] and i not in said}
         if away:
             try:
                 near = {f.__dict__["_bnge_cell"][0]: f for f in _near_layers(hook, away)
@@ -586,7 +685,10 @@ def _level_lists(feats, idx):
                 revisit.fault()
         standin = False
         for i in idx:
-            other = near.get(homes[i]) if homes[i] != me[0] else None
+            if i in said and said[i] is not nearkept.OWN:
+                out[i] = said[i]
+                continue
+            other = near.get(homes[i]) if homes[i] != me[0] and i not in said else None
             j = None
             if other is not None:
                 if "_bnge_fallback" in other.__dict__ or mapdata._layer_stale(other):
@@ -601,12 +703,15 @@ def _level_lists(feats, idx):
                 by.setdefault(id(other), (other, []))[1].append((i, j))
         if standin:
             revisit.fault(here=True)
+        keep = away if k is not None else ()
     else:
         own = list(idx)
     for other, pairs in by.values():
         got = _level_memo(other, [j for _, j in pairs])
         for i, j in pairs:
             out[i] = home_ranges(feats, i, other, j, got[j])
+    if keep:
+        _home_keep(feats, homes, sorted(keep))
     out.update(_level_memo(feats, own))
     return out
 
@@ -1016,6 +1121,7 @@ def clear_facts_memory():
     """Drop the cell facts kept in memory (budget.maybe_shed)."""
     with _FACTS_LOCK:
         _FACTS_MEM.clear()
+    nearkept.clear()
 FACTS_MEM_KEPT = 640         # entries (~8 a cell: ranges, specs, bridges ...; a city cell ~0.6 MB in all; budget: fewer when small)
 FACTS_SHORT_S = 10.0        # s a cell's facts made short of something (a fault) are used before they are made again
 FACTS_LOG = bool(os.environ.get("BNGE_FACTS_LOG"))
@@ -2733,7 +2839,8 @@ def regional_unpaved(feats):
     roads, else (or when its unpaved ones are fewer roads than that) by the minor classes' together; the unpaved ones
     REGIONAL_MIN_ROADS roads or more either way. Each feature once. Kept on feats (_layer_memo: one made on a short
     layer's rows kept on the short side)."""
-    return _layer_memo(feats, "_regional_unpaved", lambda: _regional_unpaved_made(feats))
+    return _layer_memo(feats, "_regional_unpaved", lambda: nearkept.whole(
+        feats, "regional", (), lambda: _regional_unpaved_made(feats), lambda v: (v, 200 + 60 * len(v)), frozenset))
 
 
 def _regional_unpaved_made(feats):
@@ -2806,7 +2913,7 @@ def _lane_overrides(feats):
         import fast                 # (earthfast roadnet::flowhome::lane_overrides)
         fast.require(400, "lane_overrides")
         return fast._ef.lane_overrides(_lane_flow_rows(feats)[2],
-                                       lambda: _cell_memo(feats, "_ramp_rule_home", lambda: _lane_flow_home(feats, 1)))
+                                       lambda: _cell_memo(feats, "_ramp_rule_home", lambda: _lane_flow_home_kept(feats, 1)))
     return _layer_memo(feats, "_lane_overrides", make)
 
 
@@ -3367,7 +3474,13 @@ def lane_flow(feats):
     cell (I-95 by the Middle Branch: 4 lanes, 20.4 m, in one and the default 11.8 m in the other, a 4.3 m step where
     their tiles met; then 24.0 m against 20.4 m where the 3 x 3 round each saw another stretch of the chain). Pure
     given the cells; remembered on feats."""
-    return _cell_memo(feats, "_lane_flow_home", lambda: _lane_flow_home(feats, 0))
+    return _cell_memo(feats, "_lane_flow_home", lambda: _lane_flow_home_kept(feats, 0))
+
+
+def _lane_flow_home_kept(feats, which):
+    """_lane_flow_home, or what an earlier copy of the layer found (nearkept)."""
+    return nearkept.whole(feats, "flow home", (which, RAMP_LANE_RULE), lambda: _lane_flow_home(feats, which),
+                          lambda v: nearkept.pack_lists([v]), lambda v: nearkept.unpack_lists(v)[0])
 
 
 def _lane_flow_counted(f):
@@ -3473,7 +3586,9 @@ def _lane_flow_local(feats):
     """lane_flow solved over this cell and the eight around it (mapdata's _bnge_neighbours), per feature of this
     cell: earthfast.lane_flow_cells (each road id once, this cell's first). Remembered on feats (_layer_memo: one made
     on a short layer's rows kept on the short side; a later call never hands it back clean)."""
-    return _layer_memo(feats, "_lane_flow", lambda: _lane_flow_local_made(feats))
+    return _layer_memo(feats, "_lane_flow", lambda: nearkept.whole(
+        feats, "flow", (RAMP_LANE_RULE,), lambda: _lane_flow_local_made(feats), nearkept.pack_lists,
+        nearkept.unpack_lists))
 
 
 def _lane_flow_local_made(feats):
