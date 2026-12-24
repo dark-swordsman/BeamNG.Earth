@@ -206,7 +206,8 @@ def held_bytes(*objs):
         if isinstance(o, np.ndarray):
             while isinstance(o.base, np.ndarray):
                 o = o.base
-            if id(o) in seen or isinstance(o.base, mmap.mmap):
+            root = o.base.obj if isinstance(o.base, memoryview) else o.base
+            if id(o) in seen or isinstance(root, mmap.mmap):
                 continue
             seen.add(id(o))
             n += o.nbytes
