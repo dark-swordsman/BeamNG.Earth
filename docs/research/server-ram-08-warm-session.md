@@ -9,7 +9,7 @@ Labels: **measured** (from logs), **code-read**, **estimated**.
 
 | | Finding | Done |
 |---|---|---|
-| Road tiles | Every road skin is built about 6 times while the weather's host is away | `BNGE_SKIN_KEY_SHOWN`, not yet run on the server |
+| Road tiles | Every road skin is built about 6 times while the weather's host is away | `BNGE_SKIN_KEY_SHOWN`, run once: see "Run on the server" |
 | AI road graph | 48 core-s, of which 35 are bridge and tunnel solves. Keeping the graph is not safe | Not built, design below |
 | Photo road verdicts | Made after the first plans, used from the next start by design | Design below |
 | Gas station pads | The same pads, arriving in another order each session | Design below |
@@ -122,3 +122,17 @@ read the pads of the kept tiles round it. Then a warm session always has all of 
 - That a real skin made without weather is byte for byte the dry road's. The builder reads the state only through the levels in the key
   (code-read); the tests use a stand-in mesh.
 - Nothing looked at in game.
+
+## Run on the server (2026-12-24)
+
+MEASURED, one run each, same PC and drive, the weather's host refusing requests (34-38 times a run). Off was warm session 2, on was warm
+session 3 of the same cache.
+
+| | Off | On |
+|---|---|---|
+| Road skins built / found | 414 / 0 | 9 / 425 |
+| Road tiles' CPU | 166 core-s | 46 core-s |
+| Whole server | 515 core-s | 302 core-s |
+
+Only the road tiles' ~120 core-s belong to the switch. The later session also found 14 blocks instead of 5, which accounts for part of the
+rest. With weather there is nothing to save.
