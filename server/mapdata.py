@@ -329,6 +329,14 @@ MIRROR_SMALL = 65536    # bytes: an array this small is read into memory (no map
 # handles) and address space, so the layers held this way have a bound of their own: MAPPED_LAYERS and MAPPED_MB.
 MAPPED_FREE = os.environ.get("BNGE_MAP_MAPPED_FREE", "0") == "1"
 MAPPED_LAYERS, MAPPED_MB = 64, 256
+
+# BNGE_ROADS_SPLIT_KEPT=1 (a fork experiment): a roads layer whose lane sections were split out (any cell with a merged
+# highway: lanesections.split) is kept on disk too (roadlayercache). The split's new layer leaves _osm_built behind
+# (lanesections.KEPT), and _dec_store keeps no layer without it: those cells were made again at every load, in every
+# process. _osm_built was left out because the neighbour cells a split reads were not checked for their joins; they are
+# now (_lane_sections' ctx: OSM and lane tags of the same builds, no stand-in, their stamps checked at each read). The
+# store is told the build the join gave; the layer is as before, without the mark, made or restored.
+SPLIT_KEPT = os.environ.get("BNGE_ROADS_SPLIT_KEPT", "0") == "1"
 MEM_MB = 256        # (192 before 2026-11-10: with places slimmed, a Manhattan 3x3 build still reads ~97 roads layers,
                     # ~341 MB: 256 cut cold road tiles' instructions 3.7 / 2.5 / 1.7 % at Manhattan / Munich / Fells Point
                     # for +45-57 MB peak RSS; budget.py's small machines of 14 GB or more keep SMALL_MAPDATA_MB, the smaller ones SMALL_LOW_MAPDATA_MB / TINY / LEAN)
@@ -1015,24 +1023,29 @@ class MapData:
         shift = key.z - railtags.SHARD_ZOOM
         return (key.x >> shift, key.y >> shift) in shards
 
-    def _dec_store(self, key, layer, dec, f, ctx, vers):
+    def _dec_store(self, key, layer, dec, f, ctx, vers, osm=None):
         """Keep the decoded roads f of cell key (ctx: [(neighbour cell, read)] of its lane sections; vers: the tag
         data's versions its key was made with) when complete: the tags that are there joined, every neighbour read
-        and its file there."""
+        and its file there. osm (SPLIT_KEPT): the build of the OSM road tags its join gave, for a layer that lost the
+        mark of it to the lane sections' split."""
         import roadlayercache
         for name, mark in (("rail_tags", "_rails_built"), ("lane_tags", "_lanes_built")):
             if vers.get(name) is not None and (f.__dict__.get(mark) != vers[name] or not self._tags_read(name, key)):
+                layerstats.unkept(name)
                 return              # (its join failed or its shard could not be had: tried again at the next decode)
-        if "osm_tags" in vers and f.__dict__.get("_osm_built") != vers["osm_tags"]:
+        if "osm_tags" in vers and f.__dict__.get("_osm_built", osm) != vers["osm_tags"]:
+            layerstats.unkept("osm_tags" if "_osm_built" in f.__dict__ or osm is not None else "split")
             return                  # (its OSM road tags from elsewhere than the run's build: a stand-in)
         stamps = []
         for cell, ok in ctx:
             stamp = self._dec_stamp(layer, cell) if ok else None
             if stamp is None:
+                layerstats.unkept("neighbour")
                 return
             if vers.get("lane_tags") is not None:       # (the neighbour's lanes joined too: its mouths' sections)
                 z, x, y = (int(v) for v in cell.split("/"))
                 if not self._tags_read("lane_tags", mapcells.CellKey(z, x, y)):
+                    layerstats.unkept("neighbour tags")
                     return
             stamps.append((cell, stamp))
         d = self._dec_dir(key, layer)
@@ -2193,7 +2206,8 @@ class MapData:
                         # (tq557 D3-3: the OSM build joined, in the evidence lanesections' KEPT carries to a split
                         # layer, which loses _osm_built; read by the decision archive's lookup only)
                         import railtags
-                        railtags._joinev(f, "osm", ("joined", f.__dict__.get("_osm_built")))
+                        joined = f.__dict__.get("_osm_built")
+                        railtags._joinev(f, "osm", ("joined", joined))
                         if not n0 and len(f) and "lane_tags" not in vers:
                             dec = None      # (ways appended to a file without roads: its key asked for no lane tags)
                         if ms is not None:
@@ -2226,7 +2240,10 @@ class MapData:
                         revisit.fault(here=True)    # (another join build in use since its reader's: not stored)
                     if (dec is not None and osm_ok and revisit.thread_faults() == read_faults
                             and revisit.thread_lidar_faults() == read_lidar and rd.until is None):
-                        self._dec_store(key, layer, dec, f, ctx, vers)
+                        self._dec_store(key, layer, dec, f, ctx, vers, *((joined,) if SPLIT_KEPT else ()))
+                    else:
+                        layerstats.unkept("no key" if dec is None else "stand-in" if not osm_ok else
+                                          "expires" if rd.until is not None else "fault")
                     if ms is not None:
                         ms.mark("store")
                 if layer == "roads":
