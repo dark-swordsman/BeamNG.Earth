@@ -329,6 +329,14 @@ MIRROR_SMALL = 65536    # bytes: an array this small is read into memory (no map
 # handles) and address space, so the layers held this way have a bound of their own: MAPPED_LAYERS and MAPPED_MB.
 MAPPED_FREE = os.environ.get("BNGE_MAP_MAPPED_FREE", "0") == "1"
 MAPPED_LAYERS, MAPPED_MB = 64, 256
+
+# BNGE_ROADS_SPLIT_KEPT=1 (a fork experiment): a roads layer whose lane sections were split out (any cell with a merged
+# highway: lanesections.split) is kept on disk too (roadlayercache). The split's new layer leaves _osm_built behind
+# (lanesections.KEPT), and _dec_store keeps no layer without it: those cells were made again at every load, in every
+# process. _osm_built was left out because the neighbour cells a split reads were not checked for their joins; they are
+# now (_lane_sections' ctx: OSM and lane tags of the same builds, no stand-in, their stamps checked at each read). The
+# store is told the build the join gave; the layer is as before, without the mark, made or restored.
+SPLIT_KEPT = os.environ.get("BNGE_ROADS_SPLIT_KEPT", "0") == "1"
 MEM_MB = 256        # (192 before 2026-11-10: with places slimmed, a Manhattan 3x3 build still reads ~97 roads layers,
                     # ~341 MB: 256 cut cold road tiles' instructions 3.7 / 2.5 / 1.7 % at Manhattan / Munich / Fells Point
                     # for +45-57 MB peak RSS; budget.py's small machines of 14 GB or more keep SMALL_MAPDATA_MB, the smaller ones SMALL_LOW_MAPDATA_MB / TINY / LEAN)
@@ -345,6 +353,36 @@ MEM_MB = 256        # (192 before 2026-11-10: with places slimmed, a Manhattan 3
 # layers' MEM_MB and pushed out the roads layers every cell's facts read round it, decoded again and again (330
 # decodes of 97 cells for a Manhattan 3 x 3 road tile build, ~12 % of its instructions, 2026-11-10).
 PLACES_SLIM_MB = 32     # the slim places kept per process (a Manhattan cell's ~3 MB)
+
+# BNGE_PLACES_BUS=1 (a fork experiment): the bus stations' layout reads its cells' places as bus_places_of's few rows,
+# made with the slim places from the same decode and kept with them, not as the whole layer: it was the last reader of
+# the whole one, ~21 MB a load in the road workers' cache (257 loads of a car drive).
+PLACES_BUS = os.environ.get("BNGE_PLACES_BUS", "0") == "1"
+_BUS_COLS = ("class", "subtype", "name", "tags", "height", "min_height", "num_floors", "roof_shape", "surface",
+             "basic_category", "taxonomy", "subclass", "roof_color", "roof_material")    # (busstations._item_memo's)
+
+
+def bus_places_of(f):
+    """places layer f's rows the bus stations' layout can use, whole, in their order: the ones whose taxonomy is
+    "bus_station" (busstation/layout.rs reads no other place), and any row with the id of one (items_from_layers takes
+    an id's first row)."""
+    if f is None or not len(f):
+        return f
+    col = f.attrs.get("taxonomy")
+    if col is None:
+        keep = np.zeros(len(f), bool)
+    else:           # (the text as features.rs' attr() reads it: str, stripped)
+        col = np.asarray(col)
+        if col.dtype.kind == "U":
+            keep = np.char.strip(col) == "bus_station"
+        else:
+            keep = np.array([str(v).strip() == "bus_station" for v in col], bool)
+    ids = np.asarray(f.ids)
+    if keep.any():
+        keep |= np.isin(ids, ids[keep])
+    cut = mapgeom.Features(f.layer, f.ids, f.kind, f.part_off, f.ring_off, f.coord_off, f.lonlat, None, None, None,
+                           {k: f.attrs[k] for k in _BUS_COLS if f.attrs.get(k) is not None}, {})
+    return mapgeom.take(cut, keep)
 
 
 def slim_places(f):
@@ -381,6 +419,8 @@ def slim_places(f):
     cid = f.__dict__.get("_bnge_cell")
     if cid is not None:     # (its own facts' key: the whole layer's findings are by its rows)
         out.__dict__["_bnge_cell"] = (cid[0], "places_slim", cid[2])
+    if PLACES_BUS:
+        out.__dict__["_bus_places"] = bus_places_of(f)
     if "_bnge_fallback" in f.__dict__:     # (a stand-in's slim is one too, from the same time: _fact_cell, _stand_in_stale)
         out.__dict__["_bnge_fallback"] = f.__dict__["_bnge_fallback"]
     return out
@@ -399,6 +439,7 @@ def _slim_nbytes(f):
     return int(sum(getattr(v, "nbytes", 0) for v in (f.ids, f.kind, f.lonlat, f.en, f.own, f.clipped,
                                                     f.__dict__.get("_development_pois")))
                + sum(getattr(v, "nbytes", 0) for v in f.attrs.values())       # (the whole layer when kept as it is)
+               + (_slim_nbytes(f.__dict__["_bus_places"]) if f.__dict__.get("_bus_places") is not None else 0)
                + 200 * (len(f.__dict__.get("_fuel_candidates", ())) + len(f.__dict__.get("_ev_candidates", ())))) + 1024
 
 
@@ -982,24 +1023,29 @@ class MapData:
         shift = key.z - railtags.SHARD_ZOOM
         return (key.x >> shift, key.y >> shift) in shards
 
-    def _dec_store(self, key, layer, dec, f, ctx, vers):
+    def _dec_store(self, key, layer, dec, f, ctx, vers, osm=None):
         """Keep the decoded roads f of cell key (ctx: [(neighbour cell, read)] of its lane sections; vers: the tag
         data's versions its key was made with) when complete: the tags that are there joined, every neighbour read
-        and its file there."""
+        and its file there. osm (SPLIT_KEPT): the build of the OSM road tags its join gave, for a layer that lost the
+        mark of it to the lane sections' split."""
         import roadlayercache
         for name, mark in (("rail_tags", "_rails_built"), ("lane_tags", "_lanes_built")):
             if vers.get(name) is not None and (f.__dict__.get(mark) != vers[name] or not self._tags_read(name, key)):
+                layerstats.unkept(name)
                 return              # (its join failed or its shard could not be had: tried again at the next decode)
-        if "osm_tags" in vers and f.__dict__.get("_osm_built") != vers["osm_tags"]:
+        if "osm_tags" in vers and f.__dict__.get("_osm_built", osm) != vers["osm_tags"]:
+            layerstats.unkept("osm_tags" if "_osm_built" in f.__dict__ or osm is not None else "split")
             return                  # (its OSM road tags from elsewhere than the run's build: a stand-in)
         stamps = []
         for cell, ok in ctx:
             stamp = self._dec_stamp(layer, cell) if ok else None
             if stamp is None:
+                layerstats.unkept("neighbour")
                 return
             if vers.get("lane_tags") is not None:       # (the neighbour's lanes joined too: its mouths' sections)
                 z, x, y = (int(v) for v in cell.split("/"))
                 if not self._tags_read("lane_tags", mapcells.CellKey(z, x, y)):
+                    layerstats.unkept("neighbour tags")
                     return
             stamps.append((cell, stamp))
         d = self._dec_dir(key, layer)
@@ -2160,7 +2206,8 @@ class MapData:
                         # (tq557 D3-3: the OSM build joined, in the evidence lanesections' KEPT carries to a split
                         # layer, which loses _osm_built; read by the decision archive's lookup only)
                         import railtags
-                        railtags._joinev(f, "osm", ("joined", f.__dict__.get("_osm_built")))
+                        joined = f.__dict__.get("_osm_built")
+                        railtags._joinev(f, "osm", ("joined", joined))
                         if not n0 and len(f) and "lane_tags" not in vers:
                             dec = None      # (ways appended to a file without roads: its key asked for no lane tags)
                         if ms is not None:
@@ -2193,7 +2240,10 @@ class MapData:
                         revisit.fault(here=True)    # (another join build in use since its reader's: not stored)
                     if (dec is not None and osm_ok and revisit.thread_faults() == read_faults
                             and revisit.thread_lidar_faults() == read_lidar and rd.until is None):
-                        self._dec_store(key, layer, dec, f, ctx, vers)
+                        self._dec_store(key, layer, dec, f, ctx, vers, *((joined,) if SPLIT_KEPT else ()))
+                    else:
+                        layerstats.unkept("no key" if dec is None else "stand-in" if not osm_ok else
+                                          "expires" if rd.until is not None else "fault")
                     if ms is not None:
                         ms.mark("store")
                 if layer == "roads":
@@ -2473,6 +2523,16 @@ class MapData:
                     _, (_, m) = self._slim.popitem(last=False)
                     self._slim_bytes -= m
             return _slim_taken(slim)
+
+    def places_bus(self, key, kind="demand"):
+        """Cell key's places as the bus stations' layout reads them (bus_places_of), kept with places_slim's."""
+        slim = self.places_slim(key, kind)
+        if slim is None or not len(slim) and "_bus_places" not in slim.__dict__:
+            return slim
+        got = slim.__dict__.get("_bus_places")
+        if got is None:         # (slim_places kept the whole layer)
+            got = slim.__dict__["_bus_places"] = bus_places_of(slim)
+        return got
 
     def _slim_get(self, k):
         """places_slim's kept (slim, bytes) of cell k, or None; a stand-in's dropped once it is STAND_IN_S old (the

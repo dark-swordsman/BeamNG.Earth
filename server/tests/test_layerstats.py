@@ -30,7 +30,7 @@ class Clock:
 class LayerStats(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
-        for n, v in (("ON", True), ("time", self.clock), ("_layers", {}), ("_seen", set()), ("_askers", {}),
+        for n, v in (("ON", True), ("time", self.clock), ("_layers", {}), ("_seen", set()), ("_askers", {}), ("_unkept", {}),
                      ("_here", threading.local())):
             p = mock.patch.object(layerstats, n, v)
             p.start()
@@ -115,6 +115,10 @@ class LayerStats(unittest.TestCase):
         text = layerstats.line()
         self.assertIn("roads 1 loads 0 repeats 1 restored 0 failed 3 MB 1.50/0.25 s (restore 1.50/0.25", text)
         self.assertIn("asked by test_layerstats.fence_rows 2", text)
+        self.assertNotIn("not kept", text)
+        for why in ("fault", "split", "split"):
+            layerstats.unkept(why)
+        self.assertTrue(layerstats.line().endswith("; roads not kept: split 2, fault 1"), layerstats.line())
         self.assertNotIn("\n", text)
 
     def test_forgotten_in_a_forked_child(self):

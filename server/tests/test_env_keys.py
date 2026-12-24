@@ -51,6 +51,8 @@ NO_OUTPUT = {
     "BNGE_MAP_COUNT_MEMOS": "fork experiment: a kept map layer counts with its memos (what is kept, not what is made)",
     "BNGE_MAP_MAPPED_FREE": "fork experiment: a kept layer's mapped file pages count 0 (what is kept, not what is made)",
     "BNGE_LAZY_TAGS": "fork experiment: the map layers' tags column without its padding, the same values",
+    "BNGE_PLACES_BUS": "fork experiment: the bus stations read their few rows of a cell's places, the same stations",
+    "BNGE_ROADS_SPLIT_KEPT": "fork experiment: the split roads layers kept on disk as the others, the same layers",
     "BNGE_CIP_LEAN": "fork experiment: less of the cell archive kept in memory, the same bytes read again",
     "BNGE_MAP_STATS": "fork diagnostic: a log line of the map layers' loads by layer and step",
     "BNGE_FACTS_LOG": "a log line per cell's facts",
@@ -330,6 +332,10 @@ ENV_INVENTORY = {
     "BNGE_MAP_MAPPED_FREE": (ROUTE, "mapdata: how much of a mapped layer counts against the cache's bound (memory)"),
     "BNGE_LAZY_TAGS": (ROUTE, "tagcolumn: the tags column kept as its distinct texts, the same values at every reader "
                               "(tests/test_tagcolumn.py)"),
+    "BNGE_PLACES_BUS": (ROUTE, "mapdata.bus_places_of: the places rows the bus stations' layout can use, the same "
+                               "stations (tests/test_places_bus.py)"),
+    "BNGE_ROADS_SPLIT_KEPT": (ROUTE, "mapdata._dec_store: a roads layer with lane sections kept on disk too, given back "
+                                     "as it was made (tests/test_split_kept.py)"),
     "BNGE_CIP_LEAN": (ROUTE, "cip: how much of the cell archive a process keeps in memory (tests/test_cip.py Lean)"),
     "BNGE_MAP_COUNT_MEMOS": (ROUTE, "mapdata.recount: a kept layer counted with its memos against MEM_MB"),
     "BNGE_LIVE_LATE": (ROUTE, "earthd build_roads_geo: which pool runs a live road rebuild (same job, same args)"),
@@ -481,7 +487,7 @@ NEW_ROUTE = frozenset({"BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BN
                        "BNGE_LAYOUT", "BNGE_WATCH_LATE",
                        "BNGE_MMAP_KB", "BNGE_TRIM_S", "BNGE_TRIM_JOB_S", "BNGE_SHED_MORE",
                        "BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
-                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
+                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.
