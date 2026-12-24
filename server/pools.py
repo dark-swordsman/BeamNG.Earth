@@ -318,7 +318,7 @@ def _call(fn, args, kwargs):
                     try:
                         if maprelease.RELEASE or maprelease.counting():
                             maprelease.between_jobs()
-                    finally:
+                    finally:                            # (after the release, so the trim gives its memory back too)
                         if not budget.maybe_shed():     # (a shed trims by itself)
                             budget.trim_after_job()
                 except Exception:
