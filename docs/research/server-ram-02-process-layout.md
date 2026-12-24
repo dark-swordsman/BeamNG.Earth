@@ -9,6 +9,18 @@ Labels used below:
 - **CODE-READ**: what the code says, with file and line. Shapes and types give entry sizes.
 - **ESTIMATED**: my arithmetic, shown. An estimate is not a result.
 
+**Corrected the same evening, after the first real measurement** (Auto, one snapshot, 11 processes, 16,390 MiB of
+private and swapped memory):
+
+- A fresh worker holds **~108 MiB**, not upstream's 0.4-0.5 GB. Eleven idle processes are ~1-1.5 GB, not 6-7. A process
+  costs what its own caches and working memory grow to, so fewer processes still help, but because there are fewer
+  copies of the caches. Bounding the caches does the same job without removing a process.
+- Merged plan sets are **8-10 MB each, not ~1 MB**: 1,300 MiB in all. Idea 6 below was ranked too low.
+- At setting 8 each shed request left **0.8-4.2 GB** with nobody asked, not ~10 GB (that is the rule's worst case, every
+  process just under the line). Caches were full again within a minute, which explains the overshoot better.
+
+What was built from this: `server-ram-06-bounds.md`. The text below is as first written, but for the marked lines.
+
 Units: our capture tool reports MiB, and our documents call 1000 MiB "1 GB". The setting `--max-ram-gb 8` is 8192 MiB.
 Tables here are in MiB unless they say otherwise.
 
@@ -17,11 +29,12 @@ Tables here are in MiB unless they say otherwise.
 1. **The peak does not follow the setting.** MEASURED on a cold downtown Chicago car drive (8 threads, 31 GB): Auto
    ~18 GB, setting 8 gives 13.7 GB, setting 6 gives 8.1 GB.
 2. **At setting 8 the server still starts its large layout**: 11 processes on that PC, 15 on a 16-thread PC (22 with
-   the burst). By upstream's own figures (0.4-0.5 GB for a fresh worker, ~2 GB for the main process), 11 processes
-   hold 6-7 GB before doing any work (ESTIMATED from those).
+   the burst). *(Corrected: a fresh worker is ~108 MiB, so this is not 6-7 GB before any work; each process then fills
+   its own caches.)*
 3. **The setting is a target for a watchdog, not a limit on work.** Nothing asks "is there room for this job?" before
    a job starts. The watchdog's request to drop caches skips every process that is under 1.25 times its equal share,
-   so by its own rule the server can sit at 1.25 x 8192 = 10,240 MiB with nobody asked to drop anything.
+   so by its own rule the server can, at worst, sit at 1.25 x 8192 = 10,240 MiB with nobody asked to drop anything
+   *(MEASURED later: 0.8-4.2 GB was left untouched per request)*.
 4. **The biggest step is the layout**: one process for all blocks, two road processes, one far process, plus main.
    Setting 6 already uses it and peaks 5.6 GB lower. But setting 6 also lowers the picture (no de-shadow, no colour
    match, fewer far tiles). The two must be separated so 8 GB can keep the full picture.
@@ -184,6 +197,7 @@ allowance per type. No job kind has a known peak, and no job waits because memor
 
 ### Does the arithmetic explain 13.7 GB?
 
+*(Corrected: the measured sheds do not support the 10.2 GB below; caches refilling within a minute do more.)*
 ESTIMATED: 10.2 GB that the shed rule tolerates, plus growth while the watchdog waits. Up to ~65 s can pass before a
 shed is even asked for, then the job must end. MEASURED growth on a flight was ~2 GB a minute, so 2-3 GB more. That
 gives 12-13 GB, near 13.7. This is a consistent story, not proof; a log of sheds, gates and replacements against the
@@ -199,7 +213,7 @@ follows process count x ceiling + main**, not the setting.
 
 | Option | Linux | Windows | Exact output | Verdict |
 |---|---|---|---|---|
-| Fewer processes | works | works | yes, if detail settings stay | **First.** Every process costs 0.4-0.5 GB before its caches |
+| Fewer processes | works | works | yes, if detail settings stay | **First.** *(Corrected: ~0.1 GB before its caches; the gain is the caches it no longer fills)* |
 | Admission by memory | works | works | yes: only order and time change | **Needed for any real limit** |
 | Smaller private elevation cache | works | works | yes | **Cheap.** A miss costs ~0.5-0.7 ms (upstream) as the packed file is in the system's file cache |
 | Elevation in shared memory | needs `/dev/shm`; small in containers, so a fallback is needed | works: a named section, counted as committed at once, gone when the last handle closes. **Not in private bytes**, so the budget must add it | yes | Later, only if misses cost too much |
