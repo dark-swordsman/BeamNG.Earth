@@ -506,6 +506,7 @@ ENV_INVENTORY = {
     "BNGE_PMT_BASE": (KEYED, "pmtiles: the Overture tiles' source"),
     "BNGE_POWERPLANTS": (KEYED, "powerplants: the pack version (output)"),
     "BNGE_POWERPLANTS_DIR": (KEYED, "powerplants: a local build (output)"),
+    "BNGE_PHOTO_ABROAD_SKIP": (KEYED, "fork experiment: a country's photo service is not asked far inside another"),
     "BNGE_PREFETCH_PAST_REGIONAL": (KEYED, "imagery: prefetch past regional photos; keyed as in 1.11.0"),
     "BNGE_PROVISIONAL": (KEYED, "earthd: provisional first blocks on or off"),
     "BNGE_RAIL_JOIN_MEMO": (KEYED, "railprofile: a memo; keyed as in 1.11.0"),

@@ -744,6 +744,67 @@ class GoresNearTest(unittest.TestCase):
         self.assertEqual(*out)
 
 
+class PhotoAbroadTest(unittest.TestCase):
+    """Which tiles a country's photo service is asked for (BNGE_PHOTO_ABROAD_SKIP), with borders of straight lines:
+    Canada north of 45, the US from 30 to 45, sea south of that."""
+    def setUp(self):
+        import countrybounds
+        import imagery
+        import imagery_regional
+        self.im, self.reg, self.known, self.asked = imagery, imagery_regional, True, 0
+
+        class Borders:
+            def codes_at(_self, points):
+                self.asked += 1
+                return [None if not self.known or la < 30.0 else "CA" if la >= 45.0 else "US" for la, _lo in points]
+        for p in (unittest.mock.patch.object(imagery_regional, "ABROAD_SKIP", True),
+                  unittest.mock.patch.object(imagery_regional, "_abroad_cells", {}),
+                  unittest.mock.patch.object(countrybounds, "bundled", Borders)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tile(self, lat, lon, z=17):
+        import math
+        n = 2 ** z
+        return z, int((lon + 180) / 360 * n), int((0.5 - math.asinh(math.tan(math.radians(lat))) / (2 * math.pi)) * n)
+
+    def asks(self, name, lat, lon, z=17):
+        z, x, y = self.tile(lat, lon, z)
+        got = self.im.in_bounds(self.im.SOURCES[name], z, x, y)
+        self.assertEqual(got, self.im.range_in_bounds(self.im.SOURCES[name], z, x, x, y, y))
+        return got
+
+    def test_far_inside_another_country_only(self):
+        self.assertFalse(self.asks("ontario", 41.87, -87.63))
+        self.assertFalse(self.asks("ontario", 44.6, -80.0))
+        self.assertTrue(self.asks("ontario", 44.85, -80.0))         # (near the border)
+        self.assertTrue(self.asks("ontario", 46.0, -80.0))
+        self.assertFalse(self.asks("ontario", 60.0, -80.0))         # (past its own box still)
+        self.assertTrue(self.asks("ohio", 40.0, -82.0))             # (a state's: its box alone)
+        self.assertTrue(self.asks("naip", 41.87, -87.63))
+        self.assertTrue(self.asks("ontario", 41.87, -87.63, z=5))   # (a coarse tile, over both)
+
+    def test_asked_where_nothing_is_known_until_it_is(self):
+        self.known = False
+        self.assertTrue(self.asks("ontario", 41.87, -87.63))
+        self.assertTrue(self.asks("japan", 25.0, 140.0))
+        self.known = True
+        self.assertFalse(self.asks("ontario", 41.87, -87.63))
+        self.assertTrue(self.asks("japan", 25.0, 140.0))            # (only sea)
+        n = self.asked
+        self.assertFalse(self.asks("ontario", 41.87, -87.63))
+        self.assertEqual(n, self.asked)                             # (kept)
+
+    def test_off_and_every_service_has_its_country(self):
+        with unittest.mock.patch.object(self.reg, "ABROAD_SKIP", False):
+            self.assertTrue(self.asks("ontario", 41.87, -87.63))
+        self.assertLessEqual(set(self.reg.COUNTRY) - {"bcortho"}, set(self.reg.REGIONAL))
+        us = [n for n in self.reg.REGIONAL if n not in self.reg.COUNTRY]
+        for n in us:        # (the rest are US states: their boxes lie in the lower 48)
+            s, w, n_, e = self.reg.REGIONAL[n][2]
+            self.assertTrue(24 < s < n_ < 50 and -125 < w < e < -66, n)
+
+
 class LotsAtOnceTest(unittest.TestCase):
     """The parking lots' and buildings' rings with BNGE_LOTS_AT_ONCE and without, a layer asked twice."""
     def layer(self, rng, n, **attrs):

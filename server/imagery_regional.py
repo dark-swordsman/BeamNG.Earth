@@ -8,6 +8,14 @@ Kinds: XYZ caches ({z}/{x}/{y}; {ty} is the TMS row 2^z - 1 - y), and WMS / ArcG
 1024 px request per z15 parent, split into z17 tiles; lazy: fetched ahead of the player by warm(), as md6in).
 """
 
+import logging
+import math
+import os
+
+import numpy as np
+
+log = logging.getLogger("earthd.imagery")
+
 WMS = ("SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&STYLES=&CRS=EPSG:3857&BBOX={bbox}&WIDTH={size}&HEIGHT={size}"
        "&FORMAT=image/jpeg")
 ARCGIS_EXPORT = "bbox={bbox}&bboxSR=3857&imageSR=3857&size={size},{size}&format=jpg&f=image"
@@ -33,6 +41,63 @@ PLACE = {
     "hongkong": "Hong Kong",
     "au_nsw": "New South Wales", "au_tas": "Tasmania", "ontario": "Ontario",
 }
+
+# The country whose own service each is (countrybounds' codes; the US states' services keep to their boxes, which are
+# near their borders). A country's box can hold much of its neighbours: Ontario's reaches over Chicago and Minneapolis.
+COUNTRY = {
+    "swiss": "CH", "france": "FR", "pt_dgt2021": "PT", "pt_dgt2018": "PT", "spain": "ES", "netherlands": "NL",
+    "luxembourg": "LU", "austria": "AT", "it_bolzano": "IT", "it_pcn": "IT", "poland": "PL", "czechia": "CZ",
+    "estonia": "EE", "flanders": "BE", "de_bayern": "DE", "de_nrw": "DE", "de_bw": "DE", "de_nds": "DE",
+    "de_berlin": "DE", "de_hessen": "DE", "japan": "JP", "hongkong": "HK", "au_nsw": "AU", "au_tas": "AU",
+    "ontario": "CA", "bcortho": "CA",
+}
+# (fork experiment BNGE_PHOTO_ABROAD_SKIP: abroad(). In the cache keys, unlike the CPU switches: a service's photos past
+# its country's border, over ABROAD_MARGIN_DEG off, would no longer be drawn. In Chicago Ontario's service, asked for
+# places 350 km from Canada, held the photo path 30 s a request until each timed out: 120 s of a 5 minute drive)
+ABROAD_SKIP = os.environ.get("BNGE_PHOTO_ABROAD_SKIP", "0") == "1"
+ABROAD_CELL_DEG = 0.1           # the lookup's cells: each answered once a process
+ABROAD_MARGIN_DEG = 0.2         # ... with this much round it (about 22 km north and south, 11 km east at 60 degrees)
+ABROAD_STEP_DEG = 0.02          # ... by its country at points this far apart
+ABROAD_CELLS_MAX = 16           # a box of more cells (a coarse tile) is asked as before
+_abroad_cells = {}              # (i, j) -> the country codes seen there (frozenset)
+
+
+def _countries(i, j):
+    """The codes of the countries in cell (i, j) and its margin, None among them: sea, a disputed area, no border data."""
+    got = _abroad_cells.get((i, j))
+    if got is None:
+        import countrybounds
+        k = round((ABROAD_CELL_DEG + 2 * ABROAD_MARGIN_DEG) / ABROAD_STEP_DEG)
+        la, lo = (v * ABROAD_CELL_DEG - ABROAD_MARGIN_DEG + np.arange(k + 1) * ABROAD_STEP_DEG for v in (i, j))
+        lo = (lo + 180.0) % 360.0 - 180.0
+        la, lo = (v.ravel() for v in np.meshgrid(la, lo, indexing="ij"))
+        got = frozenset(countrybounds.bundled().codes_at(np.c_[la, lo]))
+        if got != {None}:       # (nothing known: the border data may still come)
+            if len(_abroad_cells) >= 20000:
+                _abroad_cells.clear()
+            _abroad_cells[i, j] = got
+    return got
+
+
+def abroad(name, south, west, north, east):
+    """Is the box (degrees) wholly outside the country source name photographs, over its margin from it, and in or near
+    another? False when not known: no country of its own, no border data, only sea, a large box."""
+    if not ABROAD_SKIP:
+        return False
+    code = COUNTRY.get(name)
+    if code is None:
+        return False
+    i0, i1 = math.floor(south / ABROAD_CELL_DEG), math.floor(north / ABROAD_CELL_DEG)
+    j0, j1 = math.floor(west / ABROAD_CELL_DEG), math.floor(east / ABROAD_CELL_DEG)
+    if (i1 - i0 + 1) * (j1 - j0 + 1) > ABROAD_CELLS_MAX:
+        return False
+    try:
+        return all(code not in seen and seen != {None}
+                   for seen in (_countries(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)))
+    except Exception as e:      # (no answer: asked as before)
+        log.debug("photo service %s: %s: %s", name, type(e).__name__, e)
+        return False
+
 
 # name: (url, attribution, (south, west, north, east), kind, leaf_off)
 #   kind "xyz": an XYZ / TMS cache; "export": a WMS / ArcGIS export (lazy)
