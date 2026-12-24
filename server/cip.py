@@ -55,6 +55,7 @@ import mapcells
 import memcaps
 import netfetch
 import pmtiles
+import tagcolumn
 
 log = logging.getLogger("earthd.cip")
 
@@ -413,6 +414,8 @@ class Reader(bnwt.Reader):
             got = decode_cell(key, b, [name]).get(name)
             self.stats["decode_s"] += time.perf_counter() - t0
             self.stats["cells"] += 1
+            if tagcolumn.ON and isinstance(got, dict) and name.startswith("m:"):
+                got = tagcolumn.lean(got)
             if got is not None:
                 n = len(got) if isinstance(got, bytes) else sum(a.nbytes for a in got.values())
                 cap = self._decoded_cap()
