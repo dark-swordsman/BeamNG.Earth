@@ -326,6 +326,18 @@ def seed_points(feats):
     return [] if cls is None else _native.bus_seed_points(feats, np.flatnonzero(np.asarray(cls) == "bus_station").tolist())
 
 
+def _group_layers(md, lats, lons):
+    """{name: [Features]} of the map cells round a group's seeds."""
+    import mapcells
+    import mapdata
+    cells = mapcells.cells_for_points(lats, lons, pad_lat=GROUP_PAD_LAT, pad_lon=GROUP_PAD_LON, max_cells=64)
+    names = ("infrastructure", "buildings", "places", "roads", "land_use")
+    few = getattr(md, "places_bus", None) if mapdata.PLACES_BUS else None      # (its bus station rows alone)
+    cds = mapcells.load_cells(md, cells, names if few is None else tuple(n for n in names if n != "places"))
+    return {name: [few(cd.key) if few is not None and name == "places" else cd.layers.get(name) for cd in cds]
+            for name in names}
+
+
 def _group_stations(md, frame, group):
     """The confident stations round one group of seed points [(lon, lat)], laid out in frame; kept per process (the road
     tile's mesh, skip, furniture, signs and yard all ask for the same group: laying it out was 0.4-1.2 s a call in a
@@ -335,16 +347,9 @@ def _group_stations(md, frame, group):
         if key in _memo:
             _memo.move_to_end(key)
             return _memo[key]
-    import mapcells
     lons = np.array([g[0] for g in group])
     lats = np.array([g[1] for g in group])
-    cells = mapcells.cells_for_points(lats, lons, pad_lat=GROUP_PAD_LAT, pad_lon=GROUP_PAD_LON, max_cells=64)
-    import mapdata
-    names = ("infrastructure", "buildings", "places", "roads", "land_use")
-    few = getattr(md, "places_bus", None) if mapdata.PLACES_BUS else None      # (its bus station rows alone)
-    cds = mapcells.load_cells(md, cells, names if few is None else tuple(n for n in names if n != "places"))
-    layers = {name: [few(cd.key) if few is not None and name == "places" else cd.layers.get(name) for cd in cds]
-              for name in names}
+    layers = _group_layers(md, lats, lons)
     e, n, _ = frame.geodetic_to_enu(lats, lons, np.zeros(len(lats)))
     centre = (float(np.mean(e)), float(np.mean(n)))
     found = [st for st in find(items_from_layers(frame, layers, centre, GROUP_RADIUS_M)) if st.confident()]
@@ -388,6 +393,12 @@ def stations_near(md, frame, box, shared=False):
         import mapcells
         groups = _native.bus_seed_groups([p for cd in mapcells.load_cells(md, keys, ("infrastructure",))
                                           for p in seed_points(cd.layers.get("infrastructure"))])
+        if not shared:
+            import stationreach
+            if stationreach.ON:
+                got = _stations_in_reach(md, frame, (x0, y0, x1, y1), groups)
+                if got is not None:
+                    return got
         found = []
         for g in groups:
             gf = group_frame(g) if shared else frame
@@ -400,6 +411,29 @@ def stations_near(md, frame, box, shared=False):
                     type(ex).__name__, ex)
         return []
     return _native.bus_near_tile(found, frame, to_frame, (x0, y0, x1, y1), REACH_M)
+
+
+def _stations_in_reach(md, frame, box, groups):
+    """stations_near with only the groups that can reach the tile laid out (stationreach), or None: do it the old way."""
+    import stationreach
+    found = []
+    pick = stationreach.Pick(frame, box, REACH_M, stationreach.bus_found)
+    for g in groups:
+        g = tuple(g)
+
+        def items(fr, centre, radius):
+            return items_from_layers(fr, _group_layers(md, np.array([p[1] for p in g]), np.array([p[0] for p in g])),
+                                     centre, radius)
+        r = stationreach.reach_of("bus", md, g, items, stationreach.bus_reach, GROUP_RADIUS_M)
+        try:
+            if not pick.wanted(r):
+                continue
+            got = _group_stations(md, frame, g)
+            pick.add(r, got)
+        except stationreach.OldWay:
+            return None
+        found.extend((st, frame) for st in got)
+    return _native.bus_near_tile(found, frame, to_frame, box, REACH_M)
 
 
 def tile_skip(frame, tx, ty, md):

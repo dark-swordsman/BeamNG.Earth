@@ -341,6 +341,15 @@ TILE_REACH_M = 420.0            # a station this close to a tile is made in it (
 PAD_DEG = 0.005
 
 
+def _group_layers(md, lats, lons):
+    """{name: [Features]} of the map cells round a group's seeds."""
+    import mapcells
+    cells = mapcells.cells_for_points(lats, lons, pad_lat=GROUP_PAD_DEG[1], pad_lon=GROUP_PAD_DEG[0], max_cells=64)
+    names = ("infrastructure", "buildings", "roads")
+    cds = mapcells.load_cells(md, cells, names)
+    return {name: [cd.layers.get(name) for cd in cds] for name in names}
+
+
 def _group(md, frame, group):
     """[RailStation] round one group of seed points [(lon, lat)], laid out in frame; kept per process."""
     key = (round(frame.lat0, 6), round(frame.lon0, 6), tuple(group))
@@ -349,13 +358,9 @@ def _group(md, frame, group):
             _memo.move_to_end(key)
             return _memo[key]
     import countrybounds
-    import mapcells
     lons = np.array([g[0] for g in group])
     lats = np.array([g[1] for g in group])
-    cells = mapcells.cells_for_points(lats, lons, pad_lat=GROUP_PAD_DEG[1], pad_lon=GROUP_PAD_DEG[0], max_cells=64)
-    names = ("infrastructure", "buildings", "roads")
-    cds = mapcells.load_cells(md, cells, names)
-    layers = {name: [cd.layers.get(name) for cd in cds] for name in names}
+    layers = _group_layers(md, lats, lons)
     e, n, _ = frame.geodetic_to_enu(lats, lons, np.zeros(len(lats)))
     centre = (float(np.mean(e)), float(np.mean(n)))
     items = bs.items_from_layers(frame, layers, centre, REACH_M + 90.0)
@@ -383,6 +388,12 @@ def stations_near(md, frame, box, shared=False):
     x0, y0, x1, y1 = (float(v) for v in box)
     bounds = (x0, y0, x1, y1)
     fast.require(584, "rail_stations_near")
+    if not shared:
+        import stationreach
+        if stationreach.ON:
+            got = _stations_in_reach(md, frame, bounds)
+            if got is not None:
+                return got
     try:
         found = fast._ef.rail_station_groups(md, frame, bounds, shared, _group)
     except Exception as ex:
@@ -390,6 +401,27 @@ def stations_near(md, frame, box, shared=False):
                                                          tuple(round(float(v)) for v in box[:2]), type(ex).__name__, ex)
         return []
     return fast._ef.rail_stations_near(found, frame, bounds)
+
+
+def _stations_in_reach(md, frame, bounds):
+    """stations_near with only the groups that can reach the tile laid out (stationreach), or None: do it the old way."""
+    import stationreach
+    pick = stationreach.Pick(frame, bounds, TILE_REACH_M, stationreach.rail_found)
+
+    def group(md_, gf, g):
+        def items(fr, centre, radius):
+            layers = _group_layers(md_, np.array([p[1] for p in g]), np.array([p[0] for p in g]))
+            return bs.items_from_layers(fr, layers, centre, radius)
+        r = stationreach.reach_of("rail", md_, tuple(g), items, stationreach.rail_reach, REACH_M + 90.0)
+        if not pick.wanted(r):
+            return []
+        found = _group(md_, gf, g)
+        pick.add(r, found)
+        return found
+    try:
+        return fast._ef.rail_stations_near(fast._ef.rail_station_groups(md, frame, bounds, False, group), frame, bounds)
+    except Exception:           # (stationreach.OldWay, or the old path's warning)
+        return None
 
 
 def tile_skip(frame, tx, ty, md):
