@@ -18,6 +18,7 @@ import os
 import numpy as np
 import dmath
 import dnp
+import deckgeom
 
 # NBI item 43B, the main span's design
 NBI_DECK_TRUSS, NBI_THROUGH_TRUSS = 9, 10
@@ -159,6 +160,8 @@ def osm_colour(frame, parts, feats_list):
 def _osm_tagged(frame, parts, feats_list, key, with_outline=False):
     """The value of tag key on the bridge outline (infrastructure, kind 3) covering most of the chain, else None;
     with_outline: (value, outline (k, 2) in the frame)."""
+    if deckgeom.ON and key in ("colour", "bridge:structure"):
+        return deckgeom.osm_tagged(frame, parts, feats_list, key, with_outline, OSM_INSIDE)
     import json
     from polygon import Path
     pts = np.concatenate([np.asarray(xy, np.float64) for xy, _, _ in parts])
@@ -568,6 +571,8 @@ def pylon_sites(frame, feats_list, ground_fn):
 def _osm_outlines(frame, parts, feats_list):
     """[(tags dict, outline (k, 2) in the frame)] of the bridge outlines tagged bridge:structure (infrastructure, kind
     3) holding at least OSM_MIN_M of the chain's deck."""
+    if deckgeom.ON:
+        return deckgeom.osm_outlines(frame, parts, feats_list, OSM_MIN_M, _in_rings)
     import json
     from polygon import Path
     lines = [np.asarray(xy, np.float64) for xy, _, _ in parts if len(xy) >= 2]
@@ -662,6 +667,8 @@ def _runs(mask, s, min_len):
 
 def _clear_of_roads(foot, road_lines, gap):
     """Whether no road line (k, 2) comes within gap m of any of the points foot (n, 2)."""
+    if deckgeom.ON:
+        return deckgeom.clear_of(foot, road_lines, gap, _seg_dist)
     for ln in road_lines:
         ln = np.asarray(ln, np.float64)[:, :2]
         if len(ln) >= 2 and min(_seg_dist(q, ln) for q in foot) < gap:

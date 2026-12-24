@@ -35,8 +35,10 @@ from collections import OrderedDict, namedtuple
 
 import numpy as np
 import dmath
+import deckgeom
 import dnp
 import fast
+import groundlines
 
 import jobtrace
 import junctions
@@ -5438,13 +5440,15 @@ def _tie_beside(lines, zs, specs, measured=None):
         return float(d[k]), float(zs[j][k] + t[k] * (zs[j][k + 1] - zs[j][k]))
 
     own = [z.copy() for z in zs]
+    # (deckgeom: the parts whose deck can reach a point, by their boxes: a city's elevated network asked every pair)
+    near = deckgeom.Boxes(pts, [float(sp.width) / 2 + 1.0 for sp in specs]).near if deckgeom.ON else lambda p: range(n)
 
     def fixed(i, e, j):
         """Whether end e of part i keeps its own height when i is held at part j's: an abutment (the road going on
         on the ground from it) or a joint with another part (that part goes on at i's height there); only an end on
         j's own deck and on nothing else follows j."""
         p = pts[i][e]
-        for k in range(n):
+        for k in near(p):
             if k in (i, j) or len(pts[k]) < 2:
                 continue
             if min(dnp.hypot(*(pts[k][0] - p)), dnp.hypot(*(pts[k][-1] - p))) <= 1.0:
@@ -5458,7 +5462,7 @@ def _tie_beside(lines, zs, specs, measured=None):
         for e in (0, -1):
             p = pts[i][e]
             best = None
-            for j in range(n):
+            for j in near(p):
                 if j == i or len(pts[j]) < 2:
                     continue
                 wj = float(specs[j].width)
@@ -5879,6 +5883,8 @@ def _end_step(lines, zs):
     one of the Shuto's 76 parts, 1 m of ground there chose between the curve and the ground envelope for the whole
     chain, 23 m apart over 4 km (2026-11-17). Pure."""
     ends = [np.asarray(ln, np.float64)[k, :2] for ln in lines for k in (0, -1)]
+    if deckgeom.ON:
+        ends = np.array(ends, np.float64).reshape(-1, 2)
     g = 0.0
     for ln, z in zip(lines, zs):
         ln = np.asarray(ln, np.float64)
@@ -5888,7 +5894,8 @@ def _end_step(lines, zs):
         s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln[:, :2], axis=0).T))]
         run = max(min(END_STEP_RUN_M, float(s[-1])), 0.5)
         for a in (0, -1):
-            if sum(dnp.hypot(*(e - ln[a, :2])) < 0.75 for e in ends) > 1:
+            if (deckgeom.ends_near(ends, ln[a, :2], 0.75) if deckgeom.ON else
+                    sum(dnp.hypot(*(e - ln[a, :2])) < 0.75 for e in ends)) > 1:
                 continue
             zr = float(dnp.interp(run, s, z)) if a == 0 else float(dnp.interp(s[-1] - run, s, z))
             g = max(g, abs(zr - float(z[a])) / run)
@@ -6886,19 +6893,23 @@ def portal_cover(kinds, cover, spec, s=None):
                                                    SECTION_MIN_M, PORTAL_RUN_ON), np.int64)
 
 
-def cover_roads(xy, s, kinds, lines, halves, cover=None):
+def cover_roads(xy, s, kinds, lines, halves, cover=None, starts=None):
     """kinds (tunnel_sections') with each covered section carried on until the ground roads crossing over it (lines
     (k, 2) in xy's frame, carriageway half widths) are covered, TUNNEL_ROAD_*: earthfast.tunnel_cover_roads. The
     road meshes (TunnelProfiles) and the grading (grading._tunnel_sections) both: an open section the grading did
     not know of cut its trench through the A-7's lanes near Malaga (GitHub #450). cover (the ground over the floor per
     sample): a road crossing where it is under TUNNEL_LOW_H is at the tunnel road's level, not over a tube, and carries
-    nothing on (ROAD_OVER_ON; BNE_TUNNEL_ROAD_OVER=off: every road crossing)."""
+    nothing on (ROAD_OVER_ON; BNE_TUNNEL_ROAD_OVER=off: every road crossing). starts given: lines are the points of
+    all of them, starts where each begins (groundlines.halved)."""
     kinds = np.asarray(kinds, np.int64)
-    if not lines or not (kinds > 0).any() or len(xy) < 2:
+    if not len(lines) or not (kinds > 0).any() or len(xy) < 2:
         return kinds
     import fast
-    pts = np.ascontiguousarray(np.concatenate(lines))
-    starts = np.concatenate([[0], np.cumsum([len(ln) for ln in lines])]).astype(np.int64)
+    if starts is None:
+        pts = np.ascontiguousarray(np.concatenate(lines))
+        starts = np.concatenate([[0], np.cumsum([len(ln) for ln in lines])]).astype(np.int64)
+    else:
+        pts = np.ascontiguousarray(lines)
     if cover is not None and ROAD_OVER_ON:
         fast.require(248, "tunnel_cover_roads_over")
         return np.asarray(fast._ef.tunnel_cover_roads_over(
@@ -10110,6 +10121,8 @@ class BridgeProfiles:
         tl.measured = set()
         reqs = {} if (roadshape.PROFILE and self.STRUCTURES) else None     # (v2 P3a's shadow: what the solve asked)
         zs = self._solve(comp, pool, ground) if reqs is None else self._solve(comp, pool, ground, req_out=reqs)
+        if groundlines.ON:
+            groundlines.drop()
         zs = _tie_beside([pool[k][1] for k in comp], zs, [pool[k][0] for k in comp],     # (ramps beside their road)
                          [k in tl.measured for k in comp])
         # STAGED until every read the chain depends on is done: the parts' piers (_precommit: the ground under them)
@@ -10603,6 +10616,8 @@ def _ground_lines_near(xy, ground):
     """The ground roads' lines of ground ({(fid, "g"): [lines]}) with an end within CHAIN_END_M of the line xy's box,
     in the keys' order. Their ends are tested all at once: line by line, six small numpy calls each, a chain's 4,690
     lines made this 17 % of a road tile in central Sydney (171 calls, 2026-11-15). Pure."""
+    if groundlines.ON:
+        return groundlines.ground_lines_near(xy, ground, CHAIN_END_M)
     lines = [np.asarray(ln, np.float64).reshape(-1, 2) for gk, lns in sorted((ground or {}).items()) if gk[1] == "g"
              for ln in lns if len(ln) >= 2]
     if not lines:
@@ -11091,7 +11106,8 @@ class TunnelProfiles(BridgeProfiles):
                 last.setdefault(nd, tail)
         nodes_xy = np.asarray([ends_xy[q] for q in range(n)], np.float64)
         approach = np.zeros(n, bool)
-        for gk, lns in (ground or {}).items():
+        for gk, lns in (groundlines.touching(ground, nodes_xy, max(CHAIN_PORTAL_M, CHAIN_END_M)) if groundlines.ON
+                        else (ground or {}).items()):
             for ln in lns:
                 ln = np.asarray(ln, np.float64).reshape(-1, 2)
                 if len(ln) < 2:
@@ -11784,6 +11800,9 @@ class TunnelProfiles(BridgeProfiles):
     def _cover_roads(self, xy, s, kinds, ground, cover=None):
         """kinds with each covered section carried on until the ground roads crossing over it are covered (their
         carriageway and TUNNEL_ROAD_CLEAR_M past it): earthfast.tunnel_cover_roads (GitHub #450)."""
+        if groundlines.ON:
+            pts, starts, halves = groundlines.halved(ground, self._hw, True)
+            return cover_roads(xy, s, kinds, pts, halves, cover, starts)
         lines, halves = [], []
         for gk, lns in (ground or {}).items():
             hw = self._hw.get(gk)
@@ -11800,8 +11819,9 @@ class TunnelProfiles(BridgeProfiles):
         """(t1k) (arcs along s, the graded heights there) of every ground road and railway crossing over the section
         (xy, arc s: its arcs from s[0] on), or None: none crosses it. (_bore_fit reads a crossing's arc from the
         section's start against s from the part's: the floor at another point for a section not at the part's start.)"""
-        lines = [np.asarray(ln, np.float64).reshape(-1, 2) for gk, lns in (ground or {}).items()
-                 if len(gk) == 2 and gk[1] == "g" for ln in lns]
+        lines = groundlines.over(xy, ground, True) if groundlines.ON else \
+            [np.asarray(ln, np.float64).reshape(-1, 2) for gk, lns in (ground or {}).items()
+             if len(gk) == 2 and gk[1] == "g" for ln in lns]
         lines = [ln for ln in lines if len(ln) >= 2]
         if not lines or len(xy) < 2 or s[-1] - s[0] <= 2.0:
             return None
@@ -11856,7 +11876,8 @@ class TunnelProfiles(BridgeProfiles):
         a road 4-5 m over the floor stood through that road's lanes (Paris's A6b at Porte d'Italie, GitHub #1172; I-395
         under Capitol Crossing; Discord 2026-11-10: "the tunnel piece is taller than the clearance between the lower
         roadway and the upper roadway")."""
-        lines = [np.asarray(ln, np.float64).reshape(-1, 2) for lns in (ground or {}).values() for ln in lns]
+        lines = groundlines.over(xy, ground) if groundlines.ON else \
+            [np.asarray(ln, np.float64).reshape(-1, 2) for lns in (ground or {}).values() for ln in lns]
         lines = [ln for ln in lines if len(ln) >= 2]
         if not lines or len(xy) < 2 or s[-1] <= 2.0:
             return None
@@ -11884,19 +11905,26 @@ class TunnelProfiles(BridgeProfiles):
         fast.require(45, "first_probe_near_lines")
         side = width / 2 + roadmesh.TUNNEL_SHOULDER + roadmesh.LOW_PORTAL_SIDE
         caps, ups, any_ = [None, None], list(ups), False
-        lines, radius = [], []
-        for gk, lns in ground.items():
-            hw = self._hw.get(gk)
-            if hw is None:
-                continue
-            for ln in lns:
-                lines.append(np.asarray(ln, np.float64).reshape(-1, 2))
-                radius.append(hw)
-        if not lines or len(xy) < 2:
-            return None, ups
-        pts = np.concatenate(lines)
-        starts = np.concatenate([[0], np.cumsum([len(ln) for ln in lines])]).astype(np.int64)
-        radius = np.asarray(radius, np.float64)
+        if groundlines.ON:
+            if not any(mouths):
+                return None, ups
+            pts, starts, radius = groundlines.halved(ground, self._hw, False)
+            if not len(radius) or len(xy) < 2:
+                return None, ups
+        else:
+            lines, radius = [], []
+            for gk, lns in ground.items():
+                hw = self._hw.get(gk)
+                if hw is None:
+                    continue
+                for ln in lns:
+                    lines.append(np.asarray(ln, np.float64).reshape(-1, 2))
+                    radius.append(hw)
+            if not lines or len(xy) < 2:
+                return None, ups
+            pts = np.concatenate(lines)
+            starts = np.concatenate([[0], np.cumsum([len(ln) for ln in lines])]).astype(np.int64)
+            radius = np.asarray(radius, np.float64)
         ds = np.arange(0.0, roadmesh.LOW_CAP_M + 0.25, 0.5)
         for e, (at, nb) in enumerate(((0, 1), (-1, -2))):
             if not mouths[e]:

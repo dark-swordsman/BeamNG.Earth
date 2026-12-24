@@ -175,6 +175,8 @@ _ENV_IGNORED = frozenset({
     "BNGE_NAV_STATS",       # (navgraph.STATS: log lines)
     "BNGE_STATION_REACH",    # (stationreach: only the station groups in a tile's reach laid out, the same stations)
     "BNGE_SIGN_BOXES",    # (exitsigns: signs near decks and tiles found by boxes first, the same signs)
+    "BNGE_TUNNEL_LINES",    # (groundlines: a tunnel chain's ground roads packed once, the same lines read)
+    "BNGE_DECK_GEOM",    # (deckgeom: a bridge chain's pair tests by boxes, a cell's tagged outlines found once, the same decks)
     "BNGE_ROADS_AHEAD",     # (earthd: when the AI road graph and the signs start, never what they make)
     "BNGE_PIN_HOLD_DAYS",   # (pagesdata: when a newer weekly build is taken; the builds a run uses are in the keys)
     "BNGE_KEY_WHY",         # (keywhy.py: a log line and a note of its own beside the caches)
