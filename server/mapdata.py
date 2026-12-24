@@ -330,6 +330,11 @@ MIRROR_SMALL = 65536    # bytes: an array this small is read into memory (no map
 # handles) and address space, so the layers held this way have a bound of their own: MAPPED_LAYERS and MAPPED_MB.
 MAPPED_FREE = os.environ.get("BNGE_MAP_MAPPED_FREE", "0") == "1"
 MAPPED_LAYERS, MAPPED_MB = 64, 256
+# BNGE_SHARED_LAYERS=1 (a fork experiment): the finished roads layers (roadlayercache) are kept uncompressed and read back
+# as views of the file's read-only mapping, one copy for every process instead of one each; their pages count 0 as above.
+# More of them fit then: a cell's roads are ~0.7 MB of mapped arrays, and a 3 x 3 build reads ~97.
+SHARED_LAYERS = os.environ.get("BNGE_SHARED_LAYERS", "0") == "1"
+SHARED_LAYERS_N = 192
 
 # BNGE_ROADS_SPLIT_KEPT=1 (a fork experiment): a roads layer whose lane sections were split out (any cell with a merged
 # highway: lanesections.split) is kept on disk too (roadlayercache). The split's new layer leaves _osm_built behind
@@ -466,21 +471,41 @@ _FILE_MAPS = weakref.WeakSet()      # the live read-only mappings of mirror file
 def _mapped_nbytes(arrays, f):
     """Bytes of a file's arrays that its decoded layer f still holds as they are, views of the file's mapping
     (_FILE_MAPS). An array f took a copy of, or one in memory, is not counted here."""
+    held, n = {id(v) for v in _held_arrays(f)}, 0
+    for v in arrays.values():
+        if id(v) in held and isinstance(v, np.ndarray) and _of_file(v):
+            n += v.nbytes
+    return n
+
+
+def _held_arrays(f):
+    """The arrays (or None) of a decoded layer f: its fields, attributes and rule columns."""
     held = [f.data] if isinstance(f, maprasters.Raster) else [getattr(f, a.name) for a in fields(f)]
     for d in (getattr(f, "attrs", None) or {}, getattr(f, "rules", None) or {}):
         for v in d.values():
             held.extend((v.feature, v.value, v.start, v.end) if isinstance(v, mapgeom.RuleTable) else (v,))
-    held, n = {id(v) for v in held}, 0
-    for v in arrays.values():
-        if id(v) not in held or not isinstance(v, np.ndarray):
-            continue
-        root = v
-        while isinstance(root, np.ndarray):
-            root = root.base
-        root = root.obj if isinstance(root, memoryview) else root
-        if type(root).__name__ == "mmap" and root in _FILE_MAPS:
-            n += v.nbytes
-    return n
+    return held
+
+
+def _of_file(v):
+    """Is array v a view of a mirror file's read-only mapping (_FILE_MAPS)?"""
+    root = v
+    while isinstance(root, np.ndarray):
+        root = root.base
+    root = root.obj if isinstance(root, memoryview) else root
+    return type(root).__name__ == "mmap" and root in _FILE_MAPS
+
+
+def _shared_nbytes(f):
+    """(what a restored roads layer f counts for: its arrays that are its own, as _nbytes counts a file's; the bytes of
+    those that are views of its mapped file) (SHARED_LAYERS)."""
+    own = mapped = 0
+    for v in {id(v): v for v in _held_arrays(f) if isinstance(v, np.ndarray)}.values():
+        if _of_file(v):
+            mapped += v.nbytes
+        else:
+            own += v.nbytes
+    return int(own * 1.5) + 1024, mapped
 
 
 @dataclass
@@ -2311,7 +2336,12 @@ class MapData:
             nb = _nbytes(arrays)
             if layer == "roads" and f is not None:     # (the joined tags' columns: not in the file since roads 10)
                 nb += sum(getattr(v, "nbytes", 0) for c, v in f.attrs.items() if f"attr.{c}" not in arrays)
-            if MAPPED_FREE and f is not None:
+            if SHARED_LAYERS and layer == "roads" and f is not None:
+                own, mapped = _shared_nbytes(f)
+                if mapped:                              # (one read back mapped; one just made is this process's own)
+                    nb = own
+                    f.__dict__["_bnge_mapped"] = mapped
+            elif MAPPED_FREE and f is not None:
                 mapped = _mapped_nbytes(arrays, f)
                 if mapped:
                     nb -= int(mapped * 1.5)
@@ -2589,7 +2619,7 @@ class MapData:
                 self._mem_bytes -= old[2]
             self._mem[k] = entry
             self._mem_bytes += entry[2]
-            if MAPPED_FREE:
+            if MAPPED_FREE or SHARED_LAYERS:
                 maps = self.__dict__.setdefault("_mem_mapped", {})
                 maps.pop(k, None)
                 if "_bnge_mapped" in new:
@@ -2615,10 +2645,10 @@ class MapData:
         if maps:                        # (MAPPED_FREE: the layers that count 0, by number and address space)
             for k in [k for k in maps if k not in self._mem]:
                 del maps[k]
-            size = sum(maps.values())
-            if len(maps) > MAPPED_LAYERS or size > MAPPED_MB * 1e6:
+            size, most = sum(maps.values()), SHARED_LAYERS_N if SHARED_LAYERS else MAPPED_LAYERS
+            if len(maps) > most or size > MAPPED_MB * 1e6:
                 for k in [k for k in self._mem if k in maps][:-1]:      # (least recently used first, never the last)
-                    if len(maps) <= MAPPED_LAYERS and size <= MAPPED_MB * 1e6:
+                    if len(maps) <= most and size <= MAPPED_MB * 1e6:
                         break
                     f, _, n = self._mem.pop(k)
                     self._mem_bytes -= n
@@ -2846,7 +2876,7 @@ def _unpack(path, header):
         out[n] = a
     if mm is not None and not kept:
         mm.close()
-    elif mm is not None and MAPPED_FREE:
+    elif mm is not None and (MAPPED_FREE or SHARED_LAYERS):
         _FILE_MAPS.add(mm)
     return out
 
@@ -2858,6 +2888,7 @@ def _unpack(path, header):
 # counts again (tq1660 design: the sweep of markerless folders #1660 proposed was dropped, its junction and republish
 # races found twice by Codex; folders older versions orphaned are left to "Clear cache").
 _ROAD_BLOB = "roads.zst"        # (roadlayercache.BLOB: mapdata imports roadlayercache only where it calls it)
+_ROAD_RAW = "roads.bin"         # (roadlayercache.RAW: the same arrays uncompressed, BNGE_SHARED_LAYERS)
 _MARK = "ok"
 _EXHAUSTED = (errno.EMFILE, errno.ENFILE, errno.ENOMEM)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -2889,7 +2920,7 @@ def _warn_once(key, msg, *args):
 # rules for "ours" leaked twice). What the writers make, and so all the grammar accepts (rel under the root):
 #   v<VERSION>/<source>/<release>/<layer>[.<N>]/<z>/<x>/<y>[.dec|.lanes]   ENTRY (MapData.path, _dec_dir,
 #       roads_product_dir; .dec / .lanes only under roads): its MEMBERs: ok, pack.bin (MIRROR; legacy 086fc28ff:
-#       <array>.npy), ok, roads.zst (DEC: roadlayercache), ok (LANES: roadsurf3)
+#       <array>.npy), ok, roads.zst or roads.bin (DEC: roadlayercache), ok (LANES: roadsurf3)
 #   ... /<y>[p].<pid>.<thread>.<n>.old   ASIDE (_MirrorTmp.publish: the entry moved aside whole)
 #   ... /<y>[p].<pid>.<thread>.<n>.tmp, /<y>[p].<pid>.<thread>.tmp (the base writer's)   TMP (a writer's own)
 #   .grew   SIGNAL (_signal)
@@ -2949,7 +2980,7 @@ _RX_LEAF = re.compile(r"(0|[1-9]\d{0,9})(\.dec|\.lanes)?(?:(\.[1-9]\d{0,9}\.\d{1
                       r"|(\.[1-9]\d{0,9}\.\d{1,20}(?:\.\d{1,20})?\.tmp))?")
 _RX_NPY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}\.npy")       # (the legacy writer's one file per array)
 _KIND_OF = {None: "MIRROR", ".dec": "DEC", ".lanes": "LANES"}
-WRITE_NAMES = {"MIRROR": frozenset([_MARK, "pack.bin"]), "DEC": frozenset([_MARK, _ROAD_BLOB]),
+WRITE_NAMES = {"MIRROR": frozenset([_MARK, "pack.bin"]), "DEC": frozenset([_MARK, _ROAD_BLOB, _ROAD_RAW]),
                "LANES": frozenset([_MARK])}
 _TMP_STALE_S = 24 * 3600.0      # a writer's tmp untouched this long is a killed writer's (review C3): swept
 
@@ -3016,12 +3047,12 @@ def payload(kind, members, head):
     MIRROR (review C1): pack.bin whatever the marker says (a writer-only name at a writer-only place: a damaged or
     empty 'ok' must not strand it), and the .npy the marker lists when it marks no pack (legacy, 086fc28ff; read by
     lines: '\\r\\n' too): legacy is what the MARKER says, never the listing (Codex r5 P2a), and a listed name is only
-    ever looked up, never joined into a path. DEC: roads.zst. LANES: nothing but its 'ok'."""
+    ever looked up, never joined into a path. DEC: roads.zst, roads.bin. LANES: nothing but its 'ok'."""
     ok = members.get(_MARK)
     if ok is None:
         return None, frozenset()
     if kind == "DEC":
-        return ok, frozenset(members[n] for n in (_ROAD_BLOB,) if n in members)
+        return ok, frozenset(members[n] for n in (_ROAD_BLOB, _ROAD_RAW) if n in members)
     if kind != "MIRROR":
         return ok, frozenset()
     if head is None:
@@ -3623,8 +3654,8 @@ def _walk_mirror(root, stop=None):
         if ok is None:
             return
         n = ok.st_size
-        if g.kind == "DEC" and _ROAD_BLOB in members:
-            n += members[_ROAD_BLOB].st_size
+        if g.kind == "DEC":
+            n += sum(members[c].st_size for c in (_ROAD_BLOB, _ROAD_RAW) if c in members)
         elif g.kind == "MIRROR":
             if PACK_FILE in members:
                 n += members[PACK_FILE].st_size
