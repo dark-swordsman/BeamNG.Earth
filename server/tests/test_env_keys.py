@@ -98,6 +98,7 @@ NO_OUTPUT = {
                      "reads it",
     "BNGE_MEMATTR_S": "memory attribution",
     "BNGE_MEMPROBE": "memory attribution (memprobe.py)",
+    "BNGE_MEMPROBE_LIGHT": "memprobe.py: counters only",
     "BNGE_NO_THP": "huge pages off (memory test)",
     "BNGE_SAMPLE": "a sampling profiler",
     "BNGE_STACK_DUMP_S": "stack dumps",
@@ -233,6 +234,7 @@ ENV_INVENTORY = {
     "BNGE_MAX_RAM_GB": (ROUTE, "cpupin/budget: the RAM cap (set by cpupin)"),
     "BNGE_MEMATTR_S": (ROUTE, "memory attribution in the log"),
     "BNGE_MEMPROBE": (ROUTE, "memprobe.py (debug, set by no start): the memory records' directory"),
+    "BNGE_MEMPROBE_LIGHT": (ROUTE, "memprobe.py (debug): counters only"),
     "BNGE_NO_THP": (ROUTE, "earthd (debug, set by no start): huge pages off"),
     "BNGE_MEMTABLE": (ROUTE, "budget: the run's shared memory table name"),
     "BNGE_MEMWATCH": (ROUTE, "memwatch on or off"),
@@ -427,7 +429,7 @@ IGNORED_UNREAD = {
 # session, whose keys are the start's own anyway; none of the others.
 NEW_ROUTE = frozenset({"BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
-                       "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS", "BNGE_MEMPROBE", "BNGE_NO_THP"})
+                       "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS", "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_NO_THP"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.
 A335_IGNORED = frozenset({
     "BNGE_AHEAD_BATCH", "BNGE_BAKE_FETCH", "BNGE_BLOCKCACHE", "BNGE_BLOCKCACHE_MB", "BNGE_BLOCK_NOTE_LOG", "BNGE_BUDGET",

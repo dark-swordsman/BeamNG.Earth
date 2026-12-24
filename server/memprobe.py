@@ -21,7 +21,9 @@ import time
 
 DIR = os.environ.get("BNGE_MEMPROBE", "")
 ON = bool(DIR) and os.path.isabs(DIR) and sys.platform.startswith("linux")
-POLL_S = 0.05
+# BNGE_MEMPROBE_LIGHT=1: no job records and no snapshots, only the "stats" answer when asked (ask: "stats..."), for timing runs
+LIGHT = ON and os.environ.get("BNGE_MEMPROBE_LIGHT", "") == "1"
+POLL_S = 1.0 if LIGHT else 0.05
 DEEP_AT_ONCE = 3            # copies inspected at the same time (a lock file each), the others wait as they are
 HASH_MIN = 64 * 1024        # arrays from this size are named by their content (the same data in several processes)
 _name = "main"
@@ -75,11 +77,15 @@ def _poll():
                 if mb > j[0] + 16:
                     j[0], j[1] = mb, _stack(sys._current_frames().get(j[2]))      # (no name kept on the frame)
             n += 1
-            if n % 10 == 0:
+            if LIGHT or n % 10 == 0:
                 a = _asked()
                 if a != seen:
                     seen = a
-                    if ":" not in a or a.split(":")[0] == _name:    # ("main:90": that pool's processes alone)
+                    if a.startswith("stats"):
+                        _stats(a)
+                    elif LIGHT:
+                        pass
+                    elif ":" not in a or a.split(":")[0] == _name:    # ("main:90": that pool's processes alone)
                         _deep(a.replace(":", "-").replace(" ", ""))
         except Exception as e:
             _write({"ev": "error", "e": f"{type(e).__name__}: {e}"})
@@ -107,7 +113,7 @@ def start(name, roots=None):
 
 def stage(name, what):
     global _name
-    if ON:
+    if ON and not LIGHT:
         _name = name
         _write({"ev": "stage", "what": what, **_status()})
 
@@ -115,6 +121,8 @@ def stage(name, what):
 def job(call, fn, args, kwargs):
     """call(fn, args, kwargs) (pools._call) with its memory recorded."""
     global _job
+    if LIGHT:
+        return call(fn, args, kwargs)
     try:
         with open("/proc/self/clear_refs", "w") as f:
             f.write("5")                        # (VmHWM back to the resident size)
@@ -403,6 +411,24 @@ def _split_roots(facts):
     late = [(f"layers not in the map cache: {getattr(f, 'layer', '?')}", list(vars(f).values()) if hasattr(
         f, "__dict__") else f) for f in rest]
     return roots, late, stops
+
+
+def _stats(ask):
+    """The map data's own counters (loads, decode_s ...), the layers it keeps, and the ones alive outside it."""
+    feats, md = [], []
+    for o in gc.get_objects():
+        n = type(o).__name__
+        if n == "Features" and hasattr(o, "__dict__"):
+            feats.append(o)
+        elif n == "MapData":
+            md.append(o)
+    kept = {id(e[0]) for m in md for e in list(m.__dict__.get("_mem", {}).values())}
+    out = [f for f in feats if id(f) not in kept]
+    rel, mdm = sys.modules.get("maprelease"), sys.modules.get("mapdata")
+    _write({"ev": "stats", "ask": ask, **_status(), "kept": len(kept), "outside": len(out),
+            "outsideMB": round(sum(map(_own_mb, out)), 1), "est": round(sum(m.__dict__.get("_mem_bytes", 0) for m in md) / 1e6, 1),
+            "cell": [dict(m.__dict__.get("_cell_stats", {})) for m in md],
+            "decodes": dict(getattr(mdm, "_DECODES", {})), "release": dict(getattr(rel, "stats", {}))})
 
 
 def _holders(objs, sizes, depth=9):
