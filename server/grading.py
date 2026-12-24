@@ -43,6 +43,7 @@ import dnp
 import nativemaths
 
 import bumps
+import coverboxes
 import drivefeat
 import mapcells
 import memcaps
@@ -8417,6 +8418,8 @@ class _Planner:
             nativemaths.over_tunnels(mask, e, n, zones, 0.0)
             return mask if mask.any() else None
         ee, nn = np.ascontiguousarray(e, np.float64), np.ascontiguousarray(n, np.float64)
+        if coverboxes.ON:
+            return coverboxes.over(zones, ee, nn, 0.0)
         for xy, hw in zones:
             fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw), 0.0)
         return mask if mask.any() else None
@@ -8435,6 +8438,8 @@ class _Planner:
             nativemaths.over_tunnels(mask, e, n, zones, TUNNEL_KEEP_IN_M)
             return mask if mask.any() else None
         ee, nn = np.ascontiguousarray(e, np.float64), np.ascontiguousarray(n, np.float64)
+        if coverboxes.ON:
+            return coverboxes.over(zones, ee, nn, float(TUNNEL_KEEP_IN_M))
         for xy, hw in zones:
             fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw),
                                  float(TUNNEL_KEEP_IN_M))

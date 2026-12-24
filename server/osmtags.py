@@ -93,6 +93,9 @@ TEXTS = ("sidewalk", "lit", "smoothness", "osm_surface", "osm_oneway", "osm_high
 # text columns a published tag shard build may lack (built before them: osmtagshards.schema_ok takes it; cell_rows reads
 # them as NULL there): osm_bridge (#1605), until the next weekly build has it
 OPTIONAL_TEXT = ("osm_bridge",)
+# BNGE_LANE_ROWS=1 (a fork experiment): geometry_from_tile makes Python rows of the motorway / trunk ways with a lane count
+# alone, the only ones it keeps, not of every way of the cell a second time. Off: all of them.
+LANE_ROWS = os.environ.get("BNGE_LANE_ROWS", "0") == "1"
 GEOMETRY_MARGIN_M = 6.0    # m round a tagged highway's bbox a replaced way's line may reach (roadlanes.join's 6 m)
 UNBUILT = ("construction", "proposed")      # osm_highway's values: not drawn (roads.unbuilt)
 NAME_MATCH_M = 25.0     # m a segment's middle may lie outside the bbox of the same-named way it takes the tags of
@@ -464,10 +467,10 @@ def _tags_of(rows):
     return fast._ef.osm_tags(rows if type(rows) is list else list(rows), list(COLUMNS))
 
 
-def cell_rows(t, bounds):
+def cell_rows(t, bounds, only=None):
     """The rows (_rows tuples) of decoded table t (a Layercake row group's, or a tag shard tile's) whose bbox touches
     bounds (lon0, lat0, lon1, lat1): in float32, as the file's bbox and DuckDB's comparison with it (a way whose box
-    ends on the cell's edge)."""
+    ends on the cell's edge). only: a mask of t's rows, the others left out."""
     if t is None or not len(t["id"]):
         return []
     gone = [c for c in OPTIONAL_TEXT if c + "_ok" not in t]
@@ -480,7 +483,7 @@ def cell_rows(t, bounds):
     b = np.float32
     m = np.flatnonzero((t["bx0"].astype(b) <= b(lon1)) & (t["bx1"].astype(b) >= b(lon0))
                        & (t["by0"].astype(b) <= b(lat1)) & (t["by1"].astype(b) >= b(lat0)))
-    return _rows(t, m)
+    return _rows(t, m if only is None else m[only[m]])
 
 
 def tags_and_ways(rows, extra, inside, lines):
@@ -535,6 +538,10 @@ def from_tile(t, bounds):
 def geometry_from_tile(t, bounds, need=None):
     """OsmTags.highway_geometry's answer for bounds from a decoded tag shard tile: {way id: (k, 2) lon/lat}."""
     geom = t["geom"] if t is not None else {}
+    if LANE_ROWS and t is not None and len(t["id"]) and "lane_hw_ok" in t:
+        # (the rows _lane_rows keeps alone: the rest are left out before they become Python values)
+        return {int(w): geom[f] for f, w in _lane_rows(cell_rows(t, bounds, ~np.isnan(t["lanes"]) & t["lane_hw_ok"]), need)
+                if f in geom}
     return {int(w): geom[f] for f, w in _lane_rows(cell_rows(t, bounds), need) if f in geom}
 
 

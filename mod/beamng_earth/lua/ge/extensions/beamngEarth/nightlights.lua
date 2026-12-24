@@ -185,12 +185,18 @@ local function apply(night, step)
   M.nightStep = night and step or nil
 end
 
+-- Pure: the groups of a road tile's furniture that carry a lens: their row index -> name.
+function M.lensGroups(groups)
+  local byId = {}
+  for i, g in ipairs(type(groups) == 'table' and groups or {}) do
+    if g == 'lamplens' or g == 'high_mast_light' or g == 'fr_lantern_light' or LENS_PROFILE[g] then byId[i - 1] = g end
+  end
+  return byId
+end
+
 -- A road tile's furniture rows (roads.lua: { group index, x, y, z, yaw, ... } with its groups): its lenses.
 function M.onRows(key, items, groups)
-  local groupsById = {}
-  for i, g in ipairs(type(groups) == 'table' and groups or {}) do
-    if g == 'lamplens' or g == 'high_mast_light' or g == 'fr_lantern_light' or LENS_PROFILE[g] then groupsById[i - 1] = g end
-  end
+  local groupsById = M.lensGroups(groups)
   if type(items) ~= 'table' then lenses[key] = nil; return end
   local out = {}
   for _, r in ipairs(items) do

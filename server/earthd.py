@@ -170,6 +170,7 @@ import rockface as rockfacemod  # noqa: E402
 import snowcover as snowcovermod  # noqa: E402
 import geotiles as geotilesmod  # noqa: E402
 import riverlines as riverlinesmod  # noqa: E402
+import riverclear  # noqa: E402       (BNGE_RIVER_CLEAR)
 import groundahead as groundaheadmod  # noqa: E402
 import deckspans as deckspansmod  # noqa: E402
 import routeahead as routeaheadmod  # noqa: E402
@@ -177,6 +178,7 @@ import furniture as furnituremod  # noqa: E402
 import natural as naturalmod  # noqa: E402
 import development as developmentmod  # noqa: E402
 import townentry as townentrymod  # noqa: E402     (PR #597's town entry and exit signs)
+import tunnelspot  # noqa: E402       (BNGE_TUNNEL_SPOT)
 import heightmap  # noqa: E402
 import l0roads  # noqa: E402
 import staging  # noqa: E402
@@ -3535,12 +3537,13 @@ class Server:
         if pool is not None:
             job = functools.partial(blockworker.retry_live, job)
         pool = pool or self.road_pool
+        wear = Server.wear_arg(self, (gx, gy), local_skin=local_skin, delivery=True)
         fut = pool.submit(
             job, aid, anchor.lat, anchor.lon, anchor.zooms[0], gx, gy, gzoom, self.out_dir,
             self.vfs_dir, self.sidewalks, DETAIL_ROAD_LIFT if self.near_visual == "detail" else 0.0,
             self.buildings, lh, mph, self.anchor_q(anchor) if skin else None, self.gas_stations, buried, lamps,
             country, content, skin, exact, Server.pole_profile(self), designsmod.enabled(self.dej_on),
-            Server.towns_enabled(self), Server.wear_arg(self, (gx, gy), local_skin=local_skin, delivery=True),
+            Server.towns_enabled(self), wear,
             *((deck_follow,) if deck_follow else ()))
         t0, waited = time.perf_counter(), []
         try:
@@ -3579,6 +3582,8 @@ class Server:
             late = getattr(self, "late", None)
             if content and late is not None:    # (built again later if it was not kept: latework.py)
                 late.note(gx, gy)
+        if res is not None and res.get("skin_waits"):       # (the road state it was made with: roads.STATE_HOLD)
+            res["road_state"] = (wear.get("snow"), wear.get("display_snow"), False)
         if res is not None:
             short = (res.get("exact_short") or (res.get("content") and (res["content"][2] or {}).get("complete") is False) or
                      (res.get("skin") and res["skin"][1].get("complete") is False))
@@ -5446,6 +5451,11 @@ class Server:
                                                                 float(la.max()), float(lo.max()))]
             if not any(c is not None and any(s is not None for s in roadsmod.tunnel_specs(c)) for c in cells):
                 return None
+            near = {}
+            if tunnelspot.ON:           # (the tunnels whose line comes near the spot alone are solved: tunnelspot.py)
+                near = {"features": tunnelspot.features(cells, anchor.frame, e, n)}
+                if not near["features"]:
+                    return None
             g = self.grader_for(anchor)
 
             def elev(la, lo):
@@ -5453,7 +5463,7 @@ class Server:
                 return g.apply(la, lo, z, gradingmod.ROAD_LIFT) if g is not None else z
             self.tunnels_of(anchor, elev, g)
             box = (e - r, n - r, e + r, n + r)
-            return roadsmod.tunnel_floor_at(anchor.tunnels.parts(cells, box), e, n)
+            return roadsmod.tunnel_floor_at(anchor.tunnels.parts(cells, box, **near), e, n)
         except Exception:
             log.exception("tunnel floor at anchor %s", anchor.id)
             return None
@@ -13559,6 +13569,14 @@ class Connection:
                         memo = getattr(self, "_river_clear", None)   # (anchor, cells) -> clearance: built once
                         if memo is not None and memo[0] == (aid, keys):
                             return memo[1]
+                        if riverclear.ON:       # (each cell's segments kept for the anchor)
+                            kept = getattr(self, "_river_cells", None)
+                            if kept is None or kept.aid != aid:
+                                kept = self._river_cells = riverclear.Cells(aid)
+                            rc = kept.clearance(frame, keys,
+                                                lambda key: md.cell(key, layers=("roads",)).layers.get("roads"))
+                            self._river_clear = ((aid, keys), rc)
+                            return rc
                         feats = [md.cell(key, layers=("roads",)).layers.get("roads") for key in keys]
                         rc = riverlinesmod.RoadClearance.from_features(frame, feats)
                         self._river_clear = ((aid, keys), rc)

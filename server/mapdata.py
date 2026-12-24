@@ -330,6 +330,11 @@ MIRROR_SMALL = 65536    # bytes: an array this small is read into memory (no map
 # handles) and address space, so the layers held this way have a bound of their own: MAPPED_LAYERS and MAPPED_MB.
 MAPPED_FREE = os.environ.get("BNGE_MAP_MAPPED_FREE", "0") == "1"
 MAPPED_LAYERS, MAPPED_MB = 64, 256
+# BNGE_SHARED_LAYERS=1 (a fork experiment): the finished roads layers (roadlayercache) are kept uncompressed and read back
+# as views of the file's read-only mapping, one copy for every process instead of one each; their pages count 0 as above.
+# More of them fit then: a cell's roads are ~0.7 MB of mapped arrays, and a 3 x 3 build reads ~97.
+SHARED_LAYERS = os.environ.get("BNGE_SHARED_LAYERS", "0") == "1"
+SHARED_LAYERS_N = 192
 
 # BNGE_ROADS_SPLIT_KEPT=1 (a fork experiment): a roads layer whose lane sections were split out (any cell with a merged
 # highway: lanesections.split) is kept on disk too (roadlayercache). The split's new layer leaves _osm_built behind
@@ -338,6 +343,14 @@ MAPPED_LAYERS, MAPPED_MB = 64, 256
 # now (_lane_sections' ctx: OSM and lane tags of the same builds, no stand-in, their stamps checked at each read). The
 # store is told the build the join gave; the layer is as before, without the mark, made or restored.
 SPLIT_KEPT = os.environ.get("BNGE_ROADS_SPLIT_KEPT", "0") == "1"
+# BNGE_ROADS_ONCE=1 (a fork experiment): a roads layer that is not kept on disk yet is made by one process while the
+# others that want it wait for its file (up to ROADS_ONCE_S, then make it themselves; a less urgent maker is not waited
+# for: xproc.once). Off: every process that wants it meanwhile makes it.
+ROADS_ONCE = os.environ.get("BNGE_ROADS_ONCE", "0") == "1"
+ROADS_ONCE_S = 3.0
+# BNGE_LANE_JOINTS=1 (a fork experiment): the joints a cell's lane split asks its neighbours for, shared by the run's
+# processes (lanejoints.py). Off: every process reads and joins the neighbours for them.
+LANE_JOINTS = os.environ.get("BNGE_LANE_JOINTS", "0") == "1"
 MEM_MB = 256        # (192 before 2026-11-10: with places slimmed, a Manhattan 3x3 build still reads ~97 roads layers,
                     # ~341 MB: 256 cut cold road tiles' instructions 3.7 / 2.5 / 1.7 % at Manhattan / Munich / Fells Point
                     # for +45-57 MB peak RSS; budget.py's small machines of 14 GB or more keep SMALL_MAPDATA_MB, the smaller ones SMALL_LOW_MAPDATA_MB / TINY / LEAN)
@@ -466,21 +479,41 @@ _FILE_MAPS = weakref.WeakSet()      # the live read-only mappings of mirror file
 def _mapped_nbytes(arrays, f):
     """Bytes of a file's arrays that its decoded layer f still holds as they are, views of the file's mapping
     (_FILE_MAPS). An array f took a copy of, or one in memory, is not counted here."""
+    held, n = {id(v) for v in _held_arrays(f)}, 0
+    for v in arrays.values():
+        if id(v) in held and isinstance(v, np.ndarray) and _of_file(v):
+            n += v.nbytes
+    return n
+
+
+def _held_arrays(f):
+    """The arrays (or None) of a decoded layer f: its fields, attributes and rule columns."""
     held = [f.data] if isinstance(f, maprasters.Raster) else [getattr(f, a.name) for a in fields(f)]
     for d in (getattr(f, "attrs", None) or {}, getattr(f, "rules", None) or {}):
         for v in d.values():
             held.extend((v.feature, v.value, v.start, v.end) if isinstance(v, mapgeom.RuleTable) else (v,))
-    held, n = {id(v) for v in held}, 0
-    for v in arrays.values():
-        if id(v) not in held or not isinstance(v, np.ndarray):
-            continue
-        root = v
-        while isinstance(root, np.ndarray):
-            root = root.base
-        root = root.obj if isinstance(root, memoryview) else root
-        if type(root).__name__ == "mmap" and root in _FILE_MAPS:
-            n += v.nbytes
-    return n
+    return held
+
+
+def _of_file(v):
+    """Is array v a view of a mirror file's read-only mapping (_FILE_MAPS)?"""
+    root = v
+    while isinstance(root, np.ndarray):
+        root = root.base
+    root = root.obj if isinstance(root, memoryview) else root
+    return type(root).__name__ == "mmap" and root in _FILE_MAPS
+
+
+def _shared_nbytes(f):
+    """(what a restored roads layer f counts for: its arrays that are its own, as _nbytes counts a file's; the bytes of
+    those that are views of its mapped file) (SHARED_LAYERS)."""
+    own = mapped = 0
+    for v in {id(v): v for v in _held_arrays(f) if isinstance(v, np.ndarray)}.values():
+        if _of_file(v):
+            mapped += v.nbytes
+        else:
+            own += v.nbytes
+    return int(own * 1.5) + 1024, mapped
 
 
 @dataclass
@@ -945,6 +978,62 @@ class MapData:
         import roadlayercache
         return roadlayercache.load(self._dec_dir(key, layer), dec, lambda c: self._dec_stamp(layer, c))
 
+    def _dec_claim(self, key, layer, dec, kind):
+        """(the layer another process left meanwhile or None, the lock this one holds to make it or None): ROADS_ONCE.
+        No deadlock: a making reads its neighbours' files only (layer_arrays), never another cell's made layer."""
+        lock = self.path(key, layer) + ".dec.lock"
+        f, mine = xproc.once(lock, lambda: self._dec_load(key, layer, dec), ROADS_ONCE_S, kind=kind)
+        return f, lock if mine else None
+
+    def _dec_release(self, key, layer, dec, lock):
+        """Give a making's lock back once its layer's file is written (roadlayercache's writer thread), or now."""
+        import roadlayercache
+        xproc.hand_over(lock)
+        roadlayercache.after(self._dec_dir(key, layer), dec, lambda: xproc.release(lock))
+
+    def _joints_key(self, owner, layer, built, osm):
+        """lanejoints' key of cell owner's roads now (built, osm: the lane and OSM road tags' builds), or None."""
+        import lanejoints
+        import lanesections
+        import railtags
+        stamp = self._dec_stamp(layer, str(owner))
+        if stamp is None or joinwit.ON:
+            return None
+        try:
+            return lanejoints.key(revisit.code_key(), stamp, built, osm, [layer, lanesections.ON, railtags.LANES_ON])
+        except (TypeError, ValueError):
+            return None
+
+    def _joints_get(self, owner, layer, built, osm):
+        """Cell owner's joints as another reader of this run left them (lanejoints.py), or None."""
+        import lanejoints
+        want = self._joints_key(owner, layer, built, osm)
+        got = lanejoints.get(lanejoints.path(lanejoints.folder(self.cache_dir), owner), want) if want else None
+        if got is None:
+            return None
+        out = _LaneJoints()
+        out.__dict__["_lane_section_joints"] = got
+        return out
+
+    def _joints_put(self, owner, layer, f, built, osm, want):
+        """Leave the joints of cell owner's whole roads f (its tags joined, nothing split yet) for the others; want: the
+        key asked before its file was read (the file unchanged since, or nothing is left). Nothing is kept on f."""
+        import lanejoints
+        import lanesections
+        if want is None or want != self._joints_key(owner, layer, built, osm):
+            return
+        if built is not None and (len(f) and f.__dict__.get("_lanes_built") != built
+                                  or not self._tags_read("lane_tags", _key(owner))):
+            return                  # (its lane tags not read: as _dec_store asks of a neighbour)
+        had = "_lane_section_joints" in f.__dict__
+        try:
+            joints = lanesections._joint_specs(f)
+        except Exception:           # (raised again where the split asks)
+            return
+        if not had:
+            f.__dict__.pop("_lane_section_joints", None)
+        lanejoints.put(lanejoints.path(lanejoints.folder(self.cache_dir), owner), want, joints)
+
     # --- what a product made from decoded roads layers (roadsurf3's lane graphs) keys and checks its reads by ----------
     def roads_product_dir(self, key, name):
         """The folder of a product of cell key's roads layer (beside its mirror, pruned with it: prune_mirror), or None
@@ -1045,7 +1134,8 @@ class MapData:
                 return
             if vers.get("lane_tags") is not None:       # (the neighbour's lanes joined too: its mouths' sections)
                 z, x, y = (int(v) for v in cell.split("/"))
-                if not self._tags_read("lane_tags", mapcells.CellKey(z, x, y)):
+                if ((cell, layer, vers["lane_tags"], vers.get("osm_tags")) not in self.__dict__.get("_joints_had", ())
+                        and not self._tags_read("lane_tags", mapcells.CellKey(z, x, y))):
                     layerstats.unkept("neighbour tags")
                     return
             stamps.append((cell, stamp))
@@ -1085,8 +1175,17 @@ class MapData:
                     other = kept.get(ck)
                     if other is not None:
                         kept.move_to_end(ck)
+                if other is None and LANE_JOINTS:       # (another reader's of this run: lanejoints.py)
+                    other = self._joints_get(owner, layer, built, osm)
+                    if other is not None:
+                        with self._lock:
+                            self.__dict__.setdefault("_joints_had", set()).add(ck)
+                            kept[ck] = other
+                            while len(kept) > LANE_CONTEXT_CELLS:
+                                kept.popitem(last=False)
                 if other is None:
                     ok = False
+                    jk = self._joints_key(owner, layer, built, osm) if LANE_JOINTS else None
                     wc = joinwit.begin(owner, full=False) if joinwit.ON else None   # (its own: never the decode's)
                     try:
                         # (tq523: the memo's own scope round the neighbour's reads and joins (revisit.scope(local=True),
@@ -1116,6 +1215,8 @@ class MapData:
                             joinwit.end(wc, ok and rd.inputs_complete and _lane_context_whole(other))
                             wc = None
                         if ok and rd.inputs_complete and _lane_context_whole(other):
+                            if LANE_JOINTS:
+                                self._joints_put(owner, layer, other, built, osm, jk)
                             keep = _lane_joints(other) if maprelease.RELEASE else other
                             with self._lock:
                                 kept[ck] = keep
@@ -2166,11 +2267,17 @@ class MapData:
         rd = revisit.begin()
         rd.local = True
         ms = layerstats.begin(key, layer)       # (BNGE_MAP_STATS: its steps timed; None: off)
+        claim = jk = None   # (ROADS_ONCE: the lock its making holds; LANE_JOINTS: its joints' key)
         wc = None           # (the builder's witness context of a roads decode, joinwit: closed below or on a raise)
         try:
             t0 = time.perf_counter()
             read_faults, read_lidar = revisit.thread_faults(), revisit.thread_lidar_faults()
             st0 = self.layer_stamp(key, layer) if layer in STAMPED_LAYERS else None
+            if LANE_JOINTS and layer == "roads":
+                lt = getattr(self, "lane_tags", None)
+                jb = lt.version() if lt is not None else None
+                jo = self.osm_tags_build()
+                jk = self._joints_key(_key(key), layer, jb, jo)
             arrays, hit = self.layer_arrays(key, layer, kind)
             t1 = time.perf_counter()
             if ms is not None:
@@ -2189,6 +2296,8 @@ class MapData:
                 if ms is not None:
                     ms.mark("key")
                 f = self._dec_load(key, layer, dec) if dec is not None else None
+                if f is None and dec is not None and ROADS_ONCE:
+                    f, claim = self._dec_claim(key, layer, dec, kind)
                 made = f is None
                 if ms is not None:
                     ms.restored = not made
@@ -2225,6 +2334,9 @@ class MapData:
                     if ms is not None:
                         ms.mark("lanes")
                 if made and layer == "roads":
+                    if (jk is not None and osm_ok and not fallback and revisit.thread_faults() == read_faults
+                            and revisit.thread_lidar_faults() == read_lidar and rd.until is None):
+                        self._joints_put(_key(key), layer, f, jb, jo, jk)
                     f = levelways.promote(f, frame)         # (a street mapped as a footway over a level crossing: a road)
                     # (a merged highway's own lane sections as their own pieces, before the bends are rounded:
                     # lanesections.py, from PR #880)
@@ -2311,7 +2423,12 @@ class MapData:
             nb = _nbytes(arrays)
             if layer == "roads" and f is not None:     # (the joined tags' columns: not in the file since roads 10)
                 nb += sum(getattr(v, "nbytes", 0) for c, v in f.attrs.items() if f"attr.{c}" not in arrays)
-            if MAPPED_FREE and f is not None:
+            if SHARED_LAYERS and layer == "roads" and f is not None:
+                own, mapped = _shared_nbytes(f)
+                if mapped:                              # (one read back mapped; one just made is this process's own)
+                    nb = own
+                    f.__dict__["_bnge_mapped"] = mapped
+            elif MAPPED_FREE and f is not None:
                 mapped = _mapped_nbytes(arrays, f)
                 if mapped:
                     nb -= int(mapped * 1.5)
@@ -2328,6 +2445,8 @@ class MapData:
                 ms.nbytes = nb
             return entry, hit, t1 - t0
         finally:
+            if claim is not None:
+                self._dec_release(key, layer, dec, claim)
             if wc is not None:
                 joinwit.end(wc, False)      # (a raise between: a line not good; the error goes on)
             revisit.end(rd)
@@ -2589,7 +2708,7 @@ class MapData:
                 self._mem_bytes -= old[2]
             self._mem[k] = entry
             self._mem_bytes += entry[2]
-            if MAPPED_FREE:
+            if MAPPED_FREE or SHARED_LAYERS:
                 maps = self.__dict__.setdefault("_mem_mapped", {})
                 maps.pop(k, None)
                 if "_bnge_mapped" in new:
@@ -2615,10 +2734,10 @@ class MapData:
         if maps:                        # (MAPPED_FREE: the layers that count 0, by number and address space)
             for k in [k for k in maps if k not in self._mem]:
                 del maps[k]
-            size = sum(maps.values())
-            if len(maps) > MAPPED_LAYERS or size > MAPPED_MB * 1e6:
+            size, most = sum(maps.values()), SHARED_LAYERS_N if SHARED_LAYERS else MAPPED_LAYERS
+            if len(maps) > most or size > MAPPED_MB * 1e6:
                 for k in [k for k in self._mem if k in maps][:-1]:      # (least recently used first, never the last)
-                    if len(maps) <= MAPPED_LAYERS and size <= MAPPED_MB * 1e6:
+                    if len(maps) <= most and size <= MAPPED_MB * 1e6:
                         break
                     f, _, n = self._mem.pop(k)
                     self._mem_bytes -= n
@@ -2815,9 +2934,9 @@ def _pack(dst, arrays):
     return header, off
 
 
-def _unpack(path, header):
+def _unpack(path, header, small=None):
     """{name: array} of a PACK_FILE (its header): views of one read-only mapping, the small ones (MIRROR_SMALL)
-    copied into memory as a plain load gave them (writable). Opened with FILE_SHARE_DELETE so held mappings do not
+    copied into memory as a plain load gave them (writable). small: another size than MIRROR_SMALL for that. Opened with FILE_SHARE_DELETE so held mappings do not
     block unlink where the OS permits."""
     import mmap
     fd = revisitpack._open_read(path)
@@ -2826,7 +2945,7 @@ def _unpack(path, header):
         mm = mmap.mmap(fd, 0, access=mmap.ACCESS_READ) if size else None
     finally:
         os.close(fd)
-    out, kept = {}, False
+    out, kept, small = {}, False, MIRROR_SMALL if small is None else small
     # (on an error below, no mm.close(): a kept view in out still exports the buffer and close() would raise
     # BufferError instead of the error; the mapping is freed when the last view goes)
     for n, descr, shape, off in header:
@@ -2839,14 +2958,14 @@ def _unpack(path, header):
             a = np.empty(shape, dt)
         else:
             a = np.frombuffer(mm, dt, count, off).reshape(shape)
-            if nbytes <= MIRROR_SMALL:
+            if nbytes <= small:
                 a = a.copy()
             else:
                 kept = True
         out[n] = a
     if mm is not None and not kept:
         mm.close()
-    elif mm is not None and MAPPED_FREE:
+    elif mm is not None and (MAPPED_FREE or SHARED_LAYERS):
         _FILE_MAPS.add(mm)
     return out
 
@@ -2858,6 +2977,7 @@ def _unpack(path, header):
 # counts again (tq1660 design: the sweep of markerless folders #1660 proposed was dropped, its junction and republish
 # races found twice by Codex; folders older versions orphaned are left to "Clear cache").
 _ROAD_BLOB = "roads.zst"        # (roadlayercache.BLOB: mapdata imports roadlayercache only where it calls it)
+_ROAD_RAW = "roads.bin"         # (roadlayercache.RAW: the same arrays uncompressed, BNGE_SHARED_LAYERS)
 _MARK = "ok"
 _EXHAUSTED = (errno.EMFILE, errno.ENFILE, errno.ENOMEM)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -2889,7 +3009,7 @@ def _warn_once(key, msg, *args):
 # rules for "ours" leaked twice). What the writers make, and so all the grammar accepts (rel under the root):
 #   v<VERSION>/<source>/<release>/<layer>[.<N>]/<z>/<x>/<y>[.dec|.lanes]   ENTRY (MapData.path, _dec_dir,
 #       roads_product_dir; .dec / .lanes only under roads): its MEMBERs: ok, pack.bin (MIRROR; legacy 086fc28ff:
-#       <array>.npy), ok, roads.zst (DEC: roadlayercache), ok (LANES: roadsurf3)
+#       <array>.npy), ok, roads.zst or roads.bin (DEC: roadlayercache), ok (LANES: roadsurf3)
 #   ... /<y>[p].<pid>.<thread>.<n>.old   ASIDE (_MirrorTmp.publish: the entry moved aside whole)
 #   ... /<y>[p].<pid>.<thread>.<n>.tmp, /<y>[p].<pid>.<thread>.tmp (the base writer's)   TMP (a writer's own)
 #   .grew   SIGNAL (_signal)
@@ -2949,7 +3069,7 @@ _RX_LEAF = re.compile(r"(0|[1-9]\d{0,9})(\.dec|\.lanes)?(?:(\.[1-9]\d{0,9}\.\d{1
                       r"|(\.[1-9]\d{0,9}\.\d{1,20}(?:\.\d{1,20})?\.tmp))?")
 _RX_NPY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}\.npy")       # (the legacy writer's one file per array)
 _KIND_OF = {None: "MIRROR", ".dec": "DEC", ".lanes": "LANES"}
-WRITE_NAMES = {"MIRROR": frozenset([_MARK, "pack.bin"]), "DEC": frozenset([_MARK, _ROAD_BLOB]),
+WRITE_NAMES = {"MIRROR": frozenset([_MARK, "pack.bin"]), "DEC": frozenset([_MARK, _ROAD_BLOB, _ROAD_RAW]),
                "LANES": frozenset([_MARK])}
 _TMP_STALE_S = 24 * 3600.0      # a writer's tmp untouched this long is a killed writer's (review C3): swept
 
@@ -3016,12 +3136,12 @@ def payload(kind, members, head):
     MIRROR (review C1): pack.bin whatever the marker says (a writer-only name at a writer-only place: a damaged or
     empty 'ok' must not strand it), and the .npy the marker lists when it marks no pack (legacy, 086fc28ff; read by
     lines: '\\r\\n' too): legacy is what the MARKER says, never the listing (Codex r5 P2a), and a listed name is only
-    ever looked up, never joined into a path. DEC: roads.zst. LANES: nothing but its 'ok'."""
+    ever looked up, never joined into a path. DEC: roads.zst, roads.bin. LANES: nothing but its 'ok'."""
     ok = members.get(_MARK)
     if ok is None:
         return None, frozenset()
     if kind == "DEC":
-        return ok, frozenset(members[n] for n in (_ROAD_BLOB,) if n in members)
+        return ok, frozenset(members[n] for n in (_ROAD_BLOB, _ROAD_RAW) if n in members)
     if kind != "MIRROR":
         return ok, frozenset()
     if head is None:
@@ -3623,8 +3743,8 @@ def _walk_mirror(root, stop=None):
         if ok is None:
             return
         n = ok.st_size
-        if g.kind == "DEC" and _ROAD_BLOB in members:
-            n += members[_ROAD_BLOB].st_size
+        if g.kind == "DEC":
+            n += sum(members[c].st_size for c in (_ROAD_BLOB, _ROAD_RAW) if c in members)
         elif g.kind == "MIRROR":
             if PACK_FILE in members:
                 n += members[PACK_FILE].st_size

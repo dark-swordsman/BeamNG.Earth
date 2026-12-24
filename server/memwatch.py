@@ -132,10 +132,53 @@ def process_mb(pid):
         except Exception:
             r = None
         return r[1] if r else None
-    got = perfstats._pss_parts(pid)
+    got = _pss_followed(pid) if LIGHT else perfstats._pss_parts(pid)
     if got is None:
         return None
     return budget.counted_mb(got[0], got[1])
+
+
+# (fork experiment) BNGE_MEMWATCH_LIGHT=1: a process's PSS read from the kernel every LIGHT_FULL_S and followed by its
+# private pages' count between. /proc/<pid>/smaps_rollup walks every page the process has, with its memory map held
+# (its own page faults wait): 38 ms a second of the server's main process on a cold drive's 5-7 GB of processes. The
+# private (anonymous) pages and the swapped ones are what grow; /proc/<pid>/status counts them for nothing. Read whole
+# at once when a process is new, grew or shrank by LIGHT_ANON_MB, or its shared pages moved by LIGHT_SHARED_MB
+LIGHT = os.environ.get("BNGE_MEMWATCH_LIGHT", "") == "1"
+LIGHT_FULL_S = 30.0
+LIGHT_ANON_MB = 256.0
+LIGHT_SHARED_MB = 64.0
+_followed = {}              # pid -> (when, (Pss, SwapPss) MB, _status_mb then)
+
+
+def _status_mb(pid):
+    """(private resident, shared resident, swapped) MB of a Linux process by the kernel's own counts, or None."""
+    got = {}
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            for line in f:
+                if line.startswith(("RssAnon:", "RssFile:", "RssShmem:", "VmSwap:")):
+                    k, v = line.split()[:2]
+                    got[k] = int(v) / 1024.0
+        return got["RssAnon:"], got["RssFile:"] + got["RssShmem:"], got["VmSwap:"]
+    except (OSError, ValueError, IndexError, KeyError):
+        return None
+
+
+def _pss_followed(pid):
+    """perfstats._pss_parts(pid), or its last answer moved by what the process's own pages did since (LIGHT)."""
+    import perfstats
+    now, st = time.monotonic(), _status_mb(pid)
+    was = _followed.get(pid)
+    if was is not None and st is not None and now - was[0] < LIGHT_FULL_S:
+        (pss, swp), (anon0, shared0, swap0) = was[1], was[2]
+        if abs(st[0] - anon0) < LIGHT_ANON_MB and abs(st[1] - shared0) < LIGHT_SHARED_MB:
+            return max(0.0, pss + st[0] - anon0), max(0.0, swp + st[2] - swap0)
+    got = perfstats._pss_parts(pid)
+    if got is None or st is None:
+        _followed.pop(pid, None)
+    else:
+        _followed[pid] = (now, got, st)
+    return got
 
 
 def measure():
@@ -145,6 +188,8 @@ def measure():
         pids += [p.pid for p in multiprocessing.active_children() if p.pid]
     except Exception:
         pass
+    for pid in [p for p in _followed if p not in pids]:     # (LIGHT: the processes gone)
+        del _followed[pid]
     mbs = {}
     for pid in pids:
         mb = process_mb(pid)
