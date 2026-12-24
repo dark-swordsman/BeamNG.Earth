@@ -2845,9 +2845,9 @@ def _pack(dst, arrays):
     return header, off
 
 
-def _unpack(path, header):
+def _unpack(path, header, small=None):
     """{name: array} of a PACK_FILE (its header): views of one read-only mapping, the small ones (MIRROR_SMALL)
-    copied into memory as a plain load gave them (writable). Opened with FILE_SHARE_DELETE so held mappings do not
+    copied into memory as a plain load gave them (writable). small: another size than MIRROR_SMALL for that. Opened with FILE_SHARE_DELETE so held mappings do not
     block unlink where the OS permits."""
     import mmap
     fd = revisitpack._open_read(path)
@@ -2856,7 +2856,7 @@ def _unpack(path, header):
         mm = mmap.mmap(fd, 0, access=mmap.ACCESS_READ) if size else None
     finally:
         os.close(fd)
-    out, kept = {}, False
+    out, kept, small = {}, False, MIRROR_SMALL if small is None else small
     # (on an error below, no mm.close(): a kept view in out still exports the buffer and close() would raise
     # BufferError instead of the error; the mapping is freed when the last view goes)
     for n, descr, shape, off in header:
@@ -2869,7 +2869,7 @@ def _unpack(path, header):
             a = np.empty(shape, dt)
         else:
             a = np.frombuffer(mm, dt, count, off).reshape(shape)
-            if nbytes <= MIRROR_SMALL:
+            if nbytes <= small:
                 a = a.copy()
             else:
                 kept = True

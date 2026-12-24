@@ -19,8 +19,8 @@ and it holds nothing this file cannot give back exactly (an unknown value type, 
 does not know: not kept, made again as before). A read gives arrays of its own (copies, writable: as a decode's).
 
 BNGE_SHARED_LAYERS=1 (a fork experiment, mapdata.SHARED_LAYERS): the arrays uncompressed in RAW instead (mapdata._pack),
-and a read gives the ones over mapdata.MIRROR_SMALL as read-only views of its mapping, one copy for every process that
-reads the cell. Their crc32 is in the marker, checked at a process's first read of a file. Its layers have a key of their
+and a read gives them as read-only views of its mapping, one copy for every process that reads the cell (a file of at
+most mapdata.MIRROR_SMALL: copies). Their crc32 is in the marker, checked at a process's first read of a file. Its layers have a key of their
 own, so each way only reads what it wrote."""
 import io
 import json
@@ -251,7 +251,9 @@ def _mapped(path, head):
     """{name: array} of a RAW file, views of its mapping (mapdata._unpack), or None when it is not the one its marker was
     written with."""
     import mapdata
-    arrays = mapdata._unpack(path, head["arrays"])
+    # (one mapping whatever is a view of it: every array of a file worth one, else none)
+    small = head["size"] if head["size"] <= mapdata.MIRROR_SMALL else 0
+    arrays = mapdata._unpack(path, head["arrays"], small)
     st = os.stat(path)
     now = (st.st_ino, st.st_mtime_ns, head["crc"])
     if st.st_size != head["size"]:

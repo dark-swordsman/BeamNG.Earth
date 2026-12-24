@@ -92,10 +92,11 @@ class SharedLayers(unittest.TestCase):
             self.assertTrue(mapdata._of_file(v))
             with self.assertRaises(ValueError):
                 v[0] = v[1]
-        self.assertTrue(f.own.flags.writeable, "a small one is its own")
+        self.assertFalse(f.own.flags.writeable, "the small ones too")
+        self.assertTrue(self.back(small_layer(), self.d.replace("5.dec", "6.dec")).own.flags.writeable, "a small file is copied")
         own, mapped = mapdata._shared_nbytes(f)
         self.assertGreater(mapped, 1_000_000)
-        self.assertLess(own, 300_000)               # (the tags' column, the small arrays)
+        self.assertLess(own, 120_000)               # (the tags' column)
         self.assertLess(maprelease.held_bytes(f), 400_000)
 
     def test_another_process(self):
