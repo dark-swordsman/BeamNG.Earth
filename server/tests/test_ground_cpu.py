@@ -178,5 +178,45 @@ class ShortWindowTest(unittest.TestCase):
         self.assertEqual(self.made, 4)
 
 
+class ZonesNearTest(unittest.TestCase):
+    """BNGE_ZONES_NEAR: the mask of every point against every zone, and of each zone's near points alone, are one."""
+
+    def both(self, e, n, zones, keep_in):
+        import fast
+        import grading
+        e, n = np.asarray(e, np.float64), np.asarray(n, np.float64)
+        old, new = np.zeros(len(e), bool), np.zeros(len(e), bool)
+        for xy, hw in zones:
+            fast._ef.over_tunnel(old, e, n, np.ascontiguousarray(xy[:, :2], np.float64), float(hw), keep_in)
+        grading._mark_zones(new, e, n, zones, keep_in)
+        np.testing.assert_array_equal(old, new)
+        return int(old.sum())
+
+    def test_same_mask(self):
+        rng = np.random.default_rng(11)
+        hits = 0
+        for k in range(60):
+            zones = [(np.cumsum(np.r_[rng.uniform(-900, 900, (1, 3)), rng.normal(0, 30, (rng.integers(1, 40), 3))], 0),
+                      rng.choice([3.0, 6.25, 8.6])) for _ in range(rng.integers(1, 12))]
+            g = np.arange(-600.0, 600.0, 12.0)
+            e, n = (v.ravel() for v in np.meshgrid(g, g))
+            hits += self.both(e, n, zones, (0.0, 3.0)[k % 2])
+        self.assertGreater(hits, 1000)
+
+    def test_edges_ties_and_no_numbers(self):
+        line = np.array([[0.0, 0.0, 1.0], [100.0, 0.0, 1.0], [100.0, 50.0, 1.0]])
+        hw = 5.0
+        e = np.r_[-5.0, 0.0, 50.0, 50.0, 50.0, 95.0, 105.0, np.nextafter(105.0, 200), 100.0, np.nan, 50.0, np.inf, 50.0]
+        n = np.r_[0.0, 0.0, 5.0, np.nextafter(5.0, 9), -5.0, 25.0, 25.0, 25.0, 50.0, 0.0, np.nan, 0.0, -np.inf]
+        for keep in (0.0, 3.0):
+            self.assertGreater(self.both(e, n, [(line, hw), (line[::-1], hw), (line[:1], hw)], keep), 3)
+            self.both(e + 1000.0, n, [(line, hw)], keep)            # (none near)
+        self.both(np.zeros(0), np.zeros(0), [(line, hw)], 0.0)
+        self.both([np.nan], [1.0], [(line, hw)], 0.0)
+        bad = line.copy()
+        bad[1, 0] = np.nan
+        self.both(e, n, [(bad, hw)], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

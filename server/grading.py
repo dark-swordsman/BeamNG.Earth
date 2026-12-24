@@ -8350,6 +8350,9 @@ class _Planner:
         fast.require(0, "over_tunnel")
         mask = np.zeros(len(e), bool)
         ee, nn = np.ascontiguousarray(e, np.float64), np.ascontiguousarray(n, np.float64)
+        if ZONES_NEAR:
+            _mark_zones(mask, ee, nn, zones, 0.0)
+            return mask if mask.any() else None
         for xy, hw in zones:
             fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw), 0.0)
         return mask if mask.any() else None
@@ -8365,10 +8368,48 @@ class _Planner:
         fast.require(0, "over_tunnel")      # (Rust: per segment near the points, without the GIL)
         mask = np.zeros(len(e), bool)
         ee, nn = np.ascontiguousarray(e, np.float64), np.ascontiguousarray(n, np.float64)
+        if ZONES_NEAR:
+            _mark_zones(mask, ee, nn, zones, float(TUNNEL_KEEP_IN_M))
+            return mask if mask.any() else None
         for xy, hw in zones:
             fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw),
                                  float(TUNNEL_KEEP_IN_M))
         return mask if mask.any() else None
+
+
+# (fork experiment BNGE_ZONES_NEAR: _on_kept and _over_tunnels hand over_tunnel only the points in each zone's own box.
+# The kernel sorts the points it is given by east for every zone, near or not: a far tile's or block's thousands of
+# points sorted again for each of downtown Chicago's ~55 covered tunnels, a fifth of a far tile at levels 0 and 1.
+# A point outside a line's box (+ its half width) is in none of its segments' boxes, which the kernel tests first.)
+ZONES_NEAR = bool(os.environ.get("BNGE_ZONES_NEAR"))
+
+
+def _mark_zones(mask, e, n, zones, keep_in):
+    """mask set where a point (e, n) lies in one of zones [(xy, half width)] (fast._ef.over_tunnel of each)."""
+    import fast
+    fin = np.isfinite(e) & np.isfinite(n)
+    if not fin.any():
+        return
+    x0, x1, y0, y1 = e[fin].min(), e[fin].max(), n[fin].min(), n[fin].max()
+    for xy, hw in zones:
+        xy, hw = np.ascontiguousarray(xy[:, :2], np.float64), float(hw)
+        if len(xy) < 2:
+            continue
+        lo, hi = xy.min(0), xy.max(0)
+        if np.isfinite(lo).all() and np.isfinite(hi).all():
+            # (the kernel's own box sums per segment, a0.min(b0) - hw and so on, of the line's extremes: never tighter)
+            w, s, r, t = lo[0] - hw, lo[1] - hw, hi[0] + hw, hi[1] + hw
+            if w > x1 or r < x0 or s > y1 or t < y0:
+                continue
+            at = np.flatnonzero((e >= w) & (e <= r) & (n >= s) & (n <= t) & ~mask)
+            if not len(at):
+                continue
+            if len(at) < len(e):
+                part = np.zeros(len(at), bool)
+                fast._ef.over_tunnel(part, e[at], n[at], xy, hw, keep_in)
+                mask[at[part]] = True
+                continue
+        fast._ef.over_tunnel(mask, e, n, xy, hw, keep_in)
 
 
 def mapped_plan(p, fn):
