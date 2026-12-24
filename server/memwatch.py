@@ -45,6 +45,8 @@ LOG_EVERY_S = float(os.environ.get("BNGE_MEMWATCH_LOG_S", "") or 300.0)   # a su
 # its warm caches (map data cells read again: +17-47 % a road tile, 2026-11-04), so the small ones keep theirs
 SHED_SHARE = 1.25
 ON = os.environ.get("BNGE_MEMWATCH", "on").lower() not in ("off", "0", "false", "no")
+# (fork experiment) The late pool's processes may be replaced as the others' are; without it they are only counted and shed
+WATCH_LATE = os.environ.get("BNGE_WATCH_LATE", "") == "1"
 # The watchdog never holds the server below this (MB), whatever the setting, Auto or the system's own shortage
 # (ram_effective_mb's floor): the lean layout's server process alone holds ~1-1.8 GB and a fresh road process ~0.5 GB, so
 # below it every check found the server over its limit and the caches went every minute for nothing (an 8 GB PC's Auto is
