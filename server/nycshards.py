@@ -31,11 +31,13 @@ import shutil
 import threading
 import time
 
+import pagesdata
+
 log = logging.getLogger("earthd.nycshards")
 
 BOX = (40.47, -74.28, 40.94, -73.68)    # south, west, north, east: the five boroughs (both datasets' coverage)
 NEAR_DEG = 0.01                         # a tile this close to BOX is keyed on the datasets (records reach past a tile)
-MANIFEST_TTL_S = 86400                  # a pinned manifest older than this is fetched again (for the next process)
+MANIFEST_TTL_S = pagesdata.MANIFEST_TTL_S   # a pinned manifest older than this is fetched again (for the next process)
 MANIFEST_RETRY_S = 3600                 # a manifest fetch that failed (or a 404): asked again after this long
 FIRST_WAIT_S = 10.0                     # s the first ask waits for a manifest when none is pinned (then none)
 SHARD_RETRY_S = 600                     # a shard that could not be had (or did not match): asked again after this long

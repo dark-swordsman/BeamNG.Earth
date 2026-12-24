@@ -48,6 +48,23 @@ log = logging.getLogger("earthd.pagesdata")
 PAGES = os.environ.get("BNE_DATA_PAGES", "https://tecnagamer.github.io/BeamNG.Earth-data")
 
 MANIFEST_TTL_S = 24 * 3600      # a pin older than this is fetched again in the background (for the next start)
+RETRY_MAX_S = MANIFEST_TTL_S    # a failing refresh is asked again at least this often
+
+
+def _hold_days():
+    try:
+        d = float(os.environ.get("BNGE_PIN_HOLD_DAYS", "") or 0.0)
+    except ValueError:
+        return 0.0
+    return min(max(d, 0.0), 90.0) if d == d else 0.0
+
+
+# BNGE_PIN_HOLD_DAYS=N (fork experiment, unset by default): a pinned weekly build stays in use for N days before a newer
+# one is asked for (at most 90; under a day: as without it). Each new build of the OSM road tags is in every plan's and
+# block's key, so the first start on it makes a place again at nearly its first cost, though its cells' tags are mostly the
+# same (416 of 420 cells round Chicago between the builds of 2026-12-11 and 2026-12-22, whose rows only came in another
+# order). Never a wrong hit: a run's build is the one it reads and the one its keys name, held or not.
+MANIFEST_TTL_S = max(MANIFEST_TTL_S, int(_hold_days() * 86400))
 RETRY_S = 3600                  # that fetch failing: asked again after this long (doubling)
 FETCH_WAIT_S = 90.0             # s a first run waits for a manifest none is pinned of (then "none" for the run)
 SESSION_ENV = "BNGE_PAGES_SESSION"  # the server run's folder of decided manifests (earthd, before its workers start)
@@ -483,7 +500,7 @@ class Manifest:
         self.mine = False           # this process decided it: it fetches the pin again for the next start
         self.refresh_at = None      # (mine) wall time the pin is fetched again, None: not due
         self.down_at = 0.0          # the last failed first fetch
-        self.backoff = netfetch.Backoff(retry_s, max(retry_s, ttl))   # the pin's refresh failing: asked again
+        self.backoff = netfetch.Backoff(retry_s, max(retry_s, min(ttl, RETRY_MAX_S)))   # the pin's refresh failing: asked again
         self.fetching = None        # threading.Event while a manifest fetch runs (the others wait for its answer)
         self.missing = False        # the first fetch was a 404 (not published), not a failure
         # a first fetch that failed (none for the run) faults the asking thread's build: what is built without the data
