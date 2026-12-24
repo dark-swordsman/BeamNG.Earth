@@ -44,6 +44,7 @@ import jobtrace
 import junctions
 import mapcells
 import mapgeom
+import nativemaths
 import nearkept
 import racedig
 import roadmesh
@@ -6194,6 +6195,11 @@ def _tents(s, z, grade):
 
 
 def _curve_try(s, want, cap, z0, zL, g0, gL, step, L, K, iters):
+    if nativemaths.ON:
+        got = nativemaths.curve_try(s, want, cap, z0, zL, g0, gL, step, L, K, iters,
+                                    (DECK_DESIGN_GRADE, DECK_CURVE_MIN, DECK_CURVE_KMIN))
+        if got is not None:
+            return got
     raise_ = np.zeros(len(s))
     z = want
     for _ in range(iters):
@@ -6977,6 +6983,8 @@ def offset_polyline(pts, d):
 
 def _seg_dist(p, a, b):
     """Distance from points p (N, 2) to segments a-b (M, 2): (N, M)."""
+    if nativemaths.ON:
+        return nativemaths.seg_dist(p, a, b)
     ab = b - a
     L2 = np.maximum(np.sum(ab * ab, axis=1), 1e-12)
     ap = p[:, None, :] - a[None, :, :]
@@ -8782,6 +8790,11 @@ def _lines64(lines):
     return [ln if type(ln) is np.ndarray and ln.dtype == f64 else np.asarray(ln, f64) for ln in lines]
 
 
+def _crossing_kernel():
+    import fast
+    return fast._ef.bnge_crossings if nativemaths.ON else fast._ef.segment_crossings_lists
+
+
 def _crossings(lines, ground_lines):
     """(part index, arc m, point xy) where a ground road (polylines in metres) crosses under a deck
     part (earthfast.segment_crossings_lists). Pure."""
@@ -8790,7 +8803,7 @@ def _crossings(lines, ground_lines):
     if not lines or not ground_lines:
         return []
     fast.require(240, "segment_crossings_lists")
-    got = fast._ef.segment_crossings_lists(_lines64(lines), _lines64(ground_lines))
+    got = _crossing_kernel()(_lines64(lines), _lines64(ground_lines))
     return [(pi, arc, np.array([x, y])) for pi, _g, arc, x, y in got]
 
 
@@ -8810,7 +8823,7 @@ def fast_crossing_ground(lines, ground_lines):
     if not lines or not ground_lines:
         return []
     fast.require(240, "segment_crossings_lists")
-    return [int(g) for _pi, g, _arc, _x, _y in fast._ef.segment_crossings_lists(_lines64(lines), _lines64(ground_lines))]
+    return [int(g) for _pi, g, _arc, _x, _y in _crossing_kernel()(_lines64(lines), _lines64(ground_lines))]
 
 
 def _crossings_by(lines, ground_lines):
@@ -8822,7 +8835,7 @@ def _crossings_by(lines, ground_lines):
     if not lines or not out:
         return out
     fast.require(240, "segment_crossings_lists")
-    for pi, g, arc, x, y in fast._ef.segment_crossings_lists(_lines64(lines), _lines64(ground_lines)):
+    for pi, g, arc, x, y in _crossing_kernel()(_lines64(lines), _lines64(ground_lines)):
         out[g].append((pi, arc, np.array([x, y])))
     return out
 

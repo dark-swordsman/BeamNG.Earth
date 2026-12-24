@@ -20,6 +20,7 @@ import dnp
 
 import citylamps
 import designsigns
+import nativemaths
 import poleprofiles
 
 # class: (spacing m along one side, both sides staggered: a lamp every half that along the road). Measured (the user,
@@ -534,6 +535,8 @@ def _off_carriageways(c, u, right, along, out, lines, group=G_SIGNAL, base_z=0.0
 
 
 def _seg_dist_min(p, line):
+    if nativemaths.ON:
+        return nativemaths.point_line(p, line, 1e-12)
     a, b = line[:-1], line[1:]
     d = b - a
     L2 = np.maximum((d * d).sum(1), 1e-12)

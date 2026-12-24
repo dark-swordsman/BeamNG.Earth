@@ -19,6 +19,7 @@ import numpy as np
 import dmath
 import dnp
 import deckgeom
+import nativemaths
 
 # NBI item 43B, the main span's design
 NBI_DECK_TRUSS, NBI_THROUGH_TRUSS = 9, 10
@@ -311,6 +312,8 @@ def record(i):
 
 def _seg_dist(q, xy):
     """Distance (m) from point q (2,) to the polyline xy (k, 2)."""
+    if nativemaths.ON:
+        return nativemaths.point_line(q, xy, 1e-9)
     a, b = xy[:-1], xy[1:]
     ab = b - a
     t = np.clip(((q - a) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-9), 0, 1)
