@@ -91,6 +91,7 @@ import revisitpack
 import levelways
 import roadsmooth
 import staging
+import tagcolumn
 import xproc
 
 log = logging.getLogger("earthd.mapdata")
@@ -2092,6 +2093,8 @@ class MapData:
             arrays = dict(arrays)
             prov = json.loads(str(arrays.pop("provenance")))
             en = arrays.pop("en.local", None)
+            if tagcolumn.ON:            # (not the cell archive's: its reader did)
+                arrays = tagcolumn.lean(arrays)
             if layer in VECTOR_LAYERS:
                 # (the roads as they were left here before, by this or another process: roadlayercache.py)
                 # (not for a stand-in: its parquet arrays are never stamped with, or stored under, the tiles' file)
