@@ -238,10 +238,11 @@ def _pages(areas, path):
     return n, z
 
 
-def _walk(roots, big):
+def _walk(roots, big, stops, cells):
     """[{root, arrays, bytes, objects (MB), n, types}] of what is reachable from each (name, object) of roots, each
     object counted for the first root that reaches it; the last root is every object left. big: {digest: [MB, root,
-    shape]} of the arrays from HASH_MIN, by content."""
+    shape]} of the arrays from HASH_MIN, by content. stops: ids of objects another root owns: not walked into from
+    elsewhere. A root may be (name, object, cell): the same names are summed, cells gets {cell: MB}."""
     import hashlib
     import mmap
     import numpy as np
@@ -262,11 +263,12 @@ def _walk(roots, big):
     def run(name, start, modules_too=False):
         arr = byt = obj = n = 0
         types, stack = collections.Counter(), list(start)
+        top = {id(o) for o in start}
         while stack:
             nxt, more = [], []      # (looked at: what they refer to comes next; not looked at yet)
             for o in stack:
                 i = id(o)
-                if i in seen:
+                if i in seen or (i in stops and i not in top and not modules_too):
                     continue
                 seen.add(i)
                 t = type(o)
@@ -282,7 +284,9 @@ def _walk(roots, big):
                         o, b = b, b.base
                     if b is not None and not isinstance(b, (bytes, bytearray, memoryview, mmap.mmap)):
                         pass                    # (a native buffer: the data counted here)
-                    elif b is not None:
+                    elif b is not None:         # (a view of a buffer: the buffer is counted, its use noted by type)
+                        views["view " + re.sub("[0-9]+", "", o.dtype.str if o.dtype.names is None else "struct")
+                              if o.dtype.kind in "US" else "view " + str(o.dtype)[:12]] += o.nbytes
                         more.append(b)
                         continue
                     p = o.__array_interface__["data"][0]
@@ -302,7 +306,10 @@ def _walk(roots, big):
                     named(name, o, o, len(o))
                     continue
                 if t is memoryview:
-                    more.append(o.obj)
+                    try:
+                        more.append(o.obj)
+                    except ValueError:          # (released)
+                        pass
                     continue
                 if t is mmap.mmap:
                     types["mmap (file)"] += len(o)
@@ -317,16 +324,73 @@ def _walk(roots, big):
             nxt = [o for o in nxt if type(o) not in (str, int, float)]
             stack = (getref(*nxt) if nxt else []) + more
         mb = 2 ** 20
-        if arr + byt + obj > 2 ** 19:
-            out.append({"root": name, "arrays": round(arr / mb, 1), "bytes": round(byt / mb, 1),
-                        "objects": round(obj / mb, 1), "n": n,
-                        "types": {k: round(v / mb, 1) for k, v in types.most_common(12) if v > 2 ** 18}})
+        e = sums.setdefault(name, [0.0, 0.0, 0.0, 0, collections.Counter(), 0, collections.Counter()])
+        for k, v in enumerate((arr / mb, byt / mb, obj / mb, n)):
+            e[k] += v
+        e[4].update(types)
+        e[5] += len(start[0]) if len(start) == 1 and hasattr(type(start[0]), "__len__") else 1
+        e[6].update(views)
+        views.clear()
+        return (arr + byt + obj) / mb
 
-    for name, o in roots:
-        run(name, [o])
-    seen.update(map(id, (seen, buffers, keep, big, out, roots)))      # (this walk's own)
+    sums, views = {}, collections.Counter()
+    for r in roots:
+        got = run(r[0], [r[1]])
+        if len(r) > 2:
+            cells[r[2]] = round(cells.get(r[2], 0.0) + got, 2)
+    seen.update(map(id, (seen, buffers, keep, big, out, roots, sums, cells, stops)))      # (this walk's own)
     run("(everything else)", gc.get_objects(), modules_too=True)
-    return out
+    return [{"root": k, "arrays": round(e[0], 1), "bytes": round(e[1], 1), "objects": round(e[2], 1), "n": e[3],
+             "len": e[5], "types": {t: round(v / 2 ** 20, 1) for t, v in e[4].most_common(12) if v > 2 ** 18},
+             "views": {t: round(v / 2 ** 20, 1) for t, v in e[6].most_common(12) if v > 2 ** 18}}
+            for k, e in sums.items() if e[0] + e[1] + e[2] > 0.5]
+
+
+BASE = ("layer", "ids", "kind", "lonlat", "en", "own", "clipped", "ring", "part", "attrs")
+
+
+def _split_roots(facts):
+    """(roots, stops): the map data's decoded layers by layer and attribute (its columns; each memo kept on the layer),
+    the planners' and the chain stores' attributes. facts gets each cache's own count and estimate."""
+    roots, stops, found = [], set(), collections.defaultdict(list)
+    for o in gc.get_objects():
+        t = type(o).__name__
+        if t in ("MapData", "PlanStore", "_Planner", "BridgeProfiles", "TunnelProfiles", "Dem", "SeaCarver", "Imagery",
+                 "Grader", "Features", "Server") or (t == "_State" and type(o).__module__ == "blockworker"):
+            found[t].append(o)
+    for t, objs in found.items():
+        stops.update(map(id, objs))
+    for md in found["MapData"]:
+        mem = md.__dict__.get("_mem") or {}
+        est = collections.Counter()
+        for (cell, layer), e in list(mem.items()):
+            est[layer] += e[2] / 2 ** 20
+            stops.add(id(e[0]))
+            d = getattr(e[0], "__dict__", None)
+            if d is None:
+                roots.append((f"map.{layer} raster", e[0], f"{cell} {layer}"))
+                continue
+            for k, v in list(d.items()):
+                part = "columns" if not k.startswith("_") else k
+                roots.append((f"map.{layer} {part}", v, f"{cell} {layer}" + ("" if part == "columns" else " memos")))
+        facts.append({"cache": "map layers", "n": len(mem), "cells": len({c for c, _l in mem}),
+                      "est": round(md.__dict__.get("_mem_bytes", 0) / 2 ** 20, 1),
+                      "slim_est": round(md.__dict__.get("_slim_bytes", 0) / 2 ** 20, 1),
+                      "by_layer": {k: round(v, 1) for k, v in est.most_common(12)}})
+    for t in ("_Planner", "BridgeProfiles", "TunnelProfiles"):
+        facts.append({"cache": t, "n": len(found[t])})
+        for o in found[t]:
+            roots += [(f"{t}.{k}", v) for k, v in list(getattr(o, "__dict__", {}).items())]
+    for t in ("Dem", "SeaCarver", "Imagery"):
+        for o in found[t]:
+            facts.append({"cache": t, **{k: len(v) for k, v in list(vars(o).items())
+                                         if isinstance(v, (dict, list, set)) and len(v)}})
+    rest = [f for f in found["Features"] if not any(f is e[0] for md in found["MapData"]
+                                                    for e in (md.__dict__.get("_mem") or {}).values())]
+    facts.append({"cache": "Features outside the map cache", "n": len(rest)})
+    late = [(f"layers not in the map cache: {getattr(f, 'layer', '?')}", list(vars(f).values()) if hasattr(
+        f, "__dict__") else f) for f in rest]
+    return roots, late, stops
 
 
 def _all_roots(frames):
@@ -413,8 +477,10 @@ def _deep(ask):
         b = _status()
         rec["trimmed"] = round(a["RssAnon"] + a["VmSwap"] - b["RssAnon"] - b["VmSwap"], 1)
         _write(dict(rec, ev="deep0"))
-        big = {}
-        rec["owners"] = _walk(_all_roots(list(frames.items())), big)
+        big, facts, cells = {}, [], {}
+        first, late, stops = _split_roots(facts)
+        rec["owners"] = _walk(first + _all_roots(list(frames.items())) + late, big, stops, cells)
+        rec["caches"], rec["cells"] = facts, dict(sorted(cells.items(), key=lambda kv: -kv[1])[:40])
         rec["big"] = big
         rec["took"] = round(time.time() - t0, 1)
         _write(rec)
