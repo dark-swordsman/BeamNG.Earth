@@ -6,6 +6,7 @@ the stock dashed decal (3 m of paint and 9 m of a grey smear, its cycle restarti
 
 style(country, lon) -> a Style; roads.extras draws the lines with it. Pure.
 """
+import os
 from collections import namedtuple
 
 import numpy as np
@@ -249,6 +250,26 @@ def _nearest(poly, p):
     return q[k], float(d[k])
 
 
+# (fork experiment BNGE_GORES_NEAR: gores measures a ramp's end only against the main carriageways whose box it is near
+# enough to join, and all of the ramp's points along the one it joins in one go)
+GORES_NEAR = bool(os.environ.get("BNGE_GORES_NEAR"))
+
+
+def _nearest_many(poly, pts):
+    """_nearest(poly, p) of each of pts (n, 2+): (points (n, 2), distances (n,)), the same sums."""
+    a, b = poly[:-1, :2], poly[1:, :2]
+    ab = b - a
+    L2 = np.maximum((ab * ab).sum(1), 1e-12)
+    ap = pts[:, None, :2] - a
+    t = np.clip((ap * ab).sum(2) / L2, 0, 1)
+    q = a + t[..., None] * ab
+    dq = q - pts[:, None, :2]
+    d = dnp.hypot(dq[..., 0], dq[..., 1])
+    k = np.argmin(d, axis=1)
+    at = np.arange(len(pts))
+    return q[at, k], d[at, k]
+
+
 def _resample(pts, step):
     seg = dnp.hypot(*np.diff(pts[:, :2], axis=0).T)
     s = np.r_[0.0, np.cumsum(seg)]
@@ -269,6 +290,10 @@ def gores(roads_):
     out = []
     if not majors:
         return out
+    if GORES_NEAR:          # (the join's own reach round each carriageway's box, and 1 cm for the rounding)
+        reach = np.array([ms.width / 2 + 1.51 for _mf, ms, _mp in majors])
+        west, south = (np.array([mp[:, c].min() for _mf, _ms, mp in majors]) - reach for c in (0, 1))
+        east, north = (np.array([mp[:, c].max() for _mf, _ms, mp in majors]) + reach for c in (0, 1))
     for fid, sp, p, _ in roads_:
         if not getattr(sp, "link", False) or not sp.oneway or len(p) < 2:
             continue
@@ -276,9 +301,15 @@ def gores(roads_):
         for end in (0, -1):
             e = p[end]
             hit = None
+            near = majors
+            if GORES_NEAR:
+                near = [majors[i] for i in np.flatnonzero((west <= e[0]) & (e[0] <= east) & (south <= e[1]) &
+                                                          (e[1] <= north))]
+                if not near:
+                    continue
             sample, _station = _resample(p if end == 0 else p[::-1], 1.0)
             look = sample[min(30, len(sample) - 1)]
-            for mf, ms, mp in majors:
+            for mf, ms, mp in near:
                 if mf == fid:
                     continue
                 _, d = _nearest(mp, e)
@@ -300,8 +331,7 @@ def gores(roads_):
             q, s = _resample(p if end == 0 else p[::-1], 1.0)
             q = q[s <= GORE_REACH_M]
             gaps, sides = [], []
-            for x in q:
-                m, d = _nearest(mp, x)
+            for x, (m, d) in zip(q, zip(*_nearest_many(mp, q)) if GORES_NEAR else (_nearest(mp, x) for x in q)):
                 gaps.append(d - mw / 2 - rw / 2)
                 sides.append((x[:2] - m) / max(d, 1e-9))
             gaps = np.asarray(gaps)

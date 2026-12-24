@@ -18,10 +18,12 @@ import geodesy  # noqa: E402
 import heightmap  # noqa: E402
 import mapgeom  # noqa: E402
 import maprasters  # noqa: E402
+import markings  # noqa: E402
 import paintlist  # noqa: E402
 import railprofile  # noqa: E402
 import railways  # noqa: E402
 import revisit  # noqa: E402
+import roads  # noqa: E402
 import surface  # noqa: E402
 from test_roads import FRAME, features  # noqa: E402
 
@@ -676,6 +678,68 @@ class FarSquaresSharedTest(unittest.TestCase):
         self.stamp = "b"
         self.tile()
         self.assertFalse(old & set(os.listdir(d)))
+
+
+class GoresNearTest(unittest.TestCase):
+    """The painted gores with BNGE_GORES_NEAR and without."""
+    def world(self, rng, n, m):
+        """n main carriageways and m ramps: ends on them, at the join's very reach, beside, far off, some odd."""
+        out = []
+        for i in range(n):
+            at, way = rng.uniform(-1500, 1500, 2), rng.uniform(-1, 1, 2)
+            s = np.cumsum(np.r_[0.0, rng.uniform(1, 80, int(rng.integers(1, 30)))])
+            line = np.c_[at + s[:, None] * way / np.hypot(*way) + np.cumsum(rng.normal(0, 0.4, (len(s), 2)), 0),
+                         rng.uniform(0, 3) * np.ones(len(s))]
+            if i % 9 == 4:
+                line = np.repeat(line, 2, 0)            # (doubled points: segments of no length)
+            if i % 23 == 5:
+                line[len(line) // 2, 0] = np.nan
+            out.append((f"m{i}", roads.Spec(float(rng.choice([7.0, 11.0, 14.6])), "paved", False,
+                                            ("motorway", "trunk")[i % 2], i % 7 != 3, 2.5, int(rng.choice([-1, 1]))), line, 0.0))
+        for i in range(m):
+            _f, sp, line, _l = out[int(rng.integers(0, n))]
+            k = int(rng.integers(0, len(line)))
+            off = float(rng.choice([0.0, 0.0, 1.0, sp.width / 2 + 1.5, sp.width / 2 + 1.6, 40.0]))
+            a = rng.uniform(0, 2 * np.pi)
+            j = max(1, min(k, len(line) - 1))
+            t = line[j, :2] - line[j - 1, :2]
+            t = t / max(float(np.hypot(*t)), 1e-9)
+            s = np.arange(0.0, float(rng.uniform(5, 420)), float(rng.choice([0.7, 10.0, 25.0])))
+            side = np.array([-t[1], t[0]]) * rng.choice([-1, 1])
+            p = line[k, :2] + off * np.array([np.cos(a), np.sin(a)]) + s[:, None] * t + (s / 11)[:, None] * side
+            p = np.nan_to_num(np.c_[p, np.full(len(p), line[k, 2])])     # (a ramp's own coordinates are finite)
+            fid = f"m{i}" if i % 11 == 0 else f"r{i}"   # (its own id among the carriageways')
+            out.append((fid, roads.Spec(6.0, "paved", False, "motorway", True, 2.5, int(rng.choice([-1, 1])), link=True),
+                        p if i % 3 else p[::-1].copy(), 0.0))
+        return [out[i] for i in rng.permutation(len(out))]
+
+    def test_same_gores(self):
+        kinds = {}
+        for seed in range(40):
+            rng = np.random.default_rng(seed)
+            w = self.world(rng, 25, 40)
+            with np.errstate(invalid="ignore"), unittest.mock.patch.object(markings, "GORES_NEAR", False):
+                want = markings.gores(w)
+            with np.errstate(invalid="ignore"), unittest.mock.patch.object(markings, "GORES_NEAR", True):
+                got = markings.gores(w)
+            flat = lambda g: [(k, np.asarray(hw).tobytes(), a.dtype, a.shape, a.tobytes()) for k, hw, a in g]  # noqa: E731
+            self.assertEqual(flat(want), flat(got))
+            for k, *_ in want:
+                kinds[k] = kinds.get(k, 0) + 1
+        self.assertGreater(min(kinds.get(k, 0) for k in ("channel", "fill", "stripe")), 20)
+
+    def test_two_equal_carriageways_the_first_wins(self):
+        m = roads.Spec(11.0, "paved", False, "motorway", True, 2.5, 1)
+        r = roads.Spec(6.0, "paved", False, "motorway", True, 2.5, 1, link=True)
+        x = np.arange(0.0, 300.0, 10.0)
+        w = [("a", m, np.array([[-50.0, 0, 0], [400, 0, 0]]), 0.0), ("b", m, np.array([[-50.0, 0, 0], [400, 0, 0]]), 0.0),
+             ("r", r, np.c_[x, -x / 10, 0 * x], 0.0)]
+        out = []
+        for on in (False, True):
+            with unittest.mock.patch.object(markings, "GORES_NEAR", on):
+                out.append([(k, a.tobytes()) for k, _hw, a in markings.gores(w)])
+        self.assertTrue(out[0])
+        self.assertEqual(*out)
 
 
 class LotsAtOnceTest(unittest.TestCase):
