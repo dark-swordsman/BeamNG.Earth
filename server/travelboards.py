@@ -86,9 +86,17 @@ def version():
     h.update(repr((WELCOME_ON,RECREATION_ON,OSM_API_ON,OSM_PARKS_ON)).encode())
     return 'travelboards-10-'+h.hexdigest()[:16]
 
+_last=threading.local()
+
 def at(path,distance):
-    path=np.asarray(path,float);scale=np.array([111320.*dnp.cos(np.radians(path[:,1].mean())),111320.])
-    arc=np.r_[0.,np.cumsum(dnp.norm(np.diff(path,axis=0)*scale,axis=1))]
+    # (BNGE_BOARD_EDGES: the last path's arc kept: a board asks for five and more points of one path)
+    kept=getattr(_last,'got',None) if BOARD_EDGES else None
+    if kept is not None and kept[0] is path:_,path,arc,scale=kept
+    else:
+        asked=path
+        path=np.asarray(path,float);scale=np.array([111320.*dnp.cos(np.radians(path[:,1].mean())),111320.])
+        arc=np.r_[0.,np.cumsum(dnp.norm(np.diff(path,axis=0)*scale,axis=1))]
+        if BOARD_EDGES:_last.got=(asked,path,arc,scale)
     distance=float(np.clip(distance,0,arc[-1]));i=min(len(path)-2,max(0,int(np.searchsorted(arc,distance,side='right')-1)))
     t=(distance-arc[i])/max(arc[i+1]-arc[i],1e-9)
     return path[i]*(1-t)+path[i+1]*t,i,arc,scale
@@ -173,14 +181,35 @@ def _state_edges():
         edges.append((np.minimum(a,b),np.maximum(a,b)))
     return polygons.lower,polygons.upper,edges
 
-def boundary_near(path):
-    """Does a state outline's edge come within the path's box?"""
+def boundary_near(path,edges=None):
+    """Does a state outline's edge come within the path's box? edges: (lows, highs) of the ones to ask (boundary_test)."""
+    if edges is not None:
+        low,high=edges
+        if not len(low):return False
+        (x0,y0),(x1,y1)=path.min(0),path.max(0)
+        return bool(((low[:,0]<=x1)&(low[:,1]<=y1)&(high[:,0]>=x0)&(high[:,1]>=y0)).any())
     lo=path.min(0);hi=path.max(0)
     lower,upper,edges=_state_edges()
     for n in np.flatnonzero(~((lower>hi).any(1)|(upper<lo).any(1))).tolist():
         el,eh=edges[n]
         if np.any(np.all(el<=hi,axis=1)&np.all(eh>=lo,axis=1)):return True
     return False
+
+BOARD_EDGES=os.environ.get('BNGE_BOARD_EDGES','').strip().lower() in ('1','on','true','yes')     # (fork experiment)
+
+def boundary_test(paths):
+    """BNGE_BOARD_EDGES: boundary_near for these paths: only the outline edges within the box round all of them are
+    asked (an edge in a path's box is in that box too). The switch off, or a path without a number: boundary_near."""
+    if not BOARD_EDGES or not len(paths):return boundary_near
+    lo=np.min([p.min(0) for p in paths],axis=0);hi=np.max([p.max(0) for p in paths],axis=0)
+    if not (np.isfinite(lo).all() and np.isfinite(hi).all()):return boundary_near
+    lower,upper,edges=_state_edges();kept=[]
+    for n in np.flatnonzero(~((lower>hi).any(1)|(upper<lo).any(1))).tolist():
+        el,eh=edges[n];kept.append(np.all(el<=hi,axis=1)&np.all(eh>=lo,axis=1))
+        kept[-1]=(el[kept[-1]],eh[kept[-1]])
+    low=np.concatenate([a for a,_ in kept]) if kept else np.zeros((0,2))
+    high=np.concatenate([b for _,b in kept]) if kept else np.zeros((0,2))
+    return lambda path:boundary_near(path,(low,high))
 
 def record(kind,row,path,distance,key,**extra):
     point,i,arc,scale=at(path,distance);axis=(path[i+1]-path[i])*scale
@@ -208,8 +237,9 @@ def candidates(rows,areas=(),welcomes=True):
             vb=pb[1]-pb[0];vb/=max(dnp.norm(vb),1e-9)
             if dnp.matmul(va, vb)>.9:joined.append((b,np.vstack([pa,pb[1:]])))
     result=[];classify=lambda p:signstates.states(p[:,1],p[:,0])
+    crosses=boundary_test([p for _,p in joined])
     for row,path in joined if welcomes else []:
-        if row['spec'].cls not in ('motorway','trunk','primary','secondary') or not boundary_near(path):continue
+        if row['spec'].cls not in ('motorway','trunk','primary','secondary') or not crosses(path):continue
         arc=at(path,0)[2]
         for distance,before,state in transitions(path,classify):
             if not before or not state or state==before or not current(str(state)):continue
@@ -374,8 +404,9 @@ def border_welcomes(rows):
             seen.add(signature)
             edge=(row,path);edges.append(edge);starts[tuple(np.round(path[0],6))].append(edge)
     found=[]
+    crosses=boundary_test([p for _,p in edges])
     for row,initial in edges:
-        if not boundary_near(initial):continue
+        if not crosses(initial):continue
         path=initial.copy();owners=[row]*(len(path)-1);used={row['fid']};added=0.
         for _ in range(32):
             if added>=1800:break
