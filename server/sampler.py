@@ -2,6 +2,10 @@
 at every other thread's Python stack every INTERVAL_S and, every DUMP_S, writes the most frequent functions (self, and
 anywhere in the stack) per thread name to <path>. Cheap enough to leave on during a recorded session (~1 % of a core);
 off without the variable. Wall-clock samples: a thread waiting on a lock or in C code that holds the GIL counts too.
+
+BNGE_SAMPLE=cpu:<path> (Linux) weighs each sample by the CPU the thread really used since the last one (its own clock),
+so waits count nothing and a long native call counts whole. It writes one line per stack, "<ms>\t<thread>;<frame>;...",
+root first, and the process's highest memory with the stacks running then; read with tools/perfcap/cpustacks.py.
 """
 import collections
 import os
@@ -101,8 +105,83 @@ def start(path):
     return th
 
 
+def start_cpu(path):
+    """start()'s CPU mode: every stack with the CPU its thread used up to it. CPU of threads Python does not know (a
+    kernel's own helpers) is the line "[native threads]"."""
+    spent = collections.Counter()
+    last, names = {}, {}
+    page = os.sysconf("SC_PAGE_SIZE")
+    top = {"rss": 0, "steps": []}
+
+    def stack(frame):
+        out = []
+        while frame is not None:
+            c = frame.f_code
+            out.append(f"{os.path.basename(c.co_filename)}:{c.co_qualname}:{frame.f_lineno}")
+            frame = frame.f_back
+        return ";".join(reversed(out))
+
+    def write():
+        known = sum(spent.values())
+        with open(path + ".tmp", "w") as fh:
+            fh.write(f"#process {time.process_time():.3f}\n#comm {open('/proc/self/comm').read().strip()}\n")
+            for rss, stacks in top["steps"][-6:]:
+                fh.write(f"#rss {rss / 2**20:.0f} {' || '.join(stacks)}\n")
+            fh.write(f"{max(time.process_time() - known, 0.0) * 1000:.1f}\t[native threads]\n")
+            for k, v in spent.most_common():
+                fh.write(f"{v * 1000:.1f}\t{k}\n")
+        os.replace(path + ".tmp", path)
+
+    def loop():
+        me = threading.get_ident()
+        dumped = time.monotonic()
+        while True:
+            time.sleep(INTERVAL_S)
+            frames = sys._current_frames()
+            busy = []
+            for tid, frame in frames.items():
+                try:
+                    now = time.clock_gettime(time.pthread_getcpuclockid(tid))
+                except (OSError, OverflowError):
+                    continue            # (it ended)
+                used = now - last.get(tid, 0.0)
+                last[tid] = now
+                if used < 0.0:          # (another thread with an ended one's id)
+                    used = now
+                if used < 1e-4 and tid != me:
+                    continue
+                if tid not in names:
+                    names.update({t.ident: t.name.rstrip("0123456789_-") for t in threading.enumerate()})
+                k = names.get(tid, "?") + ";" + ("(sampler)" if tid == me else stack(frame))
+                spent[k] += used
+                if tid != me:
+                    busy.append(k)
+            for tid in [t for t in last if t not in frames]:
+                del last[tid]
+                names.pop(tid, None)
+            del frames
+            frame = None
+            with open("/proc/self/statm") as f:
+                rss = int(f.read().split()[1]) * page
+            if rss > top["rss"] + 32 * 2**20:
+                top["rss"] = rss
+                top["steps"].append((rss, busy))
+            if time.monotonic() - dumped >= DUMP_S / 3:
+                dumped = time.monotonic()
+                try:
+                    write()
+                except OSError:
+                    pass
+
+    th = threading.Thread(target=loop, name="sampler", daemon=True)
+    th.start()
+    return th
+
+
 def maybe_start(suffix=""):
     """suffix: added to the path (a worker process's own file: blockworker.init gives ".<pid>")."""
     path = os.environ.get("BNGE_SAMPLE")
-    if path:
+    if path and path.startswith("cpu:"):
+        start_cpu(path[4:] + suffix)
+    elif path:
         start(path + suffix)
