@@ -52,6 +52,7 @@ import numpy as np
 import bnwt
 import fast
 import mapcells
+import memcaps
 import netfetch
 import pmtiles
 
@@ -81,6 +82,13 @@ ORDER = ("q", "m:connectors", "m:roads", "m:road_routes", "m:water", "m:land_use
 ROADZ_SRCS = ("lidar", "lidar-nogaps", "hk3", "ign", "nvdb")
 DECODED_MB = 96            # decoded sections kept per process (MapData keeps its own decoded layers: these are the
                            # side reads, slices, lidar answers, rows, and layers between their reads)
+# Fork experiment (off by default): BNGE_CIP_LEAN=1 keeps in memory what a miss is dear for. A cell's file as stored is
+# on disk beside it, in the OS's own cache after its first read: LEAN_TILE_MB of them kept (a job reads several sections
+# of one cell), not pmtiles.MEM_TILES_MB in every process. The index's parts as arrays (bnwt._Parts). The decoded
+# sections to memcaps.cap("cip"), else LEAN_DECODED_MB; all dropped with the map data's memory (clear_memory).
+LEAN = os.environ.get("BNGE_CIP_LEAN", "0") == "1"
+LEAN_TILE_MB = 4
+LEAN_DECODED_MB = 32
 LANE = "cip"                # netfetch's lane of the build's host (its policy: the CDN's, given up quickly)
 
 
@@ -185,6 +193,7 @@ class Archive(bnwt.Archive):
     LANE = LANE
 
     def __init__(self, reader, name=ARCHIVE):
+        self.LEAN = LEAN
         self.r, self.name = reader, name
         self.dir_url = f"{reader.base}/cip{FORMAT}/{reader.release}/{reader.build}"
         self.url = f"{self.dir_url}/{name}.index.json"
@@ -244,6 +253,38 @@ class Reader(bnwt.Reader):
         self._dec_lock = threading.Lock()
         self._noted = set()
         self._heads = {}                    # cell -> its tile's section names (has_section)
+        if LEAN:
+            memcaps.track("cip", self.held)
+
+    def held(self):
+        """The bytes kept in memory: the cells' files and the decoded sections."""
+        return self._mem_bytes + self._dec_bytes
+
+    def clear_memory(self):
+        """The kept files and decoded sections let go (MapData.clear_memory: a shed); read and decoded again when asked."""
+        with self._lock:
+            self._mem.clear()
+            self._mem_bytes = 0
+        with self._dec_lock:
+            self._dec.clear()
+            self._dec_sizes.clear()
+            self._dec_bytes = 0
+
+    def mem_put(self, k, b):
+        super().mem_put(k, b)
+        if LEAN:
+            with self._lock:
+                while self._mem_bytes > LEAN_TILE_MB * 1e6 and len(self._mem) > 1:
+                    _, o = self._mem.popitem(last=False)
+                    self._mem_bytes -= len(o)
+
+    @staticmethod
+    def _decoded_cap():
+        """The bytes of decoded sections kept."""
+        if not LEAN:
+            return DECODED_MB * 1e6
+        got = memcaps.cap("cip")
+        return LEAN_DECODED_MB * 1e6 if got is None else max(0.0, got - LEAN_TILE_MB * 1e6)
 
     def _resolve(self, kind):
         """The build in use (BNE_V2_CIP_BUILD, else latest.json of the release), or Unavailable."""
@@ -343,6 +384,7 @@ class Reader(bnwt.Reader):
             got = self._dec.get(k)
             if got is not None:
                 self._dec.move_to_end(k)
+                memcaps.hit("cip")
                 return got
             ev = self._decoding.get(k)
             mine = ev is None
@@ -359,17 +401,21 @@ class Reader(bnwt.Reader):
             if names is None or name not in names:
                 return None
             b = self._cell_bytes(key, kind)
+            memcaps.miss("cip")
             t0 = time.perf_counter()
             got = decode_cell(key, b, [name]).get(name)
             self.stats["decode_s"] += time.perf_counter() - t0
             self.stats["cells"] += 1
             if got is not None:
                 n = len(got) if isinstance(got, bytes) else sum(a.nbytes for a in got.values())
+                cap = self._decoded_cap()
                 with self._dec_lock:
+                    old = self._dec_sizes.pop(k, 0)     # (decoded twice: a waiter whose cell went before it looked)
+                    self._dec_bytes -= old
                     self._dec[k] = got
                     self._dec_bytes += n
                     self._dec_sizes[k] = n
-                    while self._dec_bytes > DECODED_MB * 1e6 and len(self._dec) > 1:
+                    while self._dec_bytes > cap and len(self._dec) > 1:
                         old, _ = self._dec.popitem(last=False)
                         self._dec_bytes -= self._dec_sizes.pop(old, 0)
             return got
