@@ -92,6 +92,7 @@ function R.start(cfg)
   R.prevHarness = false
   R.fno, R.ops, R.hitches, R.moving, R.movingMs, R.pausedMs = 0, {}, {}, {}, 0, 0
   R.phase, R.phaseN, R.selfMs = {}, 0, 0
+  R.rebuilds, R.rebuildLast = {}, nil
   R.t0 = os.time()
   pcall(wrapOps)
   do local c = rawget(_G, 'beamngEarth_core'); if c and c.hitches then c.hitches() end end
@@ -125,7 +126,15 @@ function R.start(cfg)
     else R.slowMsg, R.slowMsgMs = nil, nil end
     if roads and roads.reloads then
       local n = roads.reloads()
-      if R.reloadN and n ~= R.reloadN then R.ops[#R.ops + 1] = { op = 'reloadCollision', f = R.fno } end
+      if R.reloadN and n ~= R.reloadN then
+        R.ops[#R.ops + 1] = { op = 'reloadCollision', f = R.fno }
+        local lg = roads.reloadLog and roads.reloadLog()      -- (why: roads.lua's own record of it)
+        local e = lg and lg[#lg]
+        if e and e ~= R.rebuildLast then
+          R.rebuildLast = e
+          R.rebuilds[#R.rebuilds + 1] = { t = math.floor(now) / 1000, f = R.fno, e = e }
+        end
+      end
       R.reloadN = n
     end
     if not isPaused and not harness then
@@ -214,6 +223,13 @@ function R.dump(dir)
   writeFile(dir .. '/hitches.json', jsonEncode({ hitches = R.hitches or {}, ops = R.ops or {}, phases = R.phase or {},
     msgCosts = rawget(_G, 'beamngEarth_core') and beamngEarth_core.netCosts and beamngEarth_core.netCosts() or nil,
     phaseFrames = R.phaseN, movingMs = R.movingMs, pausedMs = R.pausedMs, frames = R.fno, selfMs = R.selfMs }))
+  local function loaded(name, field)
+    local m = package.loaded['beamngEarth/' .. name]
+    return type(m) == 'table' and m[field] or nil
+  end
+  writeFile(dir .. '/rebuilds.json', jsonEncode({ rebuilds = R.rebuilds or {}, parts = loaded('rebuildlog', 'stats'),
+    logOn = loaded('rebuildlog', 'on') or false, refreshOn = loaded('refreshhold', 'ON') or false,
+    refresh = loaded('refreshhold', 'stats'), aheadLeadS = loaded('roads', 'AHEAD_LEAD_S') }))
   return jsonEncode({ bins = #(R.bins or {}), spikes = #(R.spikes or {}), hitches = #(R.hitches or {}), dir = dir })
 end
 

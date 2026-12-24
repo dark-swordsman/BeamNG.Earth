@@ -1325,6 +1325,7 @@ function M.onGeoTile(msg, currentAnchor, a)
   protectWater(t, data, a)
   M.placeGeoTile(t, a)
   tiles[key] = t
+  if M.partLog then pcall(M.partLog.tile, t, old ~= nil, M.collideNear(t)) end      -- (rebuildlog.lua: debug, off)
   sinceChange = stopwatch.new()
   -- the tile's baked 3dmr.eu models: their pos is in the tile's own frame, transformed
   -- into the current anchor's world exactly like the content parts (M.geoWalk's xf)
@@ -1418,6 +1419,7 @@ function M.onSkin(msg, currentAnchor)
   t.colliders.walk, t.colliders.walkcol = cols.walk, cols.walkcol
   t.colWant.walk, t.colWant.walkcol = nil, nil
   local pv = type(data.pivot) == 'table' and data.pivot or {}
+  local hadSkin = t.skin ~= nil
   t.skin = { anchor = msg.anchorId, anchorObj = anchorObj, pending = 0,
     pivot = { tonumber(pv[1]) or t.cx or 0, tonumber(pv[2]) or t.cy or 0, tonumber(pv[3]) or 0 }, q = tonumber(data.q) or 0 }
   local road = type(data.road) == 'table' and data.road.shape and type(data.road.pos) == 'table' and data.road
@@ -1451,6 +1453,10 @@ function M.onSkin(msg, currentAnchor)
   if not road and type(data.chunks) == 'table' then       -- (no road mesh: DecalRoads, as an anchor tile's)
     for _, c in ipairs(data.chunks) do createQ[#createQ + 1] = { key = geoKey(msg.key), chunk = c, skin = true, tile = t } end
     t.queued = #data.chunks
+  end
+  if M.partLog and not stage then       -- (rebuildlog.lua: debug, off)
+    pcall(M.partLog.skin, t, hadSkin, M.collideNear(t), string.format('|%s|%.17g,%.17g,%.17g|%.17g', tostring(msg.anchorId),
+      t.skin.pivot[1], t.skin.pivot[2], t.skin.pivot[3], t.skin.q))
   end
   if t.skin.pending == 0 and not stage then M.dropOldSkin(t) end
   if M.onKeepupTile then M.onKeepupTile(t, true) end
@@ -3531,6 +3537,7 @@ logReload = function(why)
   e.ext = okE and ext and math.floor(ext) or -1
   local okL, late = pcall(M._lateGap)
   e.late = okL and late and math.floor(late) or -1
+  if M.partLog then pcall(M.partLog.rebuild, e, newColliders, function(c) return M.colliderGap(c, p) end) end
   dirtySrc = {}
   reloadLog[#reloadLog + 1] = e
   if #reloadLog > M.RELOAD_LOG then table.remove(reloadLog, 1) end

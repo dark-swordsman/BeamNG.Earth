@@ -287,15 +287,24 @@ AIRPORTS_POINTER = "pointer"     # load_airports' mode for tools: the copy the p
 
 def load_airports(cache_dir, dem, airports):
     """An airportgrade.AirportGrader over the run's airport rows (no download). airports: the run file earthd's main
-    process wrote, (path, sha256) (airports.write_run, in every pool's init args): exactly those rows, or the worker
+    process wrote, (path, sha256) (airports.write_run, in every pool's init args; under BNGE_SHARED_TABLES the mapped
+    table's path and sha256 behind them, airports.write_shared: tried first): exactly those rows, or the worker
     does not start (an ERROR line and the exception: its pool is made again, never ground on other rows than its
     siblings', never an automatic 'off'); or AIRPORTS_POINTER (tools with no run file): the copy the pointer names,
     None with a warning when there is none. Any other value is no mode: ValueError (#1588 unit G design3)."""
     import airportgrade
     import airports as airportsmod
-    if isinstance(airports, tuple) and len(airports) == 2 and all(isinstance(v, str) for v in airports):
+    if isinstance(airports, tuple) and len(airports) in (2, 4) and all(isinstance(v, str) for v in airports):
+        if len(airports) == 4:      # (fork experiment BNGE_SHARED_TABLES: the same rows in a file every process maps)
+            try:
+                db = airportsmod.read_shared(*airports[2:])
+                log.info("airports: the runway table mapped (%d runways, %s)", len(db.runways), db.snapshot)
+                return airportgrade.AirportGrader(db, dem)
+            except (OSError, ValueError) as e:
+                log.warning("airports: the mapped runway table %s is not usable (%s: %s): this worker loads its own copy",
+                            airports[2], type(e).__name__, e)
         try:
-            db = airportsmod.read_run(*airports)
+            db = airportsmod.read_run(*airports[:2])
         except (OSError, ValueError, TypeError) as e:
             log.error("airports: this worker cannot read the run's runway file %s (%s: %s): it does not start",
                       airports[0], type(e).__name__, e)
@@ -1507,6 +1516,7 @@ def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph
     returns (vfs path, nodes, edges), in a road process (in the server's interpreter it cost 13 s of its CPU in a
     4-minute drive, 2026-10-20). Past NAV_GRADED_M the ground is graded only under cells planned already."""
     import navgraph as navgraphmod
+    st = navgraphmod.BuildStats(serial) if navgraphmod.STATS else None      # (BNGE_NAV_STATS)
     _pin_zoom(zoom)
     import mapcells
     g, _ = _s.anchor(aid, lat, lon)
@@ -1515,6 +1525,8 @@ def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph
     la, lo, _ = frame.enu_to_geodetic(np.array([x - w, x + w]), np.array([y - w, y + w]), 0.0)
     keys = mapcells.cells_for_bbox(float(la.min()), float(lo.min()), float(la.max()), float(lo.max()))
     feats = [cd.layers.get("roads") for cd in mapcells.load_cells(_s.md, keys, ("roads",))]
+    if st is not None:
+        st.step("cells")
 
     def elev(la_, lo_):         # the physics ground, lifted under roads (as the road tiles'); past their reach
         # (NAV_GRADED_M) only under cells planned already, the terrain bumps' road band too (_NavBand)
@@ -1540,12 +1552,16 @@ def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph
                                              bridges.depth_of(fid)))
     except Exception as e:          # no decks: the graph follows the ground under bridges
         log.debug("navgraph decks: %s: %s", type(e).__name__, e)
+    if st is not None:
+        st.step("decks")
     tun, open_tun = {}, {}
     try:
         tun, open_tun = navgraphmod.tunnel_floors(tunnel_profiles(aid, frame, elev, g), feats,
                                                (x - w, y - w, x + w, y + w))
     except Exception as e:          # no tunnels: their stretches stay the minimap's only
         log.debug("navgraph tunnels: %s: %s", type(e).__name__, e)
+    if st is not None:
+        st.step("tunnels")
     urban = _s.surface.urban if _s.surface is not None else None
     de_nodes = False                # (Germany's mapped nodes: its junction signs on, the graph's window in Germany)
     de_routes = ()                  # (and the cells' road_routes for the German junctions' ref ranks, as the tiles')
@@ -1561,7 +1577,12 @@ def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph
                               priority=None if nodes is None else nodes["priority"],
                               de_on=bool(rules.get("de_junctions")), de_routes=de_routes)
     graph["rules"] = rules
+    if st is not None:
+        st.step("graph")
     path = navgraphmod.write(out_dir, vfs_dir, aid, serial, graph)
+    if st is not None:
+        st.step("write")
+        st.log(len(keys), x, y, len(graph["nodes"]), len(graph["edges"]), os.path.join(out_dir, os.path.basename(path)))
     return path, len(graph["nodes"]), len(graph["edges"])
 
 

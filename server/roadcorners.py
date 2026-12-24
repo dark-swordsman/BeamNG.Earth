@@ -238,6 +238,16 @@ def clear_memory():
         _CACHE.clear()
 
 
+def release_layers(layers):
+    """The kept entries of any of layers ({id: layer}, dropped by the map data's cache) let go: how many
+    (maprelease.sweep). Pure in the cells: an asker that still has the old layer gets the same entry made again."""
+    with _LOCK:
+        drop = [k for k, (made_from, _e) in _CACHE.items() if any(layers.get(id(f)) is f for f in made_from[0])]
+        for k in drop:
+            del _CACHE[k]
+    return len(drop)
+
+
 def _with_ends(entry, rows, frame):
     """entry ([frame, rows, corners]) with the road ends' fills (BNE_ROAD_ENDS: the turning circles' bulbs and passing
     places, roadends.py)."""

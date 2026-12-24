@@ -4025,6 +4025,16 @@ def clear_placements():
         _PLACEMENT_LRU.clear()
 
 
+def release_layers(layers):
+    """The kept Placements of any of layers ({id: layer}, dropped by the map data's cache) let go: how many
+    (maprelease.sweep)."""
+    with _PLACEMENT_LOCK:
+        keep = [e for e in _PLACEMENT_LRU if not any(layers.get(id(f)) is f for f in e[1].cells)]
+        n = len(_PLACEMENT_LRU) - len(keep)
+        _PLACEMENT_LRU[:] = keep
+    return n
+
+
 def placement_context(cells, urban_fn=None, widths=None, left_hand=False):
     """The Placement of cells' roads with road_specs(feats, urban_fn, widths, left_hand)'s widths: one per tile (each
     caller moving the roads' lines by it: road tiles, grading, the traffic AI's lanes, the signs' rows, decks). The

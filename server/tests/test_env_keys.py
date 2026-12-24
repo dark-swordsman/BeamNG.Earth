@@ -38,7 +38,19 @@ OUTPUT_MODULES = (
 
 # BNGE_* reads of those modules that change no output, and why.
 NO_OUTPUT = {
+    "BNGE_SPECS_KEEP_RULE": "fork experiment: the road specs kept on their layer, the same specs",
+    "BNGE_SPECS_LOG": "fork experiment: a log line on the road specs made",
+    "BNGE_SPECS_KEEP_SHORT": "fork experiment: the road specs kept with their fault replayed, the same specs",
+    "BNGE_RAIL_LIMIT_VEC": "fork experiment: the height limits measured in one call, the same distances",
+    "BNGE_RAIL_NODE_LOG": "fork experiment: a log line per rail node making",
+    "BNGE_PLAN_LIVE_WAIT_S": "fork experiment: how long another process's plan is waited for (scheduling)",
+    "BNGE_PLAN_THREADS": "fork experiment: cells planned at once (scheduling)",
+    "BNGE_LIDAR_PF_LOG": "fork experiment: a log of the lidar prefetch's faults",
+    "BNGE_SHARED_TABLES": "fork experiment: the runway table mapped from one file, the same rows and answers",
+    "BNGE_MAP_RELEASE": "fork experiment: memos let go of map layers the cache dropped, the same answers made again",
+    "BNGE_MAP_COUNT_MEMOS": "fork experiment: a kept map layer counts with its memos (what is kept, not what is made)",
     "BNGE_FACTS_LOG": "a log line per cell's facts",
+    "BNGE_NAV_STATS": "navgraph: log lines per AI road graph build",
     "BNGE_DEC_STATS": "tq557 D3 S10: the decision archive's counters as a log line (decisions, mapdata's decode "
                       "counts, railtags' token counts); nothing made, kept or keyed reads it",
     "BNGE_RAIL_JOIN_MEMO": "railprofile's memo of the pure rail_join_beds kernel, keyed by every argument byte: "
@@ -189,6 +201,22 @@ KEYED, ROUTE = "keyed", "route-only"
 _PER_RUN = "pre-existing, tracked separately (per-run value set by earthd; tq293-envkey-pernrun-names)"
 _KEPT = "keyed as in 1.11.0 (Codex r294b-livelate P1: output or accepted-answer identity not shown unchanged)"
 ENV_INVENTORY = {
+    "BNGE_SPECS_KEEP_RULE": (ROUTE, "fork experiment: the road specs kept on their layer, the same specs"),
+    "BNGE_SPECS_LOG": (ROUTE, "fork experiment: a log line on the road specs made"),
+    "BNGE_SPECS_KEEP_SHORT": (KEYED, "fork experiment: the road specs kept with their fault replayed, the same specs"),
+    "BNGE_RAIL_LIMIT_VEC": (KEYED, "fork experiment: the height limits measured in one call, the same distances"),
+    "BNGE_RAIL_NODE_LOG": (KEYED, "fork experiment: a log line per rail node making"),
+    "BNGE_PLAN_LIVE_WAIT_S": (KEYED, "fork experiment: how long another process's plan is waited for (scheduling)"),
+    "BNGE_PLAN_THREADS": (KEYED, "fork experiment: cells planned at once (scheduling)"),
+    "BNGE_LIDAR_PF_LOG": (KEYED, "fork experiment: a log of the lidar prefetch's faults"),
+    "BNGE_RUNWAY_DTD_MEMO": (ROUTE, "fork experiment: the runway smoother's matrix made once per shape, the same bits"),
+    "BNGE_RUNWAY_DTD_BAND": (ROUTE, "fork experiment: the runway smoother's matrix from its diagonals, the same bits"),
+    "BNGE_LATE_EARLY": (KEYED, "fork experiment: when the late pool runs (scheduling)"),
+    "BNGE_DEBUG_LOGGERS": (KEYED, "fork experiment: which loggers write debug lines"),
+    # --- route-only: the fork's diagnostics ---
+    "BNGE_BLOCK_VERIFY": (ROUTE, "blockcache: kept blocks built again and compared, log lines"),
+    "BNGE_NAV_STATS": (ROUTE, "navgraph: each AI road graph build's trigger and CPU, log lines"),
+    "BNGE_KEY_WHY": (ROUTE, "keywhy: why a block or a cell's plans missed the cache, a log line and its own notes"),
     # --- route-only: 1.11.0's own (a335e9730's _ENV_IGNORED) ---
     "BNGE_AHEAD_BATCH": (ROUTE, "earthd: a round's map tiles fetched in batches first (fetch order)"),
     "BNGE_BAKE_FETCH": (ROUTE, "earthd: the data repo's packs fetched or not (where inputs come from, keyed by them)"),
@@ -284,6 +312,11 @@ ENV_INVENTORY = {
     "BNGE_WARM_READ": (ROUTE, "staging: files read ahead to warm the OS cache"),
     "BNGE_WIN_TRIM": (ROUTE, "budget: Windows working-set trim"),
     # --- route-only: new on this branch (NEW_ROUTE); none is set by any server start ---
+    "BNGE_SHARED_TABLES": (ROUTE, "airports: the runway table mapped from one file instead of a copy per worker, the same "
+                                  "rows and answers (tests/test_sharedtables.py)"),
+    "BNGE_MAP_RELEASE": (ROUTE, "maprelease: which memos of dropped map layers are kept between jobs; the lane split's "
+                                "neighbour as its joints, all it reads (tests/test_map_release.py)"),
+    "BNGE_MAP_COUNT_MEMOS": (ROUTE, "mapdata.recount: a kept layer counted with its memos against MEM_MB"),
     "BNGE_LIVE_LATE": (ROUTE, "earthd build_roads_geo: which pool runs a live road rebuild (same job, same args)"),
     "BNGE_LATE_PROCS": (ROUTE, "latework.processes: the late pool's process count (which process runs a job)"),
     "BNGE_ROAD_SLOTS": (ROUTE, "earthd: the road pool as n 1-process pools or one n-process executor (same jobs)"),
@@ -304,6 +337,7 @@ ENV_INVENTORY = {
     "BNGE_AERIAL_BASE": (KEYED, "imagery: the aerial packs' base (which photos)"),
     "BNGE_AERIAL_REQUEST_URL": (KEYED, "aerialpacks: where packs are requested (set by cdn.py); keyed as in 1.11.0"),
     "BNGE_BDTOPO_WAIT": (KEYED, _KEPT),
+    "BNGE_BLOCK_KEY_STABLE": (KEYED, "fork experiment: a start's own values out of this key (test_block_key_stable); keys itself"),
     "BNGE_BNWT_URL": (KEYED, "bnwt: the prebaked input tiles' source"),
     "BNGE_COARSE_EOX": (KEYED, "earthd: the first photo ramp's sources (photos)"),
     "BNGE_DECISIONS": (KEYED, _KEPT + ": shared plan archives used or not"),
@@ -427,7 +461,8 @@ IGNORED_UNREAD = {
 # Route-only on this branch, keyed in 1.11.0 (a user who set one by hand gets new keys once). The server start sets
 # only these: BNGE_XPROC_LOCAL and BNGE_XPROC_ROOT for its own workers (above), and BNGE_DEM_LEDGER_KEY in a tokened
 # session, whose keys are the start's own anyway; none of the others.
-NEW_ROUTE = frozenset({"BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
+NEW_ROUTE = frozenset({"BNGE_SPECS_KEEP_RULE", "BNGE_SPECS_LOG", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
+                       "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_BLOCK_VERIFY", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
                        "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS", "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_NO_THP"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.

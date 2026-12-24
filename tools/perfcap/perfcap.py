@@ -199,6 +199,76 @@ def manifest(a):
     return m
 
 
+PATCHES = ("gcpatch", "texkeep", "terfast", "dtsmooth", "cloudctl")
+
+
+def engine_patches():
+    """The preload library's state in the running game (tools/gcpatch): is it mapped there, and each patch's status line,
+    None for one written before this game started (Linux)."""
+    since = mapped = None
+    for pid in _sh(["pgrep", "-f", "BeamNG.drive.x64"]).split():
+        try:            # (not the runtime's wrappers, nor the interface's helper processes: --type=...)
+            if os.path.basename(os.readlink(f"/proc/{pid}/exe")) != "BeamNG.drive.x64" \
+                    or "--type=" in (_read(f"/proc/{pid}/cmdline") or ""):
+                continue
+            ticks = int((_read(f"/proc/{pid}/stat") or "").rsplit(")", 1)[1].split()[19])
+            boot = int(re.search(r"^btime (\d+)", _read("/proc/stat") or "", re.M)[1])
+        except (OSError, IndexError, ValueError, TypeError):
+            continue
+        since = boot + ticks / os.sysconf("SC_CLK_TCK")
+        mapped = "libbngearth_gcpatch.so" in (_read(f"/proc/{pid}/maps") or "")
+        break
+    if since is None:
+        return None
+    lines = {}
+    for name in PATCHES:
+        text = (_read(os.path.join(user_dir(), "temp", f"beamngEarth_{name}.txt")) or "").strip()
+        when = text.split(" ", 1)[0]
+        lines[name] = text if when.isdigit() and int(when) >= since - 3 else None
+    return {"mapped": mapped, "status": lines}
+
+
+REBUILD_LINE = re.compile(r"Physics collision reloaded in ([0-9.]+)s \((\d+) instances generated in ([0-9.]+)s, "
+                          r"using\s+([0-9.]+)mb\)")
+
+
+def rebuild_lines(path, pos):
+    """The engine's own line for each collision rebuild since byte pos of the game's log: [s, instances, MB]."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(pos if os.path.getsize(path) >= pos else 0)
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    return [[float(m[1]), int(m[2]), float(m[4])] for m in REBUILD_LINE.finditer(text)]
+
+
+def rebuild_stats(R, engine, H, mins, skip_s):
+    """Collision rebuilds: how many a minute, by cause (rebuildlog.lua on, else by why), those in a frame over 50 ms."""
+    rows = [r for r in R.get("rebuilds") or [] if r["t"] >= skip_s]
+    slow = {}
+    for h in H.get("hitches") or []:
+        if not (h.get("paused") or h.get("harness")):
+            slow[h["f"]] = max(h["ms"], slow.get(h["f"], 0))
+    causes, used = {}, set()
+    for r in rows:
+        c = causes.setdefault(r["e"].get("cause") or r["e"].get("why") or "?", {"n": 0, "avoidable": 0, "over50": 0, "lost_ms": 0.0})
+        c["n"] += 1
+        c["avoidable"] += 1 if r["e"].get("avoidable") else 0
+        # (the rebuild's frame or one of the two after it, each slow frame counted once)
+        f = next((f for f in range(r["f"], r["f"] + 3) if f in slow and f not in used), None)
+        if f is not None:
+            used.add(f)
+            c["over50"] += 1
+            c["lost_ms"] = r1(c["lost_ms"] + slow[f] - 50)
+    out = {"n": len(rows), "per_min": r1(len(rows) / mins), "causes": causes, "log_on": R.get("logOn"), "parts": R.get("parts"),
+           "refresh_on": R.get("refreshOn"), "refresh": R.get("refresh"), "ahead_lead_s": R.get("aheadLeadS")}
+    if engine:
+        out["engine"] = {"n": len(engine), "mean_ms": r1(st.mean(e[0] for e in engine) * 1000),
+                         "max_ms": r1(max(e[0] for e in engine) * 1000), "mean_mb": r1(st.mean(e[2] for e in engine))}
+    return out
+
+
 # ---------------------------------------------------------------------------------------------- record
 def lua(code):
     return mcp.lua(code)
@@ -227,6 +297,8 @@ def record(a):
         log_pos = os.path.getsize(SERVER_LOG) if os.path.exists(SERVER_LOG) else 0
     rec = open(os.path.join(HERE, "perfcap.lua")).read()
     print(lua(rec))
+    game_log = os.path.join(user_dir(), "beamng.log")
+    game_log_pos = os.path.getsize(game_log) if os.path.exists(game_log) else 0
     ps = ProcSampler(os.path.join(out, "procs.jsonl"))
     ps.start()
     print(lua(f"return PCAP.start({{ bin = {BIN_MS}, spike = {SPIKE_MS} }})"))
@@ -249,7 +321,11 @@ def record(a):
         vfs = f"/temp/perfcap/{m['label']}"
         print(lua(f"return PCAP.dump('{vfs}')"))
         src = os.path.join(user_dir(), vfs.lstrip("/"))
-        for fn in ("bins.csv", "spikes.json", "frames.txt", "moving.txt", "hitches.json"):
+        m["engine_patches"] = engine_patches()
+        rb = rebuild_lines(os.path.join(user_dir(), "beamng.log"), game_log_pos)
+        with open(os.path.join(out, "game", "engine_rebuilds.json"), "w") as f:
+            json.dump(rb, f)
+        for fn in ("bins.csv", "spikes.json", "frames.txt", "moving.txt", "hitches.json", "rebuilds.json"):
             if os.path.exists(os.path.join(src, fn)):
                 shutil.move(os.path.join(src, fn), os.path.join(out, "game", fn))
         if os.path.exists(SERVER_LOG):
@@ -434,7 +510,13 @@ def summarize(out):
         mv = [float(x) for x in open(mv_p).read().split()]
         S["frames_moving"] = frame_stats(mv)
         S["frames_moving"]["lost_ms_min"] = r1(sum(x - 50 for x in mv if x > 50) / max(1e-9, sum(mv) / 60000.0))
-        S["hitches"] = hitch_stats(json.load(open(hi_p)))
+        H = json.load(open(hi_p))
+        S["hitches"] = hitch_stats(H)
+        rb_p, er_p = (os.path.join(out, "game", f) for f in ("rebuilds.json", "engine_rebuilds.json"))
+        if os.path.exists(rb_p):
+            S["rebuilds"] = rebuild_stats(json.load(open(rb_p)), json.load(open(er_p)) if os.path.exists(er_p) else [],
+                                          H, max(1e-9, (H.get("movingMs") or 0) / 60000.0), SKIP_S)
+    S["engine_patches"] = m.get("engine_patches")
     # the world: how well the server kept up (tools/session_report.py on this run's log)
     lp0 = os.path.join(out, "server.log")
     if os.path.exists(lp0):
@@ -618,6 +700,16 @@ def render(sums):
     for c in phases:
         lines.append(f"| engine {c} ms/frame, not paused | " + " | ".join(
             cell(((s.get("hitches") or {}).get("phase_ms_per_frame") or {}).get(c)) for s in sums) + " |")
+    lines.append("| engine patch library in the game | " + " | ".join(
+        (lambda x: "-" if not x else "yes" if x.get("mapped") else "no")(s.get("engine_patches")) for s in sums) + " |")
+    lines.append("| rebuilds a minute (engine mean / max ms) | " + " | ".join(
+        (lambda x: f"{cell(x.get('per_min'))} ({cell((x.get('engine') or {}).get('mean_ms'))} / "
+                   f"{cell((x.get('engine') or {}).get('max_ms'))})" if x else "-")(s.get("rebuilds")) for s in sums) + " |")
+    kinds = sorted({c for s in sums for c in ((s.get("rebuilds") or {}).get("causes") or {})})
+    for c in kinds:
+        lines.append(f"| rebuilds: {c}, n (avoidable, over 50 ms, lost ms) | " + " | ".join(
+            (lambda x: f"{x['n']} ({x['avoidable']}, {x['over50']}, {x['lost_ms']:g})" if x else "0")(
+                ((s.get("rebuilds") or {}).get("causes") or {}).get(c)) for s in sums) + " |")
     for k in ("terrain_s", "terrain_ready_s", "provisional_s", "road_tile_s", "road_queue_s"):
         lines.append(f"| world.{k} median / p95 (n) | " + " | ".join(
             (lambda x: f"{cell(x.get('median'))} / {cell(x.get('p95'))} ({cell(x.get('n'))})" if x else "-")(

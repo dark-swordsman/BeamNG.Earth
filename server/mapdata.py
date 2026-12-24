@@ -60,6 +60,7 @@ import re
 import stat
 import sys
 import threading
+import weakref
 import time
 from collections import OrderedDict
 from runtimeprofiler import ThreadPoolExecutor
@@ -76,6 +77,7 @@ import gradesep
 import mapcells
 import mapgeom
 import maprasters
+import maprelease
 import bnwt
 import cip
 import netfetch
@@ -575,6 +577,23 @@ def _lane_context_whole(f):
 _fell = threading.local()      # (.on: this thread's _build found the tiles failed and fell back to the parquet files)
 
 
+class _LaneJoints:
+    """A neighbour cell's roads as the lane split reads them: lanesections._joint_specs' memo alone."""
+
+
+def _lane_joints(f):
+    """What _lane_context keeps of a neighbour's layer f (BNGE_MAP_RELEASE): its joints, all the split asks of it (it
+    hands the layer to lanesections._joint_specs and nothing else); f itself when they cannot be made here."""
+    import lanesections
+    try:
+        joints = lanesections._joint_specs(f)
+    except Exception:           # (raised again in the split, where it was)
+        return f
+    out = _LaneJoints()
+    out.__dict__["_lane_section_joints"] = joints
+    return out
+
+
 def _resident(arrays):
     """Bytes of arrays held in this process's memory: not the mirror's read-only mapped views (shared pages)."""
     return sum(v.nbytes for v in arrays.values() if getattr(v, "flags", None) is not None and v.flags.writeable)
@@ -690,6 +709,7 @@ class MapData:
         self._mem = OrderedDict()           # (cell, layer) -> (decoded layer, provenance, bytes): cell()'s LRU
         self._mem_bytes = 0
         self._mem_lock = threading.Lock()
+        maprelease.register(self)
         self._loading = {}                 # (cell, layer) -> shared Future, including decode; guarded by _mem_lock
         self._cell_stats = dict(memory_hits=0, loads=0, coalesced=0, wait_s=0.0, load_s=0.0, decode_s=0.0)
         if jobtrace.ON:                 # (BNGE_JOBTRACE, tq473: this instance's counters go into "mapstats")
@@ -1014,8 +1034,9 @@ class MapData:
                             joinwit.end(wc, ok and rd.inputs_complete and _lane_context_whole(other))
                             wc = None
                         if ok and rd.inputs_complete and _lane_context_whole(other):
+                            keep = _lane_joints(other) if maprelease.RELEASE else other
                             with self._lock:
-                                kept[ck] = other
+                                kept[ck] = keep
                                 while len(kept) > LANE_CONTEXT_CELLS:
                                     kept.popitem(last=False)
                     except Exception as e:
@@ -2237,7 +2258,7 @@ class MapData:
         frame = geodesy.EnuFrame(lat_c, lon_c, 0.0)
         cd = CellData(key, key.bounds(), (lat_c, lon_c), frame, self.versions())
         gen = _joins(cd.versions)
-        mem, futs = {}, []
+        mem, futs, out = {}, [], []
         with self._mem_lock:
             for layer in layers:
                 k = (str(key), layer)
@@ -2248,11 +2269,13 @@ class MapData:
                     # never joined or copied; rule G of tq503, one tuple compare a hit)
                     self._cell_stats["gen_drops"] = self._cell_stats.get("gen_drops", 0) + 1
                     self._mem_bytes -= self._mem.pop(k)[2]
+                    out.append(got[0])
                     got = None
                 if got is not None and _layer_stale(got[0]):
                     if not _stand_in_stale(got[0]):             # (dropped for its short mark alone: age-out's price)
                         self._cell_stats["short_drops"] = self._cell_stats.get("short_drops", 0) + 1
                     self._mem_bytes -= self._mem.pop(k)[2]      # (the tiles asked again)
+                    out.append(got[0])
                     got = None
                 if got is not None:
                     self._mem.move_to_end(k)
@@ -2279,6 +2302,8 @@ class MapData:
                         if cur is not None:
                             self._cell_stats["urgent_over"] = self._cell_stats.get("urgent_over", 0) + 1
                     futs.append((layer, fut, shared))
+        if out:
+            maprelease.note(out)
         return key, cd, mem, futs, layers
 
     def _cell_collect(self, state):
@@ -2387,12 +2412,15 @@ class MapData:
         if jobtrace.ON:                 # (tq473: the counters as they stand before the drop)
             jobtrace.mapstats("shed")
         with self._mem_lock:
+            out = [e[0] for e in self._mem.values()] if maprelease.RELEASE else ()
             self._mem.clear()
             self._mem_bytes = 0
             self._slim.clear()
             self._slim_bytes = 0
             self.__dict__.get("_stand_ins", {}).clear()     # (the tiles asked again at the next read)
             self._stand_ins_bytes = 0
+        if out:
+            maprelease.note(out)
         kept = self.__dict__.get("_lane_context")      # (the neighbour cells' raw layers the lane decode keeps)
         if kept is not None:
             with self._lock:
@@ -2419,9 +2447,54 @@ class MapData:
                 self._mem_bytes -= old[2]
             self._mem[k] = entry
             self._mem_bytes += entry[2]
-            while self._mem_bytes > MEM_MB * 1e6 and len(self._mem) > 1:
-                _, (_, _, n) = self._mem.popitem(last=False)
-                self._mem_bytes -= n
+            out = self._over()
+        if old is not None and old[0] is not entry[0]:
+            out.append(old[0])
+        if out:
+            maprelease.note(out)
+
+    def _over(self):
+        """The least recently used layers past MEM_MB dropped: [layer]. Under _mem_lock."""
+        out = []
+        while self._mem_bytes > MEM_MB * 1e6 and len(self._mem) > 1:
+            _, (f, _, n) = self._mem.popitem(last=False)
+            self._mem_bytes -= n
+            out.append(f)
+        return out
+
+    def recount(self, budget_s):
+        """Each kept layer whose memos changed since it was last measured counts as what it holds when that is more than
+        its estimate (BNGE_MAP_COUNT_MEMOS; maprelease.between_jobs), the most recently used first, for budget_s."""
+        end = time.perf_counter() + budget_s
+        with self._mem_lock:
+            entries = list(self._mem.items())
+        old, now = self.__dict__.get("_counted", {}), {}
+        measured = False
+        for k, e in reversed(entries):
+            f = e[0]
+            if not hasattr(f, "__dict__"):
+                continue
+            was = old.get(k)
+            if was is not None and was[0]() is not f:
+                was = None
+            sig = maprelease.signature(f)
+            if (was is None or was[1] != sig) and (not measured or time.perf_counter() < end):
+                measured = True
+                est = was[2] if was is not None else e[2]       # (the estimate it was kept with)
+                nb = max(est, maprelease.held_bytes(f))
+                was = (weakref.ref(f), sig, est)
+                maprelease.stats["recounts"] += 1
+                with self._mem_lock:
+                    if self._mem.get(k) is e:       # (same place in the order)
+                        self._mem[k] = (f, e[1], nb)
+                        self._mem_bytes += nb - e[2]
+            if was is not None:
+                now[k] = was
+        self._counted = now
+        with self._mem_lock:
+            out = self._over()
+        if out:
+            maprelease.note(out)
 
     def warm(self, needs, kind="demand"):
         """Build the (cell, layer)s of needs into the cache ahead of the cell() calls that will ask for them, in their
