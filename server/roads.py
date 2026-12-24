@@ -441,7 +441,7 @@ def _home_keep(feats, homes, cells):
     hook = feats.__dict__.get("_bnge_neighbours")
     if k is None or not hasattr(hook, "names"):
         return
-    todo = [c for c in cells if c in hook.names and (kept is None or c not in kept.done)]
+    todo = [c for c in cells if c in hook.names and (kept is None or c not in kept.cells_done)]
     if not todo:
         return
     import mapdata
@@ -476,7 +476,7 @@ def _home_keep(feats, homes, cells):
                 kept.state[i] = nearkept.ROW    # (last: a reader that sees it finds the row)
         if rule:
             kept.rule.add(c)
-        kept.done.add(c)
+        kept.cells_done.add(c)
         grown = True
     if grown:
         nearkept.put(k, kept, kept.size())
