@@ -19,6 +19,7 @@ import exitsigns
 import fast
 import dnp
 import mapcells
+import nativemaths
 import navgraph
 import roads
 import signroads
@@ -180,8 +181,10 @@ def _arrays(rows, box):
     lim_at, lim_val, lim_off = [], [], [0]
     skip, skip_off = [], [0]
     ids = {}
-    for line, pts, m, cons, lims, skips, *_ in rows:
-        if (pts[:, 0].max() < x0 - MARGIN_M or pts[:, 0].min() > x1 + MARGIN_M or
+    rows = list(rows)
+    far = nativemaths.far_rows([r[1] for r in rows], box, MARGIN_M)
+    for at, (line, pts, m, cons, lims, skips, *_) in enumerate(rows):
+        if far[at] if far is not None else (pts[:, 0].max() < x0 - MARGIN_M or pts[:, 0].min() > x1 + MARGIN_M or
                 pts[:, 1].max() < y0 - MARGIN_M or pts[:, 1].min() > y1 + MARGIN_M):
             continue
         ll.append(line)

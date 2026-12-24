@@ -26,6 +26,7 @@ import exitsigns
 import fast
 import dnp
 import mapcells
+import nativemaths
 import overture
 import roads
 import speedsigns
@@ -158,8 +159,10 @@ def _arrays(rows, box, margin, table, routes_of):
     rt_id, rt_from, rt_to, rt_off = [], [], [], [0]
     skip, skip_off = [], [0]
     ids = {}
-    for fid, (line, pts, m, cons, _limits, skips, *_) in sorted(rows.items()):
-        if (pts[:, 0].max() < x0 - margin or pts[:, 0].min() > x1 + margin or
+    rows = sorted(rows.items())
+    far = nativemaths.far_rows([r[1] for _fid, r in rows], box, margin)
+    for at, (fid, (line, pts, m, cons, _limits, skips, *_)) in enumerate(rows):
+        if far[at] if far is not None else (pts[:, 0].max() < x0 - margin or pts[:, 0].min() > x1 + margin or
                 pts[:, 1].max() < y0 - margin or pts[:, 1].min() > y1 + margin):
             continue
         ll.append(line)

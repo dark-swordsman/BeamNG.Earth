@@ -107,6 +107,17 @@ def path_len(xy):
     return float(dnp.hypot(*np.diff(np.asarray(xy)[:, :2], axis=0).T).sum())
 
 
+def far_rows(lines, box, margin):
+    """Per line (each (k >= 1, >= 2)): is it wholly outside box (x0, y0, x1, y1) and margin round it? As the signs' road
+    arrays test it, a line's largest and least x, then y; None while the switch is off or a line is of another form (the
+    caller's own test)."""
+    if not ON or not lines or not all(map(f64_2d, lines)):
+        return None
+    b = fast._ef.bnge_line_boxes(lines)
+    return ((b[:, 2] < box[0] - margin) | (b[:, 0] > box[2] + margin)
+            | (b[:, 3] < box[1] - margin) | (b[:, 1] > box[3] + margin)).tolist()
+
+
 def line_boxes(lines):
     """(n, 4): each line's min x, min y, max x, max y."""
     if ON and all(map(f64_2d, lines)):

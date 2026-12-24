@@ -17,6 +17,7 @@ import numpy as np
 
 import fast
 import dnp
+import nativemaths
 
 ON = os.environ.get("BNE_PORTALS", "1") != "0"
 # BNE_TUNNEL_ROAD_OVER (the Revamped roads setting, off by default): a road crossing over a mouth keeps its surface:
@@ -117,6 +118,10 @@ def _through(lines, p, reach):
     approach, a twin's two roads): not kept off."""
     own = set()
     for k, _hw, xy in lines:
+        if nativemaths.ON:
+            if nativemaths.point_line(p, xy, 1e-12) < reach:
+                own.add(k)
+            continue
         a, b = xy[:-1], xy[1:]
         d = b - a
         t = np.clip(((p - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0.0, 1.0)

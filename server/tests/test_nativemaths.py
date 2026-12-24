@@ -46,6 +46,14 @@ print(h.hexdigest(), "graded" if graded > 300 else graded)
 """
 
 
+def portals_distance(xy, p):
+    """portals._through's distance of p from the line xy."""
+    import dnp
+    a, d = xy[:-1], xy[1:] - xy[:-1]
+    t = np.clip(((p - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0.0, 1.0)
+    return float(dnp.hypot(*(a + t[:, None] * d - p).T).min())
+
+
 def bits(v):
     v = np.asarray(v, np.float64)
     return v.shape, v.tobytes()
@@ -376,6 +384,45 @@ class Same(unittest.TestCase):
             self.assertEqual([bits(z) for z in a], [bits(z) for z in b], turn)
             held += [bits(z) for z in a] != [bits(z) for z in zs]
         self.assertGreater(held, 100)
+
+    def test_a_mouths_own_roads(self):
+        import portals
+        rng, some = np.random.default_rng(21), 0
+        for turn in range(300):
+            lines = [(k, 4.0, np.round(self.lines(rng, int(rng.integers(2, 25)), 2), int(rng.integers(0, 4))))
+                     for k in range(int(rng.integers(0, 9)))]
+            p = np.round(rng.normal(0, 20, 2), 1)
+            reach = float(rng.choice([1.0, 5.0, 20.0]))
+            if lines and turn % 3 == 0:         # (a line just at reach)
+                reach = portals_distance(lines[0][2], p)
+            a, b = both(lambda: portals._through(lines, p, reach))
+            self.assertEqual(a, b, turn)
+            some += bool(a)
+        self.assertGreater(some, 30)
+
+    def test_sign_roads_near_a_tile(self):
+        """speedsigns' and dirsigns' road arrays: roads in, out of and exactly on the box and its margin."""
+        import dirsigns
+        import speedsigns
+        rng = np.random.default_rng(22)
+        for turn in range(150):
+            rows = {}
+            for k in range(int(rng.integers(0, 12))):
+                n = int(rng.integers(2, 9))
+                pts = rng.normal(0, 400, 2) + np.cumsum(rng.normal(0, 40, (n, 2)), axis=0)
+                if k % 4 == 0:                  # (its largest x on the margin's edge)
+                    pts[:, 0] += -100.0 - speedsigns.MARGIN_M - pts[:, 0].max()
+                if k == 5:
+                    pts[0, 0] = np.nan
+                rows[str(k)] = (pts / 1e5, pts, (1.0, 0.0, 2.0, 0.0, 3.0), [(0.0, "a"), (1.0, f"c{k}")], [(0.5, 30.0)],
+                                [(0.1, 0.2)], (0, "primary"))
+            box = (-100.0, -100.0, 100.0, 100.0)
+            for make in (lambda: speedsigns._arrays(iter(rows.values()), box),
+                         lambda: dirsigns._arrays(rows, box, speedsigns.MARGIN_M, None, {})):
+                a, b = both(make)
+                self.assertEqual(a is None, b is None)
+                for x, y in zip(a or (), b or ()):
+                    self.assertEqual((x.dtype, x.shape, x.tobytes()), (y.dtype, y.shape, y.tobytes()), turn)
 
     def test_station_distances(self):
         import gasstations
