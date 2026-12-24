@@ -44,6 +44,7 @@ import jobtrace
 import junctions
 import mapcells
 import mapgeom
+import chainshare
 import nativemaths
 import nearkept
 import racedig
@@ -5433,6 +5434,9 @@ def _tie_beside(lines, zs, specs, measured=None):
 
     def project(j, q):
         """(distance, height) of q on part j's line."""
+        if nativemaths.ON:
+            k, d, t, _ = nativemaths.nearest_seg(q[0], pts[j])
+            return d, float(zs[j][k] + t * (zs[j][k + 1] - zs[j][k]))
         P, ab = pts[j][:-1], np.diff(pts[j], axis=0)
         t = np.clip(((q - P) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-12), 0.0, 1.0)
         near = P + t[:, None] * ab
@@ -10023,6 +10027,14 @@ class BridgeProfiles:
         # another thread never finds a part in `done` whose note is still to come)
         import revisit
         comp = []
+        if chainshare.ON:           # (BNGE_CHAIN_SHARE: another process's solve of it, or this one's for the others)
+            shares = []
+            with revisit.scope() as short:
+                try:
+                    return self._chain_solve(key, ends, adopt, comp, short, needed, shares)
+                finally:
+                    for s in shares:
+                        s.end()
         with revisit.scope() as short:
             return self._chain_solve(key, ends, adopt, comp, short, needed)
 
@@ -10120,7 +10132,7 @@ class BridgeProfiles:
         with self.lock:
             return key in self.done
 
-    def _chain_solve(self, key, ends, adopt, comp_out, short, needed=()):
+    def _chain_solve(self, key, ends, adopt, comp_out, short, needed=(), shares=None):
         """_chain_of's work (comp_out: the chain's parts, for its caller; short: the solve's revisit scope, whose
         faults so far are noted with the parts in the same hold of the lock that publishes them)."""
         pool, ground, loaded = {}, {}, set()
@@ -10169,6 +10181,16 @@ class BridgeProfiles:
             # publish its own block; other requested parts must already exist.
             if any(k not in mine and not self._has(k) for k in needed):
                 return None
+        share = None
+        if shares is not None and not short.n and not short.lidar and chainshare.usable(self, comp, block, owner):
+            try:
+                share = chainshare.Job(self, comp, pool, ground)
+            except chainshare.Unshared as ex:
+                log.debug("chain %s not shared: %s", key, ex)
+            else:
+                shares.append(share)
+                if share.begin():
+                    return self._take(key)
         tl = self.__dict__.setdefault("_obs_tl", threading.local())
         tl.measured = set()
         reqs = {} if (roadshape.PROFILE and self.STRUCTURES) else None     # (v2 P3a's shadow: what the solve asked)
@@ -10335,6 +10357,8 @@ class BridgeProfiles:
                 won = True
             # (the asked piece's middle in another block than its asker's: not kept)
             got = own if own is not None else self._take_locked(key)
+        if share is not None:
+            share.done(won and prof is None and len(publish) == len(comp) and not n_short and not n_lidar)
         if shadow:
             # the published solve: the chain's own owner (not a fallback after its owner's solve failed: `owner`),
             # read complete, every part of it and (a whole chain's) its structure published by this solve
@@ -12130,6 +12154,7 @@ class ChainStore:
 
     def __init__(self, cls, cell_fn, elev, setup=None):
         self.cls, self.cell_fn, self.elev, self.setup = cls, cell_fn, elev, setup
+        self.share = None               # (chainshare: (what the stores' ground is, the map data), None: never shared)
         self.stores = OrderedDict()     # region -> profiles
         self.lock = threading.Lock()
 
@@ -12145,6 +12170,7 @@ class ChainStore:
             got.owner_of = self._owner
             got.region_of = self._region_of
             got.region = region
+            got.share = self.share
             if self.setup is not None:
                 self.setup(got)
             self.stores[region] = got

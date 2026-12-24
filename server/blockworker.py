@@ -1111,6 +1111,8 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
         z = chunkcells.apply(g, la, lo, z, gradingmod.ROAD_LIFT) if own else g.apply(la, lo, z, gradingmod.ROAD_LIFT)
         grade_s[0] += time.perf_counter() - t1
         return z
+    if not provisional:
+        elev.share = ("block", int(hm_zoom), g is not None)
     import chunkcells
     import deckseat
     seat = tun = None
@@ -1235,12 +1237,27 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
     return info
 
 
+def _chain_share(name, elev, ps):
+    """A chain store's ground for chainshare ((which store, which elevation), the map data), or None: a ground that
+    depends on what this process did before (the AI graph's: only the cells planned already are graded) is its own. A
+    terrain block's and a tile's are one for the tunnels, as in this process: the store keeps the first one it is given
+    (_chain_store: the physics ground, its values the same whoever asks)."""
+    if name not in ("bridges", "tunnels"):
+        return None
+    tag = getattr(elev, "tag", None)            # (deckseat.tile_elev's: ("tile", zoom, id(grader)))
+    if type(tag) is tuple and len(tag) == 3 and tag[0] == "tile":
+        return (name, tag[1], tag[2] != id(None)), ps.md
+    tag = getattr(elev, "share", None)          # (a terrain block's)
+    return ((name,) + tag[1:], ps.md) if tag is not None and name == "tunnels" else None
+
+
 def _chain_store(name, cls, elev, setup=None):
     """This process's roads.ChainStore `name` (one per purpose: every anchor's tiles share it), made on first use with
     elev (the physics ground: its values are the same whatever the anchor, the plans being the planning regions').
     BNE_ROADSHAPE=profile (P3b): the road bridges' stores take the plans' FIRST stage (_elev_stage1), whoever asks: the
     second stage is pinned from their solves (_profile_pins)."""
     import roads as roadsmod
+    given = elev
     free = name == FREE_BRIDGES
     if _joint_built() and name in ("bridges", "nav_bridges") and elev is not None:
         elev = _elev_stage1
@@ -1264,16 +1281,18 @@ def _chain_store(name, cls, elev, setup=None):
     if elev is not None and not tunnel:
         elev = airport_free(elev) if free else airport_aware(elev)
     ps = _st()          # (the server's own process too: _profile_pins under BNE_ROADSHAPE=profile)
+    share = _chain_share(name, given, ps)
     with ps.lock:
         stores = ps.__dict__.setdefault("chain_stores", {})
         got = stores.get(name)
         if got is None:
             got = stores[name] = roadsmod.ChainStore(
                 cls, lambda key: ps.md.cell(key, layers=("roads",), kind="demand").layers.get("roads"), elev, setup)
+            got.share = share
         elif got.elev is None and elev is not None:     # (made as another's preferred one, reading only)
-            got.elev = elev
+            got.elev, got.share = elev, share
             for st in list(got.stores.values()):
-                st.elev = airport_free(elev) if tunnel else elev
+                st.elev, st.share = airport_free(elev) if tunnel else elev, share
         return got
 
 

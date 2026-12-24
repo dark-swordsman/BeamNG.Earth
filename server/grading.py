@@ -7449,6 +7449,7 @@ class _Planner:
             t.stage = ends          # (the road stage point by point: roads_ground_points, as the other stores)
         cs = roadsmod.ChainStore(roadsmod.TunnelProfiles,
                                  lambda k: md.cell(k, layers=("roads",), kind="demand").layers.get("roads"), ends, setup)
+        cs.share = (("plan", self.tunnel_raw is not None), md)
         with holder.lock:
             return holder.__dict__.setdefault("_tunnel_cs", cs)
 

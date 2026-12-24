@@ -351,6 +351,32 @@ class Same(unittest.TestCase):
         self.assertEqual(got[0], got[1])
         self.assertIn("graded", got[0])
 
+    def test_ramps_held_at_the_deck_beside_them(self):
+        """roads._tie_beside: ramps along, off and across a deck, ends on it and a step off it, a height missing."""
+        from types import SimpleNamespace
+        rng, held = np.random.default_rng(3), 0
+        for turn in range(400):
+            lines, zs, specs = [], [], []
+            for _ in range(int(rng.integers(1, 7))):
+                m = int(rng.integers(2, 60))
+                x = np.linspace(rng.choice([0, 0, 50, 200]), rng.choice([200, 400, 400.]), m)
+                y = rng.choice([0, 2., 4, 6]) + rng.choice([0, 0, .02, .05, -.03]) * (x - x[0])
+                if rng.random() < .2:
+                    x = np.round(x / 10) * 10           # (points on one another: segments of no length, ties)
+                if rng.random() < .3:
+                    x, y = x[::-1].copy(), y[::-1].copy()
+                z = 10 + rng.choice([0, 1, 3., 8]) + .01 * x + rng.normal(0, .05, m)
+                if rng.random() < .03:
+                    z[int(rng.integers(m))] = np.nan
+                lines.append(np.c_[x, y])
+                zs.append(z)
+                specs.append(SimpleNamespace(width=float(rng.choice([4, 7, 11., 14])), link=bool(rng.random() < .5)))
+            measured = [bool(rng.random() < .3) for _ in lines] if rng.random() < .5 else None
+            a, b = both(lambda: roads._tie_beside(lines, zs, specs, measured))
+            self.assertEqual([bits(z) for z in a], [bits(z) for z in b], turn)
+            held += [bits(z) for z in a] != [bits(z) for z in zs]
+        self.assertGreater(held, 100)
+
     def test_station_distances(self):
         import gasstations
         rng = np.random.default_rng(11)
