@@ -365,7 +365,8 @@ def child(a):
                     wrote[f] = hashlib.sha256(fh.read()).hexdigest()[:16]
         had = now
         recs.append({"i": i, "kind": job_kind(r), "cpu": round(c, 4), "wall": round(t, 4), "error": err,
-                     "result": digest(got, back), "parts": parts(got, back), "files": dict(sorted(wrote.items()))})
+                     "bytes": len(pickle.dumps(got, 5)), "result": digest(got, back), "parts": parts(got, back),
+                     "files": dict(sorted(wrote.items()))})
         print(f"{i:4d} {recs[-1]['kind']:22s} {c:8.3f} s  {recs[-1]['result']} {len(wrote)} files "
               f"{mem[-1]} {err or ''}"[:240], flush=True)
     if prof:
