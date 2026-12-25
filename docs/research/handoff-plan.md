@@ -3,6 +3,22 @@
 For the last step of the performance work, once testing and the visual check are done. No pull request: one issue with what we found, so
 the maintainers can pick what they want to build.
 
+## 0. Before anything is published: dark's own review
+
+Order of the last steps: visual check, then this review, then the issue and the folder. Nothing goes out that dark has not read,
+understood and tried. To make that doable:
+
+- **Trim first.** A switch with no measured gain, or too little for its code, is dropped from the hand-off (it stays in the branch's history).
+- **Review in groups, biggest gain first**, e.g. memory limits, shared data, repeated work, roads, ground, the mod. One sitting a group.
+- **One page per change**, the same page the folder in part 2 uses, so the review and the report are one job. Each page has:
+  - what it does in plain words, and why the original was slow or big;
+  - the code to read: links to the few places that matter, and how many lines;
+  - what could go wrong, and whether the output stays identical;
+  - how to try it: the switch, a small command that shows it off and on, what to look at in the game, and the expected numbers;
+  - what tests cover it, and what nobody has checked.
+- **A checklist** with three boxes a change: understood, tried, keep or drop. dark ticks them; an unticked change is not in the report.
+- Anything dark can't follow from its page gets a simpler page or simpler code, or is dropped.
+
 ## 1. The issue
 
 Short and clear, readable without opening anything else:
