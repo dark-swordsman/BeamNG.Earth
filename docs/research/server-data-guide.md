@@ -123,7 +123,7 @@ I wouldn't start I.
 4. For each table ask: who reads it? Is it needed after the tile is built? Could it be a number table?
 
 **Questions where your view helps:**
-- Is ~7 GB good enough, with work now better spent on CPU and frame time? Or is lower still the goal?
+- ~~Is ~7 GB good enough?~~ Answered: no, as low as it realistically goes. 8 GB is a ceiling, not the target.
 - F is the big one: about 20 changes to review by hand later. Worth that for 400-500 MB, or stop after E?
 - Should the store (H) be offered to upstream as a design idea instead of finished code?
 
