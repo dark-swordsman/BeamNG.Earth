@@ -37,6 +37,12 @@ ROLES = {"block": "block", "photo": "photo", "far tile": "far", "road tile": "ro
 # MB a process holds beside these caches while it works: about the 90th percentile of anon + swap less the caches held, in
 # two 8 GB runs of one cold drive (docs/research/server-ram-06-bounds.md); photo a guess (no such process ran).
 WORK_MB = {"main": 1350, "block": 950, "road": 700, "far": 350, "farbld": 330, "late": 350, "photo": 300}
+# (BNGE_WORK_MB=main:900,block:700,...: others, measured with the switches that make a process smaller, so that a layout
+# is not held to what it needed before them; off: the table)
+for _part in (os.environ.get("BNGE_WORK_MB") or "").split(","):
+    _r, _, _n = _part.strip().partition(":")
+    if _r in WORK_MB and _n.isdigit() and int(_n) > 0:
+        WORK_MB[_r] = int(_n)
 HEADROOM = 0.08                     # of the limit, left for the jobs' peaks
 # MB each cache but the map layers gets first (0: that process has none), by what a miss costs: the cell archive hardly
 # ever hits at any size; elevation (~0.6 ms a miss) and plan sets (~16 ms) hit 93-98 % at ~30 MB in block and road

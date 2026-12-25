@@ -92,7 +92,14 @@ async fn init() -> Option<Gpu> {
             label: Some("earthfast"),
             required_features: wgpu::Features::empty(),
             required_limits: limits,
-            memory_hints: wgpu::MemoryHints::Performance,
+            // (BNGE_GPU_LEAN=1, a fork experiment, off: the allocator asks the driver for small blocks, not blocks far
+            // larger than the photos' buffers: host blocks are the server's own memory. Where buffers lie, never what
+            // is made)
+            memory_hints: if std::env::var("BNGE_GPU_LEAN").is_ok_and(|v| v == "1") {
+                wgpu::MemoryHints::MemoryUsage
+            } else {
+                wgpu::MemoryHints::Performance
+            },
             trace: wgpu::Trace::Off,
         })
         .await

@@ -148,6 +148,8 @@ _ENV_IGNORED = frozenset({
     "BNGE_BUS_ITEMS_LEAN",     # (busstations: a remembered row's form, the same rows given (test_layerkept))
     "BNGE_ID_ROWS",            # (idrows: which rows have an id, the same answers (test_layerkept))
     "BNGE_RANGE_ROWS",         # (roads: equal range rows kept once, the same values (test_layerkept))
+    "BNGE_WORK_MB",            # (memcaps: how much memory a process is planned to need, never what is made)
+    "BNGE_GPU_LEAN",           # (gpu.rs: how the GPU device asks the driver for memory, never what it makes)
     "BNGE_SHARE_TEXTS",        # (sharetext: one string for equal texts, the same values (test_layerkept))
     "BNGE_RAIL_KEPT",          # (railprofile: how many railway heights stay in memory, made again the same)
     "BNGE_CHUNK_GEO_KEPT",     # (heightmap: how many chunks' coordinates stay in memory, worked out again the same)
