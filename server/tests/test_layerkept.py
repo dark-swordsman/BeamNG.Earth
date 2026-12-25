@@ -224,6 +224,21 @@ class SmallIndexesTest(unittest.TestCase):
                     self.assertEqual(pos.get(fid), want.get(fid))
                     self.assertEqual([i for _f, i in copies.get(fid) or ()], [i for _f, i in theirs.get(fid) or ()])
 
+    def test_chains_joined_along_x(self):
+        import grading
+        rng = np.random.default_rng(4)
+        for n, wide in ((2, 1.0), (60, 6.0), (400, 60.0), (400, 4000.0)):
+            nodes = np.round(rng.uniform(0, wide, (n, 2)), 1)
+            parts = []
+            for k in range(n):
+                a, b = nodes[k], nodes[(k + 1) % n] + rng.choice([0.0, 0.0, 0.3, 0.75, 0.74], 2)
+                parts.append((np.stack([a, (a + b) / 2, b]), bool(rng.integers(8) == 0), False))
+            got = []
+            for on in (False, True):
+                with mock.patch.object(grading, "END_PAIRS_SORTED", on):
+                    got.append([(ln.tobytes(), f, r) for ln, f, r in grading._merge_span_chains(parts)])
+            self.assertEqual(got[0], got[1])
+
     def test_range_rows(self):
         def ranges(on):
             f = layer()

@@ -671,6 +671,29 @@ CW_OVERLAP_MAX_M = 120.0  # m either side of a crossing two decks' clearance is 
 CW_OVERLAP_STEP_M = 12.0  # m between the points two overlapping decks' clearance is held at
 
 
+# (fork experiment BNGE_CHAIN_SORTED, off: the ends within UNDER_CHAIN_JOIN_M of each other found along x, not from a
+# table of every end against every other: 2,000 parts were 16 million distances and ~400 MB for a moment)
+END_PAIRS_SORTED = os.environ.get("BNGE_CHAIN_SORTED", "0") == "1"
+
+
+def _lone_near(pts, reach):
+    """[the one other point of pts (n, 2) nearer than reach to each, -1 where there is none or more than one]. Pure."""
+    order = np.argsort(pts[:, 0], kind="stable")
+    x = pts[order, 0]
+    ends = np.searchsorted(x, x + reach * (1 + 1e-9) + 1e-6, side="right")       # (a little wide: the distance decides)
+    many = np.maximum(ends - np.arange(len(x)) - 1, 0)
+    a = np.repeat(np.arange(len(x)), many)
+    b = a + 1 + np.arange(len(a)) - np.repeat(np.cumsum(many) - many, many)
+    a, b = order[a], order[b]
+    hit = dnp.hypot(pts[a, 0] - pts[b, 0], pts[a, 1] - pts[b, 1]) < reach
+    a, b = a[hit], b[hit]
+    n = np.bincount(np.concatenate([a, b]), minlength=len(pts))
+    out = np.full(len(pts), -1, np.int64)
+    out[a], out[b] = b, a
+    out[n != 1] = -1
+    return out.tolist()
+
+
 def _merge_span_chains(parts):
     """parts [(line (k, 2+), fixed, rail)] with every simple chain of them joined into one line: parts of the same
     (fixed, rail) whose ends meet within UNDER_CHAIN_JOIN_M at a node no other part's end reaches. Pure."""
@@ -679,16 +702,22 @@ def _merge_span_chains(parts):
     if n < 2:
         return list(parts)
     ends = np.array([[np.asarray(b, f64)[0, :2], np.asarray(b, f64)[-1, :2]] for b, _f, _r in parts]).reshape(-1, 2)
-    d = dnp.hypot(ends[:, None, 0] - ends[None, :, 0], ends[:, None, 1] - ends[None, :, 1])
-    near = d < UNDER_CHAIN_JOIN_M
-    np.fill_diagonal(near, False)
     link = {}                               # end index (2 * part + 0 / 1) -> the other part's end joined there
-    for e in range(2 * n):
-        others = np.flatnonzero(near[e])
-        if len(others) == 1 and others[0] // 2 != e // 2:
-            o = int(others[0])
-            if parts[e // 2][1:] == parts[o // 2][1:] and np.flatnonzero(near[o]).tolist() == [e]:
+    if END_PAIRS_SORTED:
+        only = _lone_near(ends, UNDER_CHAIN_JOIN_M)
+        for e, o in enumerate(only):
+            if o >= 0 and o // 2 != e // 2 and only[o] == e and parts[e // 2][1:] == parts[o // 2][1:]:
                 link[e] = o
+    else:
+        d = dnp.hypot(ends[:, None, 0] - ends[None, :, 0], ends[:, None, 1] - ends[None, :, 1])
+        near = d < UNDER_CHAIN_JOIN_M
+        np.fill_diagonal(near, False)
+        for e in range(2 * n):
+            others = np.flatnonzero(near[e])
+            if len(others) == 1 and others[0] // 2 != e // 2:
+                o = int(others[0])
+                if parts[e // 2][1:] == parts[o // 2][1:] and np.flatnonzero(near[o]).tolist() == [e]:
+                    link[e] = o
     out, used = [], set()
     for start in range(n):
         if start in used:
