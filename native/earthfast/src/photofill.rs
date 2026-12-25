@@ -62,6 +62,51 @@ fn resize_f(src: &[f32], h: usize, w: usize, oh: usize, ow: usize, kx: &[(usize,
     out
 }
 
+/// push_pull's last step (each channel's coarse plane doubled by resize_f and blended in by 1 - w) for the pixels it
+/// changes: where w is 1 the pixel stays as it is. The same sums per pixel, in resize_f's order.
+#[allow(clippy::too_many_arguments)]
+fn blend_up(out: &mut [f32], w: &[f32], coarse: &[f32], (h, wd): (usize, usize), (hh, ww): (usize, usize), nc: usize,
+            kx: &[(usize, Vec<f64>)], ky: &[(usize, Vec<f64>)]) {
+    let mut wide = vec![0f32; hh * wd * nc];
+    let mut made = vec![false; hh];
+    for j in 0..h {
+        let wrow = &w[j * wd..(j + 1) * wd];
+        if wrow.iter().all(|&v| v == 1.0) {
+            continue;
+        }
+        let (ymin, k) = &ky[j];
+        for y in *ymin..ymin + k.len() {
+            if made[y] {
+                continue;
+            }
+            made[y] = true;
+            let line = &coarse[y * ww * nc..(y + 1) * ww * nc];
+            for (o, (xmin, kk)) in wide[y * wd * nc..(y + 1) * wd * nc].chunks_exact_mut(nc).zip(kx) {
+                for (ch, v) in o.iter_mut().enumerate() {
+                    let mut ss = 0.0f64;
+                    for (x, &c) in kk.iter().enumerate() {
+                        ss += line[(x + xmin) * nc + ch] as f64 * c;
+                    }
+                    *v = ss as f32;
+                }
+            }
+        }
+        for (i, &wv) in wrow.iter().enumerate() {
+            if wv == 1.0 {
+                continue;
+            }
+            for ch in 0..nc {
+                let mut ss = 0.0f64;
+                for (y, &c) in k.iter().enumerate() {
+                    ss += wide[((y + ymin) * wd + i) * nc + ch] as f64 * c;
+                }
+                let q = (j * wd + i) * nc + ch;
+                out[q] = out[q] * wv + ss as f32 * (1.0 - wv);
+            }
+        }
+    }
+}
+
 /// buildings._push_pull: c (h, w, nc) float32 with weights w (h, w) in [0, 1]: every pixel with w < 1 blended toward
 /// a smooth fill from the weighted pyramid of the pixels around it.
 fn push_pull(c: Vec<f32>, w: &[f32], h: usize, wd: usize, nc: usize) -> Vec<f32> {
@@ -100,6 +145,10 @@ fn push_pull(c: Vec<f32>, w: &[f32], h: usize, wd: usize, nc: usize) -> Vec<f32>
     let mut out = c;
     let mut plane = vec![0f32; hh * ww];
     let (kx, ky) = (bilinear_coeffs(ww, ww * 2), bilinear_coeffs(hh, hh * 2));
+    if crate::fastk::on(crate::fastk::PHOTO) {
+        blend_up(&mut out, w, &coarse, (h, wd), (hh, ww), nc, &kx, &ky);
+        return out;
+    }
     for ch in 0..nc {
         for q in 0..hh * ww { plane[q] = coarse[q * nc + ch]; }
         let up = resize_f(&plane, hh, ww, hh * 2, ww * 2, &kx, &ky);

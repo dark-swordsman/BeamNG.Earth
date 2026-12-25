@@ -219,6 +219,9 @@ mod par;
 mod bc1fast;
 mod l0roads;
 mod groundphoto;
+mod fastk;
+mod fastpng;
+mod groundfast;
 mod genground;
 mod ggshapes;
 mod ggshade;
@@ -3059,6 +3062,49 @@ fn rf_noise3(x: f64, y: f64, z: f64) -> f64 {
 /// Photo origin and side in ENU, height grid origin and spacing, anchor latitude and longitude.
 type RockArea = (f64, f64, f64, f64, f64, f64, f64, f64);
 
+/// Per texel row of rock_core's photo the columns [a, b) outside which the ground is certainly under steep_a: a texel's
+/// central differences lie in the height cells its two neighbours each way are in, and a bilinear cell is nowhere
+/// steeper along an axis than its edges. A cell is flat where both axes' edges are under steep_a / sqrt(2) (less a
+/// margin past any rounding). fi, fj: each column's and row's (cell, weight).
+fn rock_spans(u: numpy::ndarray::ArrayView2<f64>, usp: f64, steep_a: f64, px: usize, fi: &[(usize, f64)],
+              fj: &[(usize, f64)]) -> Vec<(usize, usize)> {
+    let (ny, nx) = (u.nrows(), u.ncols());
+    let most = steep_a * std::f64::consts::FRAC_1_SQRT_2 * (1.0 - 1e-6) * usp.abs();
+    let mut steep = vec![false; (ny - 1) * (nx - 1)];
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let (a, b, c, d) = (u[[j, i]], u[[j, i + 1]], u[[j + 1, i]], u[[j + 1, i + 1]]);
+            // (not "<=": a hole's NaN counts as steep)
+            let flat = [b - a, d - c, c - a, d - b].iter().all(|v| v.abs() < most);
+            steep[j * (nx - 1) + i] = !flat;
+        }
+    }
+    let of = |f: &[(usize, f64)], q: usize| {
+        let (a, b) = (f[q.saturating_sub(1)].0, f[(q + 1).min(px - 1)].0);
+        (a.min(b).min(f[q].0), a.max(b).max(f[q].0))
+    };
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(px);
+    let mut last = (usize::MAX, usize::MAX);
+    for j in 0..px {
+        let (ja, jb) = of(fj, j);
+        if (ja, jb) == last {
+            out.push(out[j - 1]);
+            continue;
+        }
+        last = (ja, jb);
+        let cols: Vec<bool> = (0..nx - 1).map(|i| (ja..=jb).any(|q| steep[q * (nx - 1) + i])).collect();
+        let hit = |i: usize| {
+            let (ia, ib) = of(fi, i);
+            cols[ia..=ib].iter().any(|&v| v)
+        };
+        out.push(match (0..px).find(|&i| hit(i)) {
+            Some(a) => (a, (a..px).rev().find(|&i| hit(i)).unwrap_or(a) + 1),
+            None => (0, 0),
+        });
+    }
+    out
+}
+
 fn rock_core(img: numpy::ndarray::ArrayView3<u8>, u: numpy::ndarray::ArrayView2<f64>,
              (x0, y0, size, ux0, uy0, usp, lat, lon): RockArea) -> Option<numpy::ndarray::Array3<u8>> {
     let steep_a = 38.0_f64.to_radians().dtan();
@@ -3099,10 +3145,20 @@ fn rock_core(img: numpy::ndarray::ArrayView3<u8>, u: numpy::ndarray::ArrayView2<
         let j0 = f.floor();
         (j0 as usize, f - j0)
     }).collect();
+    // (quick: the texels where the height grid may be steep, a span a row; elsewhere k is 0 and the photo stays)
+    let spans = fastk::on(fastk::PHOTO).then(|| rock_spans(u, usp, steep_a, px, &fi, &fj));
+    let span = |j: usize| spans.as_ref().map_or((0, px), |s: &Vec<(usize, usize)>| s[j]);
     let mut h = vec![0.0f64; px * px];
     for j in 0..px {
         let (j0, wj) = fj[j];
-        for i in 0..px {
+        let (mut a, mut b) = (px, 0);
+        for q in j.saturating_sub(1)..=(j + 1).min(px - 1) {
+            let (qa, qb) = span(q);
+            if qa < qb {
+                (a, b) = (a.min(qa.saturating_sub(1)), b.max((qb + 1).min(px)));
+            }
+        }
+        for i in a..b.max(a) {
             let (i0, wi) = fi[i];
             h[j * px + i] = (u[[j0, i0]] * (1.0 - wi) + u[[j0, i0 + 1]] * wi) * (1.0 - wj)
                 + (u[[j0 + 1, i0]] * (1.0 - wi) + u[[j0 + 1, i0 + 1]] * wi) * wj;
@@ -3125,7 +3181,7 @@ fn rock_core(img: numpy::ndarray::ArrayView3<u8>, u: numpy::ndarray::ArrayView2<
     let mut kk = vec![0.0f64; px * px];
     let mut any = false;
     for j in 0..px {
-        for i in 0..px {
+        for i in span(j).0..span(j).1 {
             let gx = grad(i, 0, px, &|q| h[j * px + q]);
             let gy = grad(j, 0, px, &|q| h[q * px + i]);
             let sl = gx.dhypot(gy);
@@ -3146,7 +3202,7 @@ fn rock_core(img: numpy::ndarray::ArrayView3<u8>, u: numpy::ndarray::ArrayView2<
     let (one_m_desat, desat32, darken32) = ((1.0 - desat) as f32, desat as f32, darken as f32);
     let lw = (0.299f32, 0.587f32, 0.114f32);
     for j in 0..px {
-        for i in 0..px {
+        for i in span(j).0..span(j).1 {
             let q = j * px + i;
             let k = kk[q];
             if !(k > 0.01) {
@@ -4824,6 +4880,7 @@ fn road_corridors<'py>(py: Python<'py>, mut mask: numpy::PyReadwriteArray2<'py, 
     let mut m = mask.as_array_mut();
     let mut p = push.as_mut().map(|a| a.as_array_mut());
     let (n_r, n_c) = (m.shape()[0] as i64, m.shape()[1] as i64);
+    let quick = fastk::on(fastk::TREES);
     py.detach(|| {
         for k in 0..s.shape()[0] {
             let (a0, a1, b0, b1, hwk) = (s[[k, 0]], s[[k, 1]], s[[k, 2]], s[[k, 3]], h[k]);
@@ -4840,13 +4897,38 @@ fn road_corridors<'py>(py: Python<'py>, mut mask: numpy::PyReadwriteArray2<'py, 
             let (nx, ny) = (-ab1, ab0);
             let nl0 = nx.dhypot(ny);
             let nl = if nl0 != 0.0 { nl0 } else { 1.0 };
+            // (quick: a texel whose squared distance is past the corridor's by more than any rounding of the exact
+            // distance is out, one as far within is in: the exact distance only between, and where push needs it)
+            let near = quick && hwk > 1e-100 && hwk < 1e100;
+            let (d2_in, d2_out) = (hwk * hwk * (1.0 - 1e-12), hwk * hwk * (1.0 + 1e-12));
             for r in r0..r1 {
                 let gr = r as f64 + 0.5;
                 for c in c0..c1 {
+                    if near && p.is_none() && m[[r as usize, c as usize]] {
+                        continue;
+                    }
                     let gc = c as f64 + 0.5;
                     let t = (((gc - a0) * ab0 + (gr - a1) * ab1) / l2).clamp(0.0, 1.0);
                     let ox = gc - (a0 + t * ab0);
                     let oy = gr - (a1 + t * ab1);
+                    if near {
+                        let d2 = ox * ox + oy * oy;
+                        if d2 > d2_out {
+                            continue;
+                        }
+                        if d2 < d2_in {
+                            m[[r as usize, c as usize]] = true;
+                            match p.as_ref() {
+                                None => continue,
+                                Some(pa) => {
+                                    let was = pa[[2, r as usize, c as usize]] as f64;
+                                    if d2 > was * was * (1.0 + 1e-12) {
+                                        continue;       // (another road is nearer)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let d = ox.dhypot(oy);
                     let inside = d <= hwk;
                     if inside {
@@ -7430,6 +7512,11 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 306: genground::gg_fill_polys / gg_regions / gen_ground (the generated ground, BNE_GEN_GROUND: a block's 1 m base
     // colour from Sentinel-2 and the map's regions instead of a 1 m aerial photo; server/genground.py)
     genground::register(m)?;
+    m.add_function(wrap_pyfunction!(fastk::set_fast_kernels, m)?)?;
+    m.add_function(wrap_pyfunction!(fastpng::png_grey16, m)?)?;
+    m.add_function(wrap_pyfunction!(fastpng::png_mask, m)?)?;
+    m.add_function(wrap_pyfunction!(groundfast::gg_canopy, m)?)?;
+    m.add_function(wrap_pyfunction!(groundfast::gg_cells, m)?)?;
     host::register(m)?;
     netfetch::register(m)?;
     // 307: gen_ground(..., gr, gc): its sampling lattices on the global texel grid, the caller's square with a halo

@@ -560,6 +560,82 @@ def limit_near_segs(segs, pt):
     return float(roads._seg_dist(p, segs[0], segs[1]).min()) <= LIMIT_NEAR_M
 
 
+# (fork experiment BNGE_RAIL_BRIDGE_MEMO: level_bridge's answer kept by its whole input (the frame, the bridge, the road
+# and the crossing's exact bytes, the elevation it read), each layer's height limits kept in the frame. A bridge lies in
+# up to nine windows of railprofile's lattice, and every one asked the same roads under it again: level_bridges was four
+# fifths of a window's CPU in downtown Chicago. An answer read short is kept for no later build: revisit.held, the
+# asking build's own for a few seconds with its faults said again (BNGE_RAIL_SHORT_JOB), else not at all.)
+RAIL_BRIDGE_MEMO = bool(os.environ.get("BNGE_RAIL_BRIDGE_MEMO"))
+RAIL_BRIDGE_MEMO_MAX = 50000     # answers kept (~150 bytes each), the oldest let go
+_LB_MEMO = {}
+
+
+def _frame_id(frame):
+    return np.asarray(frame.origin, np.float64).tobytes() + np.asarray(frame.rot, np.float64).tobytes()
+
+
+def _level_bridge_kept(frame, fkey, bridge_xy, line, pt):
+    """level_bridge(frame, bridge_xy, line, the arc of pt along line), kept (RAIL_BRIDGE_MEMO)."""
+    import hashlib
+    import revisit
+    h = hashlib.blake2b(fkey, digest_size=20)
+    for a in (bridge_xy, line, pt):
+        a = np.ascontiguousarray(a, np.float64)
+        h.update(b"%d;" % a.size)
+        h.update(a)
+    key = (RAW_ELEV, h.digest())        # (the elevation itself, not its id: another Dem's answers are never these)
+    got = _LB_MEMO.get(key)
+    if got is not None:
+        return got
+    got = revisit.held(("level_bridge", key))
+    if got is not None:
+        return got[0]
+    sure = [True]
+
+    def elev(la, lo, _raw=RAW_ELEV):
+        # (a read that raised or gave no height answers False too: asked again next time, as before)
+        try:
+            z = np.asarray(_raw(la, lo), np.float64)
+        except Exception:
+            sure[0] = False
+            raise
+        sure[0] = sure[0] and bool(np.isfinite(z).all())
+        return z
+    with revisit.scope() as b:
+        got = level_bridge(frame, bridge_xy, line, float(np.clip(_seg_arc(line, pt), 0.0, 1e9)), elev)
+    if not sure[0]:
+        return got
+    if b.complete:
+        while len(_LB_MEMO) >= RAIL_BRIDGE_MEMO_MAX:
+            try:
+                _LB_MEMO.pop(next(iter(_LB_MEMO)), None)
+            except (StopIteration, RuntimeError):       # (another thread's)
+                break
+        _LB_MEMO[key] = got
+    else:
+        revisit.hold(("level_bridge", key), (got,), b)
+    return got
+
+
+def _height_limits_kept(frame, fkey, cells):
+    """height_limits, each layer's kept on it for the frame (an anchor or two) and its lines (the list they are)."""
+    out = []
+    for feats in cells:
+        if feats is None or len(feats) == 0:
+            continue
+        lines = roads.height_limit_lines(feats)
+        if not lines:
+            continue
+        memos = feats.__dict__.setdefault("_rail_height_limits", [])
+        got = next((v for src, k, v in list(memos) if src is lines and k == fkey), None)
+        if got is None:
+            got = height_limits(frame, [feats])
+            memos.append((lines, fkey, got))
+            del memos[:-2]
+        out.extend(got)
+    return out
+
+
 def level_bridges(frame, cells, rails, reach_box):
     """rails with each short bridge part over a road on level ground (level_bridge) made a ground part: the road then
     crosses it at grade (a level crossing) instead of being dug under it."""
@@ -568,7 +644,9 @@ def level_bridges(frame, cells, rails, reach_box):
     ways = [ln for ln, _hw in crossings(frame, cells, reach_box, reach=0.0)]
     if not ways:
         return rails
-    limits = height_limits(frame, cells)        # (a road with a height limit under it is under a bridge: never a crossing)
+    fkey = _frame_id(frame) if RAIL_BRIDGE_MEMO else None
+    limits = _height_limits_kept(frame, fkey, cells) if RAIL_BRIDGE_MEMO else \
+        height_limits(frame, cells)             # (a road with a height limit under it is under a bridge: never a crossing)
     near_limit = (lambda pt, _s=limit_segs(limits): limit_near_segs(_s, pt)) if RAIL_LIMIT_VEC else \
         (lambda pt: limit_near(limits, pt))
     short = [k for k, (_fid, c, kind, xy) in enumerate(rails)
@@ -587,7 +665,8 @@ def level_bridges(frame, cells, rails, reach_box):
         if k in hits_of:
             for g in sorted(hits_of[k]):
                 line, hits = ways[g], hits_of[k][g]
-                if hits and level_bridge(frame, xy, line, float(np.clip(_seg_arc(line, hits[0][2]), 0.0, 1e9))) \
+                if hits and (_level_bridge_kept(frame, fkey, xy, line, hits[0][2]) if RAIL_BRIDGE_MEMO else
+                             level_bridge(frame, xy, line, float(np.clip(_seg_arc(line, hits[0][2]), 0.0, 1e9)))) \
                         and not near_limit(hits[0][2]):
                     kind = "ground"
                     break

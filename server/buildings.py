@@ -8076,12 +8076,35 @@ def photo_mask(frame, x0, y0, size, px, md):
     return np.asarray(img) > 0
 
 
+# (fork experiment BNGE_LOTS_AT_ONCE, as surface.lot_pads: the photo's building rings of a layer worked out once)
+PHOTO_RINGS_KEPT = os.environ.get("BNGE_LOTS_AT_ONCE", "0") == "1"
+
+
 def _photo_candidates(f, frame, x0, y0, size):
     """Rows of f (a cell's buildings) whose outer ring's box meets the square [x0, x0 + size]² and that come first
     among the rows of their id, ascending, with their outer rings' coordinate ranges [a, b): photo_mask's buildings, its test made for all rows at once (one ring at a
     time it was ~19k Python steps a block, most of a block photo's roof mask; 2026-10-23)."""
+    if PHOTO_RINGS_KEPT:       # (kept with the layer, for the frame last asked about)
+        fkey = (np.asarray(frame.origin, np.float64).tobytes(), np.asarray(frame.rot, np.float64).tobytes()) \
+            if hasattr(frame, "origin") and hasattr(frame, "rot") else None
+        kept = f.__dict__.get("_photo_rings") if fkey is not None else None
+        if kept is None or kept[0] != fkey:
+            kept = (fkey, _photo_rings(f, frame))
+            if fkey is not None:
+                f.__dict__["_photo_rings"] = kept
+        rows, a, b, e_lo, e_hi, n_lo, n_hi = kept[1]
+    else:
+        rows, a, b, e_lo, e_hi, n_lo, n_hi = _photo_rings(f, frame)
+    if len(rows) == 0:
+        return rows, a, b
+    inside = ~((e_hi < x0) | (e_lo > x0 + size) | (n_hi < y0) | (n_lo > y0 + size))
+    return rows[inside], a[inside], b[inside]
+
+
+def _photo_rings(f, frame):
+    """_photo_candidates' rows with their ranges and boxes: (rows, a, b, e_lo, e_hi, n_lo, n_hi)."""
     m = len(f.kind)
-    none = (np.zeros(0, np.int64),) * 3
+    none = (np.zeros(0, np.int64),) * 3 + (np.zeros(0),) * 4
     if m == 0:
         return none
     p = f.part_off[:-1]
@@ -8105,8 +8128,7 @@ def _photo_candidates(f, frame, x0, y0, size):
     e_hi[order] = mapgeom._reduce(np.maximum, xy[:, 0], a[order], b[order])
     n_lo[order] = mapgeom._reduce(np.minimum, xy[:, 1], a[order], b[order])
     n_hi[order] = mapgeom._reduce(np.maximum, xy[:, 1], a[order], b[order])
-    inside = ~((e_hi < x0) | (e_lo > x0 + size) | (n_hi < y0) | (n_lo > y0 + size))
-    return rows[inside], a[inside], b[inside]
+    return rows, a, b, e_lo, e_hi, n_lo, n_hi
 
 
 def fill_photo(rgb, mask, size, px):

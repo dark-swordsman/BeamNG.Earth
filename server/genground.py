@@ -611,6 +611,9 @@ def polygons(frame, x0, y0, size, px, feats_list, more=None):
     top = y0 + size
     items = []          # (order, -area, id, part, kind, [rings as texel (col, row)], (Features, row, cell))
     seen = set()
+    if LAYER_MEMO:
+        items = _poly_items(frame, x0, y0, size, feats_list)
+        feats_list = ()
     for entry in feats_list:
         layer, f = entry[0], entry[1]
         key = entry[2] if len(entry) > 2 else None
@@ -665,6 +668,8 @@ def polygons(frame, x0, y0, size, px, feats_list, more=None):
                 aring.append(aring[-1] + len(r))
         apoly.append(len(aring) - 1)
     pts = np.ascontiguousarray(np.concatenate(pts), np.float64)
+    if LAYER_MEMO:              # (the rings are the layers' own metres: to texels all at once, the same per point)
+        pts = _to_texels(pts, x0, top, t)
     ring_off = np.asarray(ring_off, np.int64)
     poly_off = np.asarray(poly_off, np.int64)
     fast._ef.gg_fill_polys(poly, pts, ring_off, poly_off, np.arange(1, len(kinds) + 1, dtype=np.uint32))
@@ -774,6 +779,8 @@ def lines(frame, x0, y0, size, px, roads_list, water_list, infra_list):
     t = size / px
     top = y0 + size
     pts, offs, halves, kinds, keys, seen = [], [0], [], [], [], set()
+    if LAYER_MEMO:
+        return _lines_kept(frame, x0, y0, size, px, roads_list, water_list, infra_list)
     items = sorted(line_items(roads_list, water_list, infra_list), key=lambda it: it[:2])
     xys = {}
     for order, fid, kind, half, f, i in items:
@@ -801,12 +808,145 @@ def lines(frame, x0, y0, size, px, roads_list, water_list, infra_list):
     return line, np.asarray(kinds, np.uint8)
 
 
+# (fork experiment BNGE_GROUND_LAYER_MEMO: what polygons() and lines() decide about a map layer that no square changes,
+# kept on the layer: each polygon's kind (its tags' JSON was parsed again for every block and far square: 5,000 a block
+# downtown), and in the frame (feats.xy_in's own array, an anchor or two) each part's rings, box and area. A square then
+# tests the boxes at once and touches only what reaches it. The order, the first copy taken of a feature several cells
+# hold, and every number stay as polygons() / lines() make them.)
+LAYER_MEMO = bool(os.environ.get("BNGE_GROUND_LAYER_MEMO"))
+
+
+def _in_frame(f, name, frame, make):
+    """make(xy) kept on layer f under name for the frame's coordinates xy (f.xy_in's array itself; two frames)."""
+    xy = f.xy_in(frame)
+    d = getattr(f, "__dict__", None)
+    if d is None:
+        return make(xy)
+    kept = d.setdefault(name, [])
+    for was, got in list(kept):
+        if was is xy:
+            return got
+    got = make(xy)
+    kept.append((xy, got))
+    del kept[:-2]
+    return got
+
+
+def _to_texels(pts, x0, top, t):
+    return np.ascontiguousarray(np.stack([(pts[:, 0] - x0) / t, (top - pts[:, 1]) / t], 1), np.float64)
+
+
+def _box(r):
+    return r[:, 0].min(), r[:, 0].max(), r[:, 1].min(), r[:, 1].max()
+
+
+def _poly_rows(layer, f):
+    """[(row, kind, order, id)] of layer f's polygons that draw something (polygon_kind)."""
+    out = []
+    for i in np.flatnonzero(np.asarray(f.kind) == 3).tolist():
+        kind, order = polygon_kind(layer, f, i)
+        if kind != 255:
+            out.append((i, int(kind), order, str(f.ids[i])))
+    return out
+
+
+def _poly_parts(layer, f, xy):
+    """(entries [(order, id, part, kind, part's rings, row)], boxes (n, 4) w e s n, {(id, part)} of every part,
+    [area or None]) of f's drawn polygons in the frame coordinates xy, the first copy of each (id, part)."""
+    entries, boxes, seen = [], [], set()
+    for i, kind, order, fid in _memo(f, "_gg_poly_rows_" + layer, lambda: _poly_rows(layer, f)):
+        for pi, part in enumerate(f.parts(i, xy)):
+            if not part or (fid, pi) in seen:
+                continue
+            seen.add((fid, pi))
+            outer = np.asarray(part[0], np.float64)
+            if outer.shape[0] < 3:
+                continue
+            entries.append((order, fid, pi, kind, part, i))
+            boxes.append(_box(outer))
+    return entries, np.asarray(boxes, np.float64).reshape(-1, 4), seen, [None] * len(entries)
+
+
+def _poly_items(frame, x0, y0, size, feats_list):
+    """polygons()' items, their rings in the frame's metres (_to_texels)."""
+    items, before = [], {}
+    x1, top = x0 + size, y0 + size
+    for entry in feats_list:
+        layer, f = entry[0], entry[1]
+        key = entry[2] if len(entry) > 2 else None
+        if f is None or not len(f) or not _memo(f, "_gg_poly_rows_" + layer, lambda: _poly_rows(layer, f)):
+            continue
+        entries, b, seen, areas = _in_frame(f, "_gg_poly_parts_" + layer, frame, lambda xy: _poly_parts(layer, f, xy))
+        earlier = before.setdefault(layer, [])
+        for n in np.flatnonzero(~((b[:, 1] < x0) | (b[:, 0] > x1) | (b[:, 3] < y0) | (b[:, 2] > top))).tolist():
+            order, fid, pi, kind, part, i = entries[n]
+            if any((fid, pi) in s for s in earlier):    # (an earlier cell's copy, wherever it lies)
+                continue
+            area = areas[n]
+            if area is None:
+                outer = np.asarray(part[0], np.float64)
+                x, y = outer[:, 0], outer[:, 1]
+                area = areas[n] = abs(float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]) + x[-1] * y[0] - x[0] * y[-1])) / 2.0
+            rings = [np.asarray(r, np.float64)[:, :2] for r in part if len(r) >= 3]
+            items.append((order, -area, fid, pi, kind, rings, (layer, f, i, key)))
+        earlier.append(seen)
+    return items
+
+
+def _line_parts(layer, f, xy):
+    """(entries [(order, id, kind, half, ring)], boxes (n, 4), halves (n,), {(order, id)} of every item) of f's lines
+    (_line_rows) in the frame coordinates xy, the first copy of each (order, id)."""
+    entries, boxes, seen = [], [], set()
+    for order, fid, kind, half, i in _memo(f, "_gg_lines_v1", lambda: _line_rows(layer, f)):
+        if (order, fid) in seen:
+            continue
+        seen.add((order, fid))
+        for part in f.parts(i, xy):
+            for ring in part:
+                r = np.asarray(ring, np.float64)
+                if len(r) >= 2:
+                    entries.append((order, fid, kind, half, r))
+                    boxes.append(_box(r))
+    return (entries, np.asarray(boxes, np.float64).reshape(-1, 4), np.array([e[3] for e in entries], np.float64), seen)
+
+
+def _lines_kept(frame, x0, y0, size, px, roads_list, water_list, infra_list):
+    """lines() from what each layer keeps (_line_parts)."""
+    t = size / px
+    top = y0 + size
+    hits, before = [], []
+    for layer, fs in (("roads", roads_list), ("infrastructure", infra_list), ("water", water_list)):
+        for f in fs:
+            if f is None or not len(f) or not _memo(f, "_gg_lines_v1", lambda f=f, layer=layer: _line_rows(layer, f)):
+                continue
+            entries, b, h, seen = _in_frame(f, "_gg_line_parts", frame,
+                                            lambda xy, f=f, layer=layer: _line_parts(layer, f, xy))
+            out = (b[:, 1] < x0 - h) | (b[:, 0] > x0 + size + h) | (b[:, 3] < y0 - h) | (b[:, 2] > top + h)
+            for n in np.flatnonzero(~out).tolist():
+                e = entries[n]
+                if not any(e[:2] in s for s in before):
+                    hits.append(e)
+            before.append(seen)
+    line = np.zeros((px, px), np.uint32)
+    if not hits:
+        return line, np.zeros(0, np.uint8)
+    hits.sort(key=lambda e: e[:2])          # (stable: a line's rings in their order)
+    offs = np.cumsum([0] + [len(e[4]) for e in hits], dtype=np.int64)
+    fast._ef.gg_fill_lines(line, _to_texels(np.concatenate([e[4][:, :2] for e in hits]), x0, top, t), offs,
+                           np.array([e[3] / t for e in hits], np.float64), np.arange(1, len(hits) + 1, dtype=np.uint32))
+    return line, np.asarray([e[2] for e in hits], np.uint8)
+
+
 def canopy_grid(mx, my, rasters):
     """The canopy height (m, uint8; CANOPY_NODATA where none) at the texels (Web-Mercator metres mx, my: _grid's)
     from the cells' canopy Rasters (EPSG:3857, nearest pixel)."""
     out = np.full(mx.shape, CANOPY_NODATA, np.uint8)
     if not rasters:
         return out
+    if fast.FAST_GROUND and mx.ndim == 2 and all(r is None or (r.data.ndim == 2 and r.data.dtype == np.uint8)
+                                                 for r in rasters):
+        return fast._ef.gg_canopy(mx, my, [(r.data, float(r.x0), float(r.y0), float(r.dx), float(r.dy),
+                                            int(r.nodata or 0)) for r in rasters if r is not None], CANOPY_NODATA)
     for r in rasters:
         if r is None:
             continue
@@ -1358,22 +1498,32 @@ def shade(rgb, frame, x0, y0, size, px, kind, region, canopy, md, dem, imagery, 
     mx, my = fields["mx"], fields["my"]
     nz = 1 << mapcells.ZOOM
     span = 2 * np.pi * R_MERC
-    tx = np.clip(np.floor((mx + np.pi * R_MERC) / span * nz), 0, nz - 1).astype(np.int64)
-    ty = np.clip(np.floor((np.pi * R_MERC - my) / span * nz), 0, nz - 1).astype(np.int64)
-    code = tx * nz + ty
-    cells = np.unique(code)
-    cellmap = np.full((px, px), 255, np.uint8)
+    got = fast._ef.gg_cells(mx, my, np.pi * R_MERC, span, nz) if fast.FAST_GROUND else None
+    if got is not None:         # (the cells' codes and each texel's number among them, in one pass)
+        cells, number = got
+        lut = np.full(256, 255, np.uint8)
+    else:
+        tx = np.clip(np.floor((mx + np.pi * R_MERC) / span * nz), 0, nz - 1).astype(np.int64)
+        ty = np.clip(np.floor((np.pi * R_MERC - my) / span * nz), 0, nz - 1).astype(np.int64)
+        code = tx * nz + ty
+        cells = np.unique(code).tolist()
+        cellmap = np.full((px, px), 255, np.uint8)
     rows = []
     dem = _usable_dem(dem)
-    for cd in cells.tolist():
+    for q, cd in enumerate(cells):
         key = mapcells.CellKey(mapcells.ZOOM, int(cd // nz), int(cd % nz))
         row, _info = cell_sun(key, imagery, md, dem, pending, missing)
         if row is None or len(rows) >= 254:
             continue
-        cellmap[code == cd] = len(rows)
+        if got is not None:
+            lut[q] = len(rows)
+        else:
+            cellmap[code == cd] = len(rows)
         rows.append(row)
     if not rows:
         return rgb, region
+    if got is not None:
+        cellmap = lut[number]
     suns = np.ascontiguousarray(np.stack(rows), np.float32)
     t = size / px
     dn, r0, c0, step, steps = None, 0, 0, SHADE_NODE, int(SHADE_PAD_M / (SHADE_NODE * t))
@@ -1635,6 +1785,11 @@ FADE_NEAR_M = 1.0               # a mip texel this fine or finer: all forest flo
 FADE_FAR_M = 2.0                # ... this coarse or coarser: the canopy's colour (the plain photo's L2 on: 2 m)
 FAR_SQ_MAX = 32
 FAR_RETRY_S = 60.0
+# (fork experiment BNGE_FAR_SQ_ONCE: _far_shared)
+FAR_ONCE = bool(os.environ.get("BNGE_FAR_SQ_ONCE"))
+FAR_ONCE_DIR = "farsq"          # under the cache folder: the squares the far-tile processes share
+FAR_ONCE_WAIT_S = 30.0          # s a process waits for the one rendering a square, then renders it itself
+FAR_ONCE_KEEP_S = 3600.0        # a shared square's file is removed this long after it was written (by the next writer)
 _far_sq = {}                    # key -> (time, complete, rgb (n, n, 3), used, pending markers)
 _far_lock = threading.Lock()
 _far_tl = threading.local()     # .on: inside render_far (tree_floor neither waits for nor asks for trees)
@@ -1673,8 +1828,9 @@ def far_key(md, trees):
             FADE_NEAR_M, FADE_FAR_M, ver, bool(trees))
 
 
-def _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share=1.0):
-    """(rgb, used, complete, pending markers) of the anchor grid's square (i, j) at ts m texels (memoized)."""
+def _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share=1.0, store=None):
+    """(rgb, used, complete, pending markers) of the anchor grid's square (i, j) at ts m texels (memoized).
+    store: (cache folder, key(i, j)) of the far-tile processes' shared squares (blockworker.far_square_store), or None."""
     org = tuple(round(float(v), 6) for v in np.asarray(getattr(frame, "origin", (0.0, 0.0, 0.0))).ravel()[:3])
     key = (org, i, j, ts, _fit_key("far", imagery, md, None), id(surface), id(widths), bool(veg), round(share, 6))
     now = _now()
@@ -1687,6 +1843,22 @@ def _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share=1.0):
         if not got[1]:
             revisit.fault()
         return got[2], got[3], got[1], got[4], got[5]
+    got = None
+    if FAR_ONCE and store is not None:
+        got = _far_shared(store, (i, j, ts, round(share, 6), key[4]), imagery,
+                          lambda: _far_made(imagery, frame, i, j, ts, md, surface, widths, veg, share))
+    if got is None:
+        got = _far_made(imagery, frame, i, j, ts, md, surface, widths, veg, share)
+    with _far_lock:
+        while len(_far_sq) >= FAR_SQ_MAX:
+            _far_sq.pop(next(iter(_far_sq)))
+        _far_sq[key] = got
+    return got[2], got[3], got[1], got[4], got[5]
+
+
+def _far_made(imagery, frame, i, j, ts, md, surface, widths, veg, share):
+    """_far_square's memo entry, rendered: (time, complete, rgb, used, pending markers, canopy rgb or None)."""
+    now = _now()
     n = int(round(FAR_SQ_M / ts))
     pend = set()
     cout = []
@@ -1700,11 +1872,103 @@ def _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share=1.0):
         _far_tl.on = False
     complete = GEN_PENDING not in pend and revisit.saveable(rb)
     pend.discard(GEN_PENDING)
-    with _far_lock:
-        while len(_far_sq) >= FAR_SQ_MAX:
-            _far_sq.pop(next(iter(_far_sq)))
-        _far_sq[key] = (now, complete and not pend, rgb, used, frozenset(pend), cout[0] if cout else None)
-    return rgb, used, complete and not pend, frozenset(pend), cout[0] if cout else None
+    return now, complete and not pend, rgb, used, frozenset(pend), cout[0] if cout else None
+
+
+# The far-tile processes' shared squares (BNGE_FAR_SQ_ONCE). A tile is cut from the 1 to 4 squares it touches and each
+# process keeps its own, so every far-tile process rendered nearly every square for itself: 41 squares were rendered 122
+# times over a drive (docs/research/server-cpu-02-ground.md). Here one process renders a square while the others wait for
+# it, and all of them map its file (one copy in memory, the system's page cache). A square's file is under the key of
+# what it is made from (blockworker.far_square_store: what its tiles' textures are keyed on); a square made short is
+# shared as the memory shares it: for FAR_RETRY_S from its render, and not once a region it waits for is ready.
+def _far_shared(store, what, imagery, make):
+    """A square's memo entry from its shared file, or make()'s, written there. None: no key, render it without."""
+    import xproc
+    folder, key_of = store
+    try:
+        k = key_of(what)
+    except Exception as e:      # (no key: rendered here, not shared)
+        log.debug("far square %s: no key: %s: %s", what[:2], type(e).__name__, e)
+        return None
+    folder = os.path.join(folder, FAR_ONCE_DIR)
+    path = os.path.join(folder, k + ".json")
+
+    def ready():
+        got = _far_read(path)
+        if got is not None and (got[1] or (_now() - got[0] < FAR_RETRY_S and not _any_ready(imagery, got[4]))):
+            return got
+        return None
+    got, mine = xproc.once(path + ".lock", ready, FAR_ONCE_WAIT_S, patient=True)
+    if got is not None:
+        if not got[1]:
+            revisit.fault()     # (as the memory's short square)
+        return got
+    try:
+        got = make()
+        try:
+            if key_of(what) != k:       # (the map data changed while it was made: not the square of either key)
+                return got
+            _far_write(folder, k, got)
+            kept = _far_read(path)      # (its file mapped in place of this process's own copy)
+            if kept is not None and kept[1] == got[1] and kept[3] == got[3] and kept[4] == got[4]:
+                got = (got[0], *kept[1:])
+        except Exception as e:  # (not shared rather than no ground)
+            log.debug("far square %s: not shared: %s: %s", what[:2], type(e).__name__, e)
+        return got
+    finally:
+        if mine:
+            xproc.release(path + ".lock")
+
+
+def _far_read(path):
+    """The memo entry of a shared square's file, or None (none there, cut short, from the future)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        age = time.time() - float(d["t"])
+        n, two = int(d["n"]), bool(d["canopy"])
+        name = str(d["pixels"])
+        if age < 0.0 or os.path.basename(name) != name:
+            return None
+        px = np.memmap(os.path.join(os.path.dirname(path), name), np.uint8, "r", shape=(2 if two else 1, n, n, 3))
+        px = np.asarray(px)
+        return (_now() - age, bool(d["complete"]), px[0], {str(a): int(v) for a, v in d["used"]},
+                frozenset(_marker(m) for m in d["pend"]), px[1] if two else None)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _marker(m):
+    return tuple(_marker(v) for v in m) if isinstance(m, list) else m
+
+
+def _far_write(folder, k, got):
+    """A square's memo entry written as its shared file; the files older than FAR_ONCE_KEEP_S removed."""
+    import staging
+    at, complete, rgb, used, pend, canopy = got
+    age = _now() - at
+    os.makedirs(folder, exist_ok=True)
+    wall = time.time()
+    for name in os.listdir(folder):
+        p = os.path.join(folder, name)
+        try:
+            if wall - os.stat(p).st_mtime > FAR_ONCE_KEEP_S:
+                os.remove(p)
+        except OSError:         # (gone already, or held open on Windows: the next writer's)
+            pass
+    name = f"{k}.{os.getpid()}.{time.time_ns()}.rgb"
+    with open(os.path.join(folder, name), "xb") as fh:
+        for a in (rgb,) if canopy is None else (rgb, canopy):
+            a = np.ascontiguousarray(a)
+            if a.dtype != np.uint8 or a.shape != rgb.shape or a.shape != (len(a), len(a), 3):
+                raise ValueError(f"a square of {a.shape} {a.dtype}")
+            fh.write(memoryview(a).cast("B"))
+    d = {"t": wall - age, "complete": bool(complete), "n": len(rgb), "canopy": canopy is not None, "pixels": name,
+         "used": [[str(a), int(v)] for a, v in (used or {}).items()], "pend": sorted(pend, key=repr)}
+    tmp = os.path.join(folder, f"{name}.tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(d, fh, default=int)       # (a marker's numpy integers)
+    staging.replace_cached(tmp, os.path.join(folder, k + ".json"))
 
 
 def _any_ready(imagery, markers):
@@ -1747,7 +2011,8 @@ def far_fetch(x0, y0, size, px, level):
     return out
 
 
-def render_far(imagery, frame, x0, y0, size, px, md, surface, widths=None, pending=None, veg=None, level=0):
+def render_far(imagery, frame, x0, y0, size, px, md, surface, widths=None, pending=None, veg=None, level=0,
+               store=None):
     """(rgb (px, px, 3), sources used) of a far tile's square [x0, x0 + size]^2 of the anchor frame (its gutter square)
     cut from the generated ground's squares (bilinear at its texel centres), or None (off, or past FAR_MAX_T: the
     plain photo then). The squares' imagery markers still to come go into pending. level: the tile's (its floor's
@@ -1764,7 +2029,8 @@ def render_far(imagery, frame, x0, y0, size, px, md, surface, widths=None, pendi
     used_all = {}
     for j in range(j0, j1 + 1):
         for i in range(i0, i1 + 1):
-            rgb, used, complete, pend, crgb = _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share)
+            rgb, used, complete, pend, crgb = _far_square(imagery, frame, i, j, ts, md, surface, widths, veg, share,
+                                                         store)
             squares.append((rgb, crgb))
             for s, v in (used or {}).items():
                 used_all[s] = used_all.get(s, 0) + v

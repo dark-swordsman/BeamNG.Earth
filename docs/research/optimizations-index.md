@@ -87,6 +87,23 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Saved ground found again after a restart | `BNGE_BLOCK_KEY_STABLE`, `BNGE_BLOCK_PADS_PAINTED` | second return visit 669 -> 602 core-s, first graded ground 33 -> 6 s | drive (1) | [05](server-ram-05-block-keys.md) |
 | Weekly map build taken once a month | `BNGE_PIN_HOLD_DAYS=30` | first return visit 1,152 -> 1,039 core-s | drive (1) | [05](server-ram-05-block-keys.md) |
 
+## Server: ground, photos, far tiles, railways
+
+Test inputs and what is not covered: the table in [cpu-02](server-cpu-02-ground.md). None has been through a whole drive.
+
+| Optimisation | Switch | Gain | State | More |
+|---|---|---|---|---|
+| Far workers share ground squares instead of each rendering them | `BNGE_FAR_SQ_ONCE` | 4 workers: 1.91 -> 0.62 CPU-s a square; ~58 CPU-s a drive (estimate) | isolated | [cpu-02](server-cpu-02-ground.md) |
+| Ground and photo kernels in quicker forms (needs rebuilt kernels) | `BNGE_FAST_KERNELS=1` | block photo 1.97 -> 1.38 CPU-s | isolated | [cpu-02](server-cpu-02-ground.md) |
+| Block pictures through a quicker PNG encoder (needs rebuilt kernels) | `BNGE_FAST_PNG` | height map 21.9 -> 4.7 ms, a third smaller; game reading them not tested | isolated | [cpu-02](server-cpu-02-ground.md) |
+| Bridge heights that rails ask for kept | `BNGE_RAIL_BRIDGE_MEMO` | 205 windows 5.2 -> 1.55 CPU-s, with `BNGE_RAIL_LIMIT_VEC` | isolated | [cpu-02](server-cpu-02-ground.md) |
+| Short track window made once per build | `BNGE_RAIL_SHORT_JOB` | gain not measured | built | [cpu-02](server-cpu-02-ground.md) |
+| Lots and building rings worked out once per layer | `BNGE_LOTS_AT_ONCE` | part of the photo gain | isolated | [cpu-02](server-cpu-02-ground.md) |
+| What a map layer draws in the ground kept | `BNGE_GROUND_LAYER_MEMO` | part of the photo gain | isolated | [cpu-02](server-cpu-02-ground.md) |
+| Ramp gores look only at nearby carriageways | `BNGE_GORES_NEAR` | 0.85 -> 0.11 CPU-s for four squares | isolated | [cpu-02](server-cpu-02-ground.md) |
+| One process builds a tree cell | `BNGE_VEG_ONCE` | gain not measured | built | [cpu-02](server-cpu-02-ground.md) |
+| Foreign photo services not asked far inside another country | `BNGE_PHOTO_ABROAD_SKIP` | Chicago: 120 s of timed-out waiting avoided (estimate); can change photos near borders | built | [cpu-02](server-cpu-02-ground.md) |
+
 ## In the game (mod)
 
 | Optimisation | Switch | Gain | State | More |
@@ -110,14 +127,14 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 ## Cost by feature: what a player could switch off
 
 For players who would trade quality for speed. CPU of one traced first-visit drive (cold downtown Chicago in the game, 1 run, 8 GB
-setup), so rough. "Own switch" was checked in the server's options (`server/earthargs.py`) only, not in the in-game menu.
+setup), so rough. Switches: the server's options (`server/earthargs.py`) and the mod's settings (`settings.lua`), both checked.
 
 | Feature | CPU | Own switch today | What is lost |
 |---|---|---|---|
 | Traffic road graph | 160 s | `--traffic` | Where AI cars can drive |
-| Highway signs | 86 s | none found | Signs |
-| Trees | at least 18 s | `--trees` | Trees |
-| Railways | not known; may be large in ground planning | none found | Tracks and the ground shaped for them |
+| Signs (all kinds together) | 86 s | in the game's settings: highway, direction, town and road signs | Signs |
+| Trees | at least 18 s | `--trees` (server); amount and distance in the menu | Trees |
+| Railways | downtown Chicago, recorded jobs, 1 run each: road tiles 65.3 → 55.1 s (17 jobs), ground plans 25.5 → 21.6 s (4 jobs) | **new:** `BNE_RAILWAYS=off` (in the cache keys; not in the menu yet) | Tracks, stations, crossings, and the ground shaped for them |
 | Distant scenery | about 210 s | `--far-radius` (distance) | View distance |
 | Buildings | inside the road tiles' 302 s, not split out | `--buildings` | Buildings |
 

@@ -173,6 +173,11 @@ WC = {"tree": 10, "shrub": 20, "grass": 30, "crop": 40, "built": 50, "bare": 60,
       "water": 80, "wetland": 90, "mangrove": 95, "moss": 100}
 
 
+# (fork experiment BNGE_VEG_ONCE: Vegetation._load)
+ONCE = bool(os.environ.get("BNGE_VEG_ONCE"))
+ONCE_WAIT_S = 30.0           # s a process waits for the one building a cell, then builds it itself
+
+
 @dataclass
 class Items:
     lon: np.ndarray
@@ -473,7 +478,7 @@ class Vegetation:
                 self._mem[mk] = items
                 self._mem.move_to_end(mk)
                 if short:
-                    self._short_at[mk] = time.monotonic()
+                    self._short_at[mk] = time.monotonic() - getattr(self._tl, "short_age", 0.0)
                 else:
                     self._short_at.pop(mk, None)
                 while len(self._mem) > MEM_CELLS:
@@ -693,19 +698,83 @@ class Vegetation:
         self._tl.short = True
         revisit.fault(here=True)
 
+    FIELDS = ("lon", "lat", "height", "radius", "kind", "group", "rank", "yaw", "scale")
+
+    def _kept(self, p):
+        """The Items of cell file p, or None: none there, damaged, or built with other road surface verdicts."""
+        if not (p and os.path.exists(p)):
+            return None
+        # (a damaged file, empty or cut short after a crash: removed and built again, staging.read_npz)
+        got = staging.read_npz(p, lambda f: _with_rs(_with_sources(Items(*(f[n] for n in self.FIELDS)), f), f),
+                               "trees cell")
+        # (the aerial's verdicts on its roads now, rs_tag of the home cells it was built with: another, a verdict
+        # learned since, and it is built again)
+        return got if got is not None and rs_tag(got.rs[0]) == got.rs[1] else None
+
+    def _save(self, p, items, compress=True, **more):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = f"{p}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp, "wb") as fh:
+            extra = {n: getattr(items, n) for n in SOURCE_FIELDS} if items.source is not None else {}
+            extra["rs_cells"] = np.array(items.rs[0], dtype=str)
+            extra["rs_tag"] = np.array(items.rs[1])
+            (np.savez_compressed if compress else np.savez)(
+                fh, **{n: getattr(items, n) for n in self.FIELDS}, **extra, **more)
+        staging.replace_cached(tmp, p)
+
+    def _short_kept(self, p):
+        """(BNGE_VEG_ONCE) (Items, age s, fault record) of a cell another process built short under p's inputs less than
+        SHORT_RETRY_S ago (_save_short), or None. The age by the wall clock: a clock set back or a file of the future
+        is none."""
+        def read(f):
+            it = _with_rs(_with_sources(Items(*(f[n] for n in self.FIELDS)), f), f)
+            n, lidar, until = (float(v) for v in f["short"][1:])
+            return it, time.time() - float(f["short"][0]), (int(n), int(lidar), None if math.isnan(until) else until)
+        if not os.path.exists(p + ".short"):
+            return None
+        got = staging.read_npz(p + ".short", read, "short trees cell")
+        if got is None or not 0.0 <= got[1] <= SHORT_RETRY_S or rs_tag(got[0].rs[0]) != got[0].rs[1] or \
+                (got[2][2] is not None and got[2][2] <= time.time()):
+            return None
+        return got
+
     def _load(self, x, y, folder=_AUTO):
+        """Cell (x, y)'s Items: its file's, or built (and kept when whole). BNGE_VEG_ONCE: one process builds it while the
+        others wait for its file (they used to build it each: the server, both block processes and the road processes
+        all ask for a new place's cells at once); one built short is shared the same way, as the memory shares it: for
+        SHORT_RETRY_S from its build, its faults said again to whoever takes it, never under the cell's own name."""
         if folder is Vegetation._AUTO:
             folder = self._folder()
         p = self._path(x, y, folder=folder)
-        fields = ("lon", "lat", "height", "radius", "kind", "group", "rank", "yaw", "scale")
-        if p and os.path.exists(p):
-            # (a damaged file, empty or cut short after a crash: removed and built again, staging.read_npz)
-            got = staging.read_npz(p, lambda f: _with_rs(_with_sources(Items(*(f[n] for n in fields)), f), f),
-                                   "trees cell")
-            # (the aerial's verdicts on its roads now, rs_tag of the home cells it was built with: another, a verdict
-            # learned since, and it is built again)
-            if got is not None and rs_tag(got.rs[0]) == got.rs[1]:
-                return got
+        self._tl.short_age = 0.0
+        got = self._kept(p)
+        if got is not None:
+            return got
+        if not (ONCE and p):
+            return self._load_built(x, y, p, folder)
+        import xproc
+
+        def ready():
+            whole = self._kept(p)
+            if whole is not None:
+                return whole, None
+            part = self._short_kept(p)
+            return part and (part[0], part[1:])
+        lock = p + ".lock"
+        got, mine = xproc.once(lock, ready, ONCE_WAIT_S, patient=True)
+        if got is not None:
+            items, part = got
+            if part is not None:
+                self._tl.short, self._tl.short_age = True, part[0]
+                revisit.taken(part[1])
+            return items
+        try:
+            return self._load_built(x, y, p, folder)
+        finally:
+            if mine:
+                xproc.release(lock)
+
+    def _load_built(self, x, y, p, folder):
         self._tl.short = False
         self._tl.rs = []
         with revisit.scope() as b:
@@ -718,15 +787,15 @@ class Vegetation:
         # was built: not kept under the old key)
         if not b.complete:
             self._tl.short = True
-        if p and not self._tl.short and self._folder() == folder:
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            tmp = f"{p}.{os.getpid()}.{threading.get_ident()}.tmp"
-            with open(tmp, "wb") as fh:
-                extra = {n: getattr(items, n) for n in SOURCE_FIELDS} if items.source is not None else {}
-                extra["rs_cells"] = np.array(items.rs[0], dtype=str)
-                extra["rs_tag"] = np.array(items.rs[1])
-                np.savez_compressed(fh, **{n: getattr(items, n) for n in fields}, **extra)
-            staging.replace_cached(tmp, p)
+        if p and self._folder() == folder:
+            if not self._tl.short:
+                self._save(p, items)
+            elif ONCE:
+                n, lidar, until = revisit.record(b)
+                # (short by _short alone, or by a fault: at least one fault to whoever takes it)
+                self._save(p + ".short", items, compress=False,
+                           short=np.array([time.time(), max(n, 0 if lidar else 1), lidar,
+                                           math.nan if until is None else until], np.float64))
         return items
 
     # --- the build ------------------------------------------------------------------------------

@@ -139,6 +139,8 @@ def dds(rgb, fade=None):
         can = np.asarray(fade[0], np.uint8)
         if can.shape[:2] != img.shape[:2]:
             raise ValueError(f"bc7.dds: a {can.shape} canopy version for a {img.shape} image")
+        if fast.FAST_PHOTO and img.shape[2] == 4 and can.shape[2] == 3:
+            return _encoded(_faded(chain, mips(can), genground.fade_weights(float(fade[1]), len(chain))), w, h)
         if img.shape[2] == 4 and can.shape[2] == 3:
             can = np.concatenate([can, img[:, :, 3:]], 2)
         cchain = mips(can)
@@ -150,6 +152,26 @@ def dds(rgb, fade=None):
                 m[:, :, 3] = a[:, :, 3]
             out.append(m)
         chain = out
+    return _encoded(chain, w, h)
+
+
+def _faded(chain, colours, weights):
+    """dds's fade with the canopy version's mips of its three colours alone (each channel's mips are its own, the
+    alpha is the photo's anyway: no four-channel copy of the whole canopy photo, no fourth channel's mips)."""
+    import genground
+    out = []
+    for a, c, s in zip(chain, colours, weights):
+        if int(round(s * 256)) < 256:       # (genground.fade_mix: the photo's own mip at full weight)
+            c = genground.fade_mix(np.ascontiguousarray(a[:, :, :3]), np.asarray(c), s)
+            m = np.empty(a.shape, np.uint8)
+            m[:, :, :3], m[:, :, 3] = c, a[:, :, 3]
+            a = m
+        out.append(a)
+    return out
+
+
+def _encoded(chain, w, h):
+    """dds's file of a mip chain."""
     body = _encode_gpu(chain)
     if body is None:
         body = b"".join(encode(m) for m in chain)

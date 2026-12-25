@@ -36,7 +36,7 @@ DROP = ("revisit", "blocks", "plans", "paintmaking", "trash", "xproc-servers", "
 SKIP_ENV = ("BNGE_JOBTRACE", "BNGE_JOBTRACE_RUN", "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_SAMPLE", "BNGE_JOB_CAPTURE")
 
 
-VOLATILE = ("time", "stages", "stage_s", "cpu_s", "wall_s", "took_s")        # (timings in a job's answer: never the same twice)
+VOLATILE = ("time", "stages", "started", "finished", "stage_s", "cpu_s", "wall_s", "took_s")        # (timings in a job's answer: never the same twice)
 
 
 def load(p):

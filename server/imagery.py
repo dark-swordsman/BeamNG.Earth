@@ -464,7 +464,8 @@ def in_bounds(src, z, x, y):
     lon0, lon1 = x / k * 360 - 180, (x + 1) / k * 360 - 180
     lat1 = math.degrees(dmath.atan(dmath.sinh(math.pi * (1 - 2 * y / k))))
     lat0 = math.degrees(dmath.atan(dmath.sinh(math.pi * (1 - 2 * (y + 1) / k))))
-    return lon1 > w and lon0 < e and lat1 > s and lat0 < n
+    return lon1 > w and lon0 < e and lat1 > s and lat0 < n and \
+        not imagery_regional.abroad(src.name, lat0, lon0, lat1, lon1)
 
 
 # The US federal sources have no bounds (their coverage probes find where they have data); for the world map's
@@ -482,7 +483,8 @@ def range_in_bounds(src, z, tx0, tx1, ty0, ty1):
     lon0, lon1 = tx0 / k * 360 - 180, (tx1 + 1) / k * 360 - 180
     lat1 = math.degrees(dmath.atan(dmath.sinh(math.pi * (1 - 2 * ty0 / k))))
     lat0 = math.degrees(dmath.atan(dmath.sinh(math.pi * (1 - 2 * (ty1 + 1) / k))))
-    return lon1 > w and lon0 < e and lat1 > s and lat0 < n
+    return lon1 > w and lon0 < e and lat1 > s and lat0 < n and \
+        not imagery_regional.abroad(src.name, lat0, lon0, lat1, lon1)
 
 
 def _under(pz, px, py, z):

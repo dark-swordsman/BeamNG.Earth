@@ -68,7 +68,8 @@ class Build:
     nothing it read expires (expires: until); kept_until() for a store that keeps an item only until then. local: a
     memo's own scope (scope(local=True)), no build: it holds back no fault of the process's (_uncovered)."""
     # (jt: BNGE_JOBTRACE's fault sites, set only with the trace on: jobtrace.fault_sites)
-    __slots__ = ("n", "lidar", "orphans0", "sites", "until", "local", "jt")
+    # (kept: what BNGE_RAIL_SHORT_JOB holds for this build alone, hold / held; None: nothing)
+    __slots__ = ("n", "lidar", "orphans0", "sites", "until", "local", "jt", "kept")
 
     def __init__(self):
         self.n = self.lidar = 0
@@ -76,6 +77,7 @@ class Build:
         self.orphans0 = _orphans[0]
         self.sites = {} if SITES else None
         self.until = None
+        self.kept = None
 
     @property
     def inputs_complete(self):
@@ -100,6 +102,55 @@ class Build:
         if _orphans[0] != self.orphans0:
             parts.append(f"process x{_orphans[0] - self.orphans0}")
         return ", ".join(parts) or f"{self.n} faults, {self.lidar} lidar"
+
+
+# (fork experiment BNGE_RAIL_SHORT_JOB: a value read short, held for the build that read it alone (its outermost scope)
+# and HOLD_S at most, its faults said again to whoever takes it: the build stays as short as it was, so it is made again
+# as before, and that next build reads everything anew. A build asked the same short railway window up to 30 times over,
+# each time from the same missing lidar.)
+HOLD = bool(os.environ.get("BNGE_RAIL_SHORT_JOB"))
+HOLD_S = 10.0
+
+
+def _outermost():
+    """The build this thread works for: its outermost open scope that is no memo's own; None with none."""
+    for b in getattr(_tl, "stack", None) or ():
+        if type(b) is Build and not b.local:
+            return b
+    return None
+
+
+def hold(key, value, made, also=None):
+    """value (made in the ended scope made) held under key for this thread's build. also: what must be the same objects
+    and numbers when it is taken (held), kept alive with it."""
+    b = _outermost() if HOLD else None
+    if b is not None:
+        if b.kept is None:
+            b.kept = {}
+        b.kept[key] = (time.monotonic(), value, record(made), also)
+
+
+def held(key, also=None):
+    """The value this thread's build holds under key (hold), its faults said again in this thread's scopes, or None."""
+    b = _outermost() if HOLD else None
+    got = b.kept.get(key) if b is not None and b.kept else None
+    if got is None:
+        return None
+    at, value, (n, lidar, until), was = got
+    if time.monotonic() - at > HOLD_S or (until is not None and time.time() >= until) or not _same_inputs(was, also):
+        b.kept.pop(key, None)
+        return None
+    carry(n, lidar)
+    if until is not None:
+        expires(until)
+    return value
+
+
+def _same_inputs(a, b):
+    if a is None or b is None:
+        return a is b
+    return len(a) == len(b) and all(x is y or (type(x) in (int, bool) and type(x) is type(y) and x == y)
+                                    for x, y in zip(a, b))
 
 
 def _stack():

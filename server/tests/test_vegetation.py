@@ -830,6 +830,76 @@ class CellKeyTest(unittest.TestCase):
         self.assertTrue(os.path.exists(v._path(KEY.x, KEY.y)), "whole this time: kept")
 
 
+    def cell_bytes(self, it):
+        return [np.asarray(getattr(it, n)).tobytes() for n in veg.Vegetation.FIELDS]
+
+    def test_once_one_process_builds_a_cell(self):
+        """BNGE_VEG_ONCE: Vegetations of their own on one cache (the server's processes) asked at once: one build, and
+        everyone's items the same bytes as without it."""
+        import threading
+        import time as time_
+        from unittest import mock
+        import revisit
+        plain = veg.Vegetation(self.md(), None).cell(KEY)
+        for md, whole in ((self.md(), True), (self.short_md("water"), False)):
+            with self.subTest(whole=whole), tempfile.TemporaryDirectory() as d, mock.patch.object(veg, "ONCE", True):
+                calls, got, faults = [], [], []
+
+                def one():
+                    v = veg.Vegetation(md, d)
+                    real = v._build
+
+                    def build(x, y):
+                        calls.append(1)
+                        time_.sleep(0.3)
+                        return real(x, y)
+                    v._build = build
+                    with revisit.scope() as b:
+                        got.append(v.cell(KEY))
+                    faults.append(b.complete)
+                    self.assertEqual(v.is_short(KEY), not whole)
+                ts = [threading.Thread(target=one) for _ in range(4)]
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join()
+                self.assertEqual((len(calls), len(got)), (1, 4))
+                self.assertEqual(faults, [whole] * 4, "whoever takes a short one is told")
+                want = self.cell_bytes(plain if whole else veg.Vegetation(md, None).cell(KEY))
+                for it in got:
+                    self.assertEqual(self.cell_bytes(it), want)
+                v = veg.Vegetation(md, d)
+                self.assertEqual(os.path.exists(v._path(KEY.x, KEY.y)), whole, "a short cell never under the cell's name")
+                self.assertFalse(os.path.exists(v._path(KEY.x, KEY.y) + ".lock"))
+
+    def test_once_a_short_cell_is_not_served_past_its_retry(self):
+        from unittest import mock
+        with mock.patch.object(veg, "ONCE", True):
+            a = veg.Vegetation(self.short_md("water"), self.tmp.name)
+            a.cell(KEY)
+            b = veg.Vegetation(self.md(), self.tmp.name)            # (its water has come)
+            b.cell(KEY)
+            self.assertTrue(b.is_short(KEY), "within the retry time, as the first process's own memory")
+            import time as time_
+            now = time_.time()
+            for t in (now + veg.SHORT_RETRY_S + 1, now - 100.0):    # (past it; a clock set back)
+                c = veg.Vegetation(self.md(), self.tmp.name)
+                with mock.patch.object(veg.time, "time", lambda: t):
+                    self.assertIsNone(c._short_kept(c._path(KEY.x, KEY.y)))
+            # (its age goes on in the taker's memory)
+            old = b._short_at[(b._folder(), KEY.x, KEY.y)]
+            with mock.patch.object(veg.time, "time", lambda: now + 40.0):
+                c.cell(KEY)
+            self.assertLess(c._short_at[(c._folder(), KEY.x, KEY.y)], old - 30.0)
+            with mock.patch.object(veg.time, "time", lambda: now + veg.SHORT_RETRY_S + 1):
+                d = veg.Vegetation(self.md(), self.tmp.name)
+                d.cell(KEY)
+            self.assertFalse(d.is_short(KEY), "built whole")
+            self.assertTrue(os.path.exists(d._path(KEY.x, KEY.y)))
+            e = veg.Vegetation(self.md(), self.tmp.name)
+            e.cell(KEY)
+            self.assertFalse(e.is_short(KEY), "the whole cell first")
+
     def test_key_moves_with_the_layer_versions(self):
         # (Codex r384-vegkey P1: MapData.path reads roads.<n> by LAYER_VERSIONS, not in MapData.versions)
         from unittest import mock

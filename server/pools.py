@@ -11,6 +11,7 @@ import budget
 import functools
 import jobcapture
 import jobtrace
+import sampler
 import memcaps
 import logging
 import maprelease
@@ -308,6 +309,8 @@ def _call(fn, args, kwargs):
     try:
         with budget.job_lock():
             try:
+                if sampler.JOBS[0] is not None:             # (BNGE_SAMPLE=cpu:...: the same call, a line of it kept)
+                    return sampler.job(fn, args, kwargs)
                 if not jobtrace.ON:
                     return fn(*args, **kwargs)
                 return jobtrace.job(fn, args, kwargs)       # (BNGE_JOBTRACE: the same call, its run recorded)
