@@ -895,6 +895,52 @@ fn resize_f32_sub(a: ArrayView2<f32>, ow: usize, oh: usize, step: usize, nh: usi
     })
 }
 
+/// (fork experiment BNGE_KERNEL_LEAN) grade's last step with the ratios made as they are needed: resize_f32's sums in its
+/// order, holding only the source rows one output row reads (two or three), not three planes of the whole texture.
+fn grade_by_ratio(rs: &[u8], gs: &[u8], ss: &[u8], (hh, ww): (usize, usize), (sh, sw): (usize, usize)) -> Array3<u8> {
+    let ch = pil_coeffs(sw, ww, 1.0, bilinear_filter);
+    let cv = pil_coeffs(sh, hh, 1.0, bilinear_filter);
+    let keep = cv.ksize.max(1);
+    // (source row y's three ratios stretched to the full width, at kept[y % keep])
+    let mut kept: Vec<(usize, Vec<f32>)> = (0..keep).map(|_| (usize::MAX, vec![0f32; ww * 3])).collect();
+    let mut ratio = vec![0f32; sw * 3];
+    let mut acc = vec![0f64; ww * 3];
+    let mut out = vec![0u8; hh * ww * 3];
+    for (yy, (o, r)) in out.chunks_exact_mut(ww * 3).zip(rs.chunks_exact(ww * 3)).enumerate() {
+        let (ymin, n) = cv.bounds[yy];
+        acc.fill(0.0);
+        for j in 0..n {
+            let y = ymin + j;
+            let (at, row) = &mut kept[y % keep];
+            if *at != y {
+                *at = y;
+                let (g, s) = (&gs[y * sw * 3..(y + 1) * sw * 3], &ss[y * sw * 3..(y + 1) * sw * 3]);
+                for ((v, &g), &s) in ratio.iter_mut().zip(g).zip(s) {
+                    *v = (g as f32 + 2.0f32) / (s as f32 + 2.0f32);
+                }
+                for (xx, t) in row.chunks_exact_mut(3).enumerate() {
+                    let (xmin, m) = ch.bounds[xx];
+                    let mut sum = [0.0f64; 3];
+                    for (&w, v) in ch.kk[xx * ch.ksize..xx * ch.ksize + m].iter().zip(ratio[xmin * 3..].chunks_exact(3)) {
+                        sum[0] += v[0] as f64 * w;
+                        sum[1] += v[1] as f64 * w;
+                        sum[2] += v[2] as f64 * w;
+                    }
+                    t.copy_from_slice(&[sum[0] as f32, sum[1] as f32, sum[2] as f32]);
+                }
+            }
+            let w = cv.kk[yy * cv.ksize + j];
+            for (a, &t) in acc.iter_mut().zip(row.iter()) {
+                *a += t as f64 * w;
+            }
+        }
+        for ((o, &r), &a) in o.iter_mut().zip(r).zip(&acc) {
+            *o = rint_small(r as f32 * a as f32).clamp(0.0, 255.0) as u8;
+        }
+    }
+    Array3::from_shape_vec((hh, ww, 3), out).expect("sized")
+}
+
 /// season.grade: grade_full, or at half_px and bigger on a half-size copy (BOX) applied as a per-channel colour
 /// ratio (BILINEAR up). None: unchanged.
 fn grade(rgb: ArrayView3<u8>, xm: Metres, ym: Metres, p: &SeasonParams, pal: ArrayView2<f32>) -> Option<Array3<u8>> {
@@ -910,6 +956,9 @@ fn grade(rgb: ArrayView3<u8>, xm: Metres, ym: Metres, p: &SeasonParams, pal: Arr
     let rgb_own = rgb.as_standard_layout();
     let rs = rgb_own.as_slice().expect("standard layout");
     let (gs, ss) = (g.as_slice().expect("a new array"), small.as_slice().expect("a new array"));
+    if crate::fastk::on(crate::fastk::LEAN) {
+        return Some(grade_by_ratio(rs, gs, ss, (hh, ww), (sh, sw)));
+    }
     let ups: Vec<Array2<f32>> = (0..3).map(|c| {
         let ratio = Array2::from_shape_fn((sh, sw), |(y, x)| {
             let i = (y * sw + x) * 3 + c;

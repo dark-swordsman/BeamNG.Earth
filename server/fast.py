@@ -26,6 +26,10 @@ if FAST_KERNELS.isdigit() and int(FAST_KERNELS) and hasattr(_ef, "set_fast_kerne
 # difference (blockphoto.rs), the cliffs' heights three rows at a time (rock_core): the same bytes)
 if os.environ.get("BNGE_COVER_LEAN", "0") == "1" and hasattr(_ef, "set_fast_kernels"):
     _ef.set_fast_kernels(_ef.set_fast_kernels(0) | 512)
+# (fork experiment BNGE_KERNEL_LEAN: the season's colour ratios some rows at a time (fartex.rs), the graded points' segments as
+# runs of bins (gradebins.rs): the same bytes)
+if os.environ.get("BNGE_KERNEL_LEAN", "0") == "1" and hasattr(_ef, "set_fast_kernels"):
+    _ef.set_fast_kernels(_ef.set_fast_kernels(0) | 1024)
 # (fork experiment BNGE_QUICK_CLEAR: a footprint's samples measured once against the roads, bldclear.rs, the same bytes)
 QUICK_CLEAR = os.environ.get("BNGE_QUICK_CLEAR", "0") == "1" and hasattr(_ef, "set_fast_kernels")
 if QUICK_CLEAR:

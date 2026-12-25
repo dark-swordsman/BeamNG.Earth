@@ -683,6 +683,32 @@ impl Visit {
     }
 }
 
+/// A pass's (bin, segment) pairs in the order found: one by one, or as runs of bins side by side.
+#[derive(Default)]
+struct Pairs {
+    pairs: Vec<(u32, u32)>,
+    runs: Vec<(u32, u32, u32)>,
+}
+
+impl Pairs {
+    fn clear(&mut self) {
+        self.pairs.clear();
+        self.runs.clear();
+    }
+
+    #[inline(always)]
+    fn add(&mut self, b: u32, si: u32, lean: bool) {
+        if !lean {
+            self.pairs.push((b, si));
+            return;
+        }
+        match self.runs.last_mut() {
+            Some(r) if r.1 == si && r.0 + r.2 == b => r.2 += 1,
+            _ => self.runs.push((b, si, 1)),
+        }
+    }
+}
+
 /// m the fine bins' reach is grown by past a segment's and its squares' edges: far over the rounding (a point whose
 /// computed distance is within reach lies within ~1e-12 m of it)
 const BIN_MARGIN_M: f64 = 1e-3;
@@ -818,11 +844,14 @@ fn binned_impl(px: ArrayView1<f64>, py: ArrayView1<f64>, base: ArrayView1<f64>, 
     // (the segments in runs over the threads, each run's (bin, segment) pairs in segment order, the runs joined in
     // their order: the serial loop's list)
     let nparts = if threads > 1 { (threads * 4).min(ns.max(1)) } else { 1 };
-    let mut found: Vec<(u32, u32)> = Vec::new();
-    let mut outs: Vec<Vec<(u32, u32)>> = (0..nparts).map(|_| Vec::new()).collect();
+    // (fork experiment BNGE_KERNEL_LEAN: a segment's neighbouring bins as one run (first bin, segment, how many), the
+    // same pairs in the same order: a wide road's segments take hundreds of bins each)
+    let lean = crate::fastk::on(crate::fastk::LEAN);
+    let mut found = Pairs::default();
+    let mut outs: Vec<Pairs> = (0..nparts).map(|_| Pairs::default()).collect();
     for pass in 0..2 {
         found.clear();
-        let seg_bins = |si: usize, found: &mut Vec<(u32, u32)>| {
+        let seg_bins = |si: usize, found: &mut Pairs| {
             let g = &segs[si];
             let v = visits[pass][si];
             if !v.some() {
@@ -855,7 +884,7 @@ fn binned_impl(px: ArrayView1<f64>, py: ArrayView1<f64>, base: ArrayView1<f64>, 
                     }
                     let cx = x0 + (bx as f64 + 0.5) * fb;
                     if dist(g, cx, cy).4 <= lim {
-                        found.push((b as u32, si as u32));
+                        found.add(b as u32, si as u32, lean);
                     }
                 }
             }
@@ -866,30 +895,45 @@ fn binned_impl(px: ArrayView1<f64>, py: ArrayView1<f64>, base: ArrayView1<f64>, 
             }
         } else {
             let per = ns.div_ceil(nparts);
-            let parts: Vec<(usize, &mut Vec<(u32, u32)>)> = outs.iter_mut().enumerate().collect();
+            let parts: Vec<(usize, &mut Pairs)> = outs.iter_mut().enumerate().collect();
             crate::par::run_parts(parts, threads, |(k, out)| {
                 out.clear();
                 for si in (k * per).min(ns)..((k + 1) * per).min(ns) {
                     seg_bins(si, out);
                 }
             });
-            for o in outs.iter() {
-                found.extend_from_slice(o);
+            for o in outs.iter().filter(|_| !lean) {
+                found.pairs.extend_from_slice(&o.pairs);
             }
         }
         // (by bin, stable: each bin's segments in their order)
         let mut start = vec![0u32; nb + 1];
-        for &(b, _) in &found {
+        // (lean: the runs read where they were made, part by part: the joined list's order)
+        let runs = || outs.iter().chain(std::iter::once(&found)).flat_map(|p| p.runs.iter());
+        for &(b, _) in &found.pairs {
             start[b as usize + 1] += 1;
+        }
+        let mut total = found.pairs.len();
+        for &(b, _, k) in runs() {
+            for v in &mut start[b as usize + 1..(b + k) as usize + 1] {
+                *v += 1;
+            }
+            total += k as usize;
         }
         for k in 0..nb {
             start[k + 1] += start[k];
         }
-        let mut items = vec![0u32; found.len()];
+        let mut items = vec![0u32; total];
         let mut at = start.clone();
-        for &(b, si) in &found {
+        for &(b, si) in &found.pairs {
             items[at[b as usize] as usize] = si;
             at[b as usize] += 1;
+        }
+        for &(b, si, k) in runs() {
+            for v in &mut at[b as usize..(b + k) as usize] {
+                items[*v as usize] = si;
+                *v += 1;
+            }
         }
         lists.push((start, items));
     }

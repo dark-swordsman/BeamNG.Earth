@@ -18,13 +18,16 @@ pub const PHOTO: u32 = 4;
 pub const CLEAR: u32 = 256;
 /// paintpar.rs: the road paint's coverage held only where a road is (its own switch, BNGE_COVER_LEAN).
 pub const COVER: u32 = 512;
+/// fartex.rs, gradebins.rs: the season's colour ratios two rows at a time, the points' segments as runs of bins (its own
+/// switch, BNGE_KERNEL_LEAN).
+pub const LEAN: u32 = 1024;
 
 #[inline]
 pub fn on(bit: u32) -> bool {
     BITS.load(Ordering::Relaxed) & bit != 0
 }
 
-/// Set the faster forms in use (bits: GROUND 1, TREES 2, PHOTO 4, CLEAR 256, COVER 512), returning the bits before.
+/// Set the faster forms in use (bits: GROUND 1, TREES 2, PHOTO 4, CLEAR 256, COVER 512, LEAN 1024), returning the bits before.
 #[pyfunction]
 pub fn set_fast_kernels(bits: u32) -> u32 {
     BITS.swap(bits, Ordering::Relaxed)
