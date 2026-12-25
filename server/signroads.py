@@ -14,6 +14,7 @@ import threading
 import numpy as np
 import dnp
 
+import layerkept
 import mapcells
 import mapgeom
 import railtags
@@ -112,6 +113,7 @@ class Context(signcontext.Context):
         """(rows, outlines) of one decoded map cell in frame (kept on the cell for CELL_FRAMES anchors)."""
         key = (frame.lat0, frame.lon0, frame.h0, bool(left_hand), self.urban, self.widths)
         with self.lock:
+            layerkept.at(feats, '_sign_rows')
             memo = feats.__dict__.setdefault('_sign_rows', {})
             got = memo.get(key)
         if got is not None:

@@ -6,8 +6,9 @@ BNGE_LAYER_KEPT=n: the last n layers keep each of these: the points' Earth-centr
 ids as UCS-4 rows (roads._lane_flow_ids). 0 (off): every layer keeps them.
 BNGE_LAYER_KEPT_AT=table:n,...: the same with a number of its own for the bigger tables a job reads on many layers:
 _xy_in (the points in metres, mapgeom.xy_in), _gs_layer and _gs_frame_pab (a crossing's lines, gradesep), and any
-table of roads._layer_memo (_level_layer, _lane_flow_rows, _spec_inputs: ~0.1-0.25 MB a layer each). Tables not
-named stay on every layer."""
+table of roads._layer_memo (_level_layer, _lane_flow_rows, _spec_inputs: ~0.1-0.25 MB a layer each), _speed_rows
+(speedsigns), _sign_rows (signroads), _lc_tags (picnic, shelters, areaprops), _wp_memo (worldprops), _rail_index and
+_rail_underpass_index (railways) and genground's _gg_... tables. Tables not named stay on every layer."""
 import os
 import threading
 import weakref

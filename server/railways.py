@@ -23,6 +23,7 @@ import dmath
 import dnp
 
 import footbridges
+import layerkept
 import mapgeom
 import railxing
 import roads
@@ -351,6 +352,7 @@ def _rail_index(feats, frame):
     src = (xin, cols, a["subtype"], a.get("osm_usage"), a.get("osm_railway:preserved"), a.get("osm_gauge"), feats.ids,
            feats.lonlat, feats.part_off, feats.ring_off, feats.coord_off, STEP_M, roads.MIN_PART, MIN_PART_M,
            SHORT_TUNNEL_M)
+    layerkept.at(feats, "_rail_index")
     memos = feats.__dict__.setdefault("_rail_index", [])
     for got_src, got in memos:
         if len(got_src) == len(src) and all(x is y for x, y in zip(got_src, src)):
@@ -425,6 +427,7 @@ def _underpass_index(feats, frame):
     xin = feats.xy_in(frame)
     tagged = _tunnel_tagged(feats)
     src = (xin, feats.__dict__.get("_road_revision", 0), tagged, roads.UNDERPASS_MAX_M)
+    layerkept.at(feats, "_rail_underpass_index")
     memos = feats.__dict__.setdefault("_rail_underpass_index", [])
     for got_src, got in memos:
         if len(got_src) == len(src) and all(x is y or (k == 1 and x == y) for k, (x, y) in enumerate(zip(got_src, src))):

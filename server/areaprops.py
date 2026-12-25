@@ -30,6 +30,7 @@ import textcodes
 import fast
 import dmath
 import dnp
+import layerkept
 import mapgeom
 import tagrows
 import sharetext
@@ -131,6 +132,7 @@ def _tags(feats, i):
     tags = feats.attrs.get("tags")
     if tags is None or i >= len(tags):
         return {}
+    layerkept.at(feats, "_lc_tags")
     memo = feats.__dict__.setdefault("_lc_tags", {})
     got = memo.get(i)
     if got is not None:

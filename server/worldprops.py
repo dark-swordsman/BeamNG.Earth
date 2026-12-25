@@ -30,6 +30,7 @@ import textcodes
 
 log = logging.getLogger("earthd.worldprops")
 
+import layerkept
 import mapgeom
 import tagrows
 
@@ -358,6 +359,7 @@ def _memo(feats, name, frame, make):
     """make() kept on a layer (per frame when frame is given, two at a time like mapgeom.Features.xy_in): the decoded
     cells serve many tiles, and each tile went through every feature of its cells for the few it owns (rings, centres
     and yards: ~1.8 s over 16 Penn Station tiles, 2026-11-03). Shared, not to be changed."""
+    layerkept.at(feats, "_wp_memo")
     memo = feats.__dict__.setdefault("_wp_memo", {})
     if frame is None:
         got = memo.get(name)

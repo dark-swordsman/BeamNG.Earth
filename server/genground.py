@@ -64,6 +64,7 @@ import numpy as np
 
 import dnp
 import fast
+import layerkept
 import mapcells
 import revisit
 import season as seasonmod
@@ -693,6 +694,8 @@ def _memo(f, name, make):
     d = getattr(f, "__dict__", None)
     if d is None:
         return make()
+    if name in layerkept.AT:
+        layerkept.at(f, name)
     got = d.get(name)
     if got is None:
         got = d[name] = make()
@@ -829,6 +832,8 @@ def _in_frame(f, name, frame, make):
     d = getattr(f, "__dict__", None)
     if d is None:
         return make(xy)
+    if name in layerkept.AT:
+        layerkept.at(f, name)
     kept = d.setdefault(name, [])
     for was, got in list(kept):
         if was is xy:

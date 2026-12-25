@@ -19,6 +19,7 @@ import numpy as np
 import fast
 import dmath
 import dnp
+import layerkept
 import mapcells
 import mapgeom
 import tagrows
@@ -47,6 +48,7 @@ def _tags(feats, i):
     tags = feats.attrs.get("tags")
     if tags is None:
         return {}
+    layerkept.at(feats, "_lc_tags")
     memo = feats.__dict__.setdefault("_lc_tags", {})    # (parsed once per layer: the decoded cells serve many tiles;
     got = memo.get(i)                                   # ~390k json.loads over 16 Midtown tiles, 2026-11-03)
     if got is not None:
