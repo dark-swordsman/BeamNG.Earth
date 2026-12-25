@@ -355,7 +355,8 @@ LANE_JOINTS = os.environ.get("BNGE_LANE_JOINTS", "0") == "1"
 # roads layer where it is decoded (without_rails), so no track, bed, embankment, crossing or rail bridge is planned or
 # built anywhere after it, and railstations lays no stations. The maps on screen still draw the lines (they read the
 # cells' files). Another world, so a BNE_* switch: in every cache key through revisit's switches. On by default.
-RAILWAYS = os.environ.get("BNE_RAILWAYS", "on").strip().lower() not in ("off", "0", "false")
+NO_RAILWAYS = os.environ.get("BNE_RAILWAYS", "on").strip().lower() in ("off", "0", "false")
+RAILWAYS = not NO_RAILWAYS
 MEM_MB = 256        # (192 before 2026-11-10: with places slimmed, a Manhattan 3x3 build still reads ~97 roads layers,
                     # ~341 MB: 256 cut cold road tiles' instructions 3.7 / 2.5 / 1.7 % at Manhattan / Munich / Fells Point
                     # for +45-57 MB peak RSS; budget.py's small machines of 14 GB or more keep SMALL_MAPDATA_MB, the smaller ones SMALL_LOW_MAPDATA_MB / TINY / LEAN)

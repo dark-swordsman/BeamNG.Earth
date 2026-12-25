@@ -156,8 +156,8 @@ def folder(md, cache_dir=None):
     """The run's folder of shared chains under the map data's versions now, or None outside a server run."""
     import plancache
     import revisit
-    run, root = os.environ.get(plancache.RUN_ENV), cache_dir or revisit.CACHE_DIR
-    if not run or not root:
+    run, root = os.environ.get("BNGE_PLAN_RUN"), cache_dir or revisit.CACHE_DIR
+    if not run or not root:             # (plancache.RUN_ENV, by its name: test_plan_neutral)
         return None
     with _lock:
         if _versions[0] is not md or time.monotonic() - _versions[1] > VERSIONS_S:

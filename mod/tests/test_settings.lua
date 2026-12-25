@@ -823,7 +823,7 @@ do
   local exp = { 'roadSigns', 'expNlRoadSigns', 'expRoadRevamp', 'expSurfaceOverlay', 'expNewSidewalks', 'expEuScenery', 'expDropRails', 'expEntranceFlares', 'expPriorityStops',
     'expRoadBumps', 'expRoughDirt', 'expWearStrips', 'expGradeGuard', 'expTerrainBumps', 'expRoadFollow', 'expCliffWalls',
     'expTunnelLids', 'expSubseaTunnels', 'expAiTunnels', 'expRailCollide', 'expCatenary', 'expRailCrossings', 'expRailTunnels',
-    'expRailCurves', 'expWatertight', 'expCanadaLidar', 'expStaleRevisit', 'expWinter', 'expWetRoads', 'expPuddlesV2',
+    'expRailCurves', 'expNoRailways', 'expWatertight', 'expCanadaLidar', 'expStaleRevisit', 'expWinter', 'expWetRoads', 'expPuddlesV2',
     'expLeafCycle', 'expLocalSnow', 'expLocalRoadState' }
   local inOrder, defaultOn = {}, {}
   for _, k in ipairs(settings.ORDER) do inOrder[k] = true end

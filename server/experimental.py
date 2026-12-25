@@ -82,6 +82,7 @@ FEATURES = (
     ("expRailCrossings", {"BNE_RAIL_XING": "1"}, None),                   # railxing.ENABLED
     ("expRailTunnels", {"BNE_RAIL_TUNNELS": "on"}, None),                 # railways.TUNNELS_ON
     ("expRailCurves", {"BNE_RAIL_CURVES": "on"}, None),                   # roadsmooth.RAIL_ON
+    ("expNoRailways", {"BNE_RAILWAYS": "off"}, None),                     # mapdata.RAILWAYS: no railways, for speed
     ("expWatertight", {"BNE_WATERTIGHT": "on"}, None),                    # shells.ON
     ("expCanadaLidar", {"BNE_LIDARBC": "1", "BNE_HRDEM_NEAR": "1"}, None),     # dem.LIDARBC / HRDEM_NEAR
     # (expGenGround, "Generated ground", left the page on 2026-11-27: the default now, the Graphics page's Ground,
@@ -295,6 +296,7 @@ def env_rules():
         "BNE_TUNNEL_LIDS": _YES3L, "BNE_SUBSEA_RELAX": _YES4S, "BNE_AI_TUNNELS": _ON, "BNE_RAIL_COLLIDE": _ON,
         "BNE_CATENARY": _NOTOFF, "BNE_RAIL_XING": _NOTOFF, "BNE_RAIL_TUNNELS": _NOTOFF,
         "BNE_RAIL_CURVES": _is("on", "1", "true"),                              # roadsmooth.RAIL_ON (no folding)
+        "BNE_RAILWAYS": _is("off", "0", "false", how="strip"),                  # mapdata / railstations.NO_RAILWAYS
         "BNE_WATERTIGHT": _YES3L,
         "BNE_LIDARBC": _hrdem_and(_is("1")), "BNE_HRDEM_NEAR": _hrdem_and(_is("1")),
         "BNE_STALE_REVISIT": _YES4S,

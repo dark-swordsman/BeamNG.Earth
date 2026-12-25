@@ -1450,7 +1450,7 @@ class BuildStats:
 
     def __init__(self, serial):
         self.serial = serial
-        self.first = self.last = self._now()
+        self.first = self.lap_at = self._now()
         self.steps = []
 
     @staticmethod
@@ -1459,8 +1459,8 @@ class BuildStats:
 
     def step(self, name):
         now = self._now()
-        self.steps.append(f"{name} {now[1] - self.last[1]:.2f}/{now[2] - self.last[2]:.2f}")
-        self.last = now
+        self.steps.append(f"{name} {now[1] - self.lap_at[1]:.2f}/{now[2] - self.lap_at[2]:.2f}")
+        self.lap_at = now
 
     def log(self, cells, x, y, nodes, edges, path):
         wall, cpu, proc = (b - a for a, b in zip(self.first, self._now()))

@@ -301,7 +301,7 @@ class _Parts:
     def __init__(self, arch, parts):
         self.arch = arch
         self.first = np.array([int(p["first"]) for p in parts], np.int64)
-        self.last = np.array([int(p["last"]) for p in parts], np.int64)
+        self.last_of = np.array([int(p["last"]) for p in parts], np.int64)
         names = [str(p["file"]).encode() for p in parts]
         self.off = np.cumsum([0] + [len(n) for n in names], dtype=np.int64)
         self.names = b"".join(names)
@@ -318,7 +318,7 @@ class _Parts:
         """Archive.parts_in(a, b)."""
         i = max(0, int(np.searchsorted(self.first, a, "right")) - 1)
         j = int(np.searchsorted(self.first, b, "left"))
-        return [self.part(k) for k in range(i, j) if self.last[k] >= a]
+        return [self.part(k) for k in range(i, j) if self.last_of[k] >= a]
 
 
 class Archive:

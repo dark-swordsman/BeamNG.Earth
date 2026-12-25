@@ -24,8 +24,8 @@ import dmath
 
 import busstations as bs
 
-ON = (os.environ.get("BNE_RAILSTATIONS", "on").lower() not in ("off", "0", "false")
-      and os.environ.get("BNE_RAILWAYS", "on").strip().lower() not in ("off", "0", "false"))     # (mapdata.RAILWAYS)
+NO_RAILWAYS = os.environ.get("BNE_RAILWAYS", "on").strip().lower() in ("off", "0", "false")     # (mapdata.RAILWAYS)
+ON = os.environ.get("BNE_RAILSTATIONS", "on").lower() not in ("off", "0", "false") and not NO_RAILWAYS
 
 RAIL_CLASSES = {"standard_gauge", "narrow_gauge"}       # (a tram or light rail line has no station of this kind)
 SEED_CLASSES = {"railway_station", "railway_halt"}

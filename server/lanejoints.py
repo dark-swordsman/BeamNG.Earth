@@ -27,7 +27,7 @@ _lock = threading.Lock()
 
 def folder(cache_dir):
     """This run's folder of joints in cache_dir (made once a process)."""
-    k = (cache_dir, os.environ.get(xproc.RUN_ENV))
+    k = (cache_dir, os.environ.get("BNGE_ROADZ_SESSION"))      # (xproc.RUN_ENV, by its name: test_plan_neutral)
     with _lock:
         d = _dirs.get(k)
         if d is None:

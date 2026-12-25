@@ -18,6 +18,15 @@ Test PC: i7-7700K (4 cores, 8 threads), 31 GB. Drive: downtown Chicago. RAM is t
 | Original, 8 GB limit (does not hold) | 13.4 GB | 1,269 | 4 |
 | Few workers + our switches, 8 GB limit | 6.6-7.0 GB | 978 | 3 |
 
+**Newer work, replays of that drive without the game** (cold, 300 s, 8 GB limit, being profiled, 1 run each; compare them only with each
+other):
+
+| Version of 2026-12-24 | Peak RAM | CPU |
+|---|---|---|
+| The setup above + shared work and shared store | 6.8 GB | 907 core-s |
+| + ground, photos, far tiles, railways | 7.1 GB | 827 |
+| + roads, signs, traffic graph, chains | 7.3 GB | 726 |
+
 Same scenery and same picture as the original once loaded; standing fps unchanged ([game-smooth-03](game-smooth-03-memory-setup-in-game.md)).
 
 ## Server: number of workers and limits
@@ -148,7 +157,7 @@ setup), so rough. Switches: the server's options (`server/earthargs.py`) and the
 | Traffic road graph | 160 s | `--traffic` | Where AI cars can drive |
 | Signs (all kinds together) | 86 s | in the game's settings: highway, direction, town and road signs | Signs |
 | Trees | at least 18 s | `--trees` (server); amount and distance in the menu | Trees |
-| Railways | downtown Chicago, recorded jobs, 1 run each: road tiles 65.3 → 55.1 s (17 jobs), ground plans 25.5 → 21.6 s (4 jobs) | **new:** `BNE_RAILWAYS=off` (in the cache keys; not in the menu yet) | Tracks, stations, crossings, and the ground shaped for them |
+| Railways | downtown Chicago, recorded jobs, 1 run each: road tiles 65.3 → 55.1 s (17 jobs), ground plans 25.5 → 21.6 s (4 jobs) | **new:** `BNE_RAILWAYS=off`, in the menu as Experimental > No railways (needs a server restart) | Tracks, stations, crossings, and the ground shaped for them |
 | Distant scenery | about 210 s | `--far-radius` (distance) | View distance |
 | Buildings | inside the road tiles' 302 s, not split out | `--buildings` | Buildings |
 

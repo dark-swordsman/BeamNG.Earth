@@ -771,6 +771,8 @@
   "settings.item.expNewSidewalks.name": "Nouveaux trottoirs",
   "settings.item.expNlRoadSigns.desc": "Expérimental. Première série de panneaux propres aux Pays-Bas. Nécessite l’option Panneaux routiers ci-dessus.",
   "settings.item.expNlRoadSigns.name": "Panneaux routiers néerlandais",
+  "settings.item.expNoRailways.desc": "Expérimental. Retire les voies ferrées, les gares et les passages à niveau, et ne modèle pas le terrain pour eux. Le monde demande moins de calcul, surtout dans les villes aux nombreuses voies.",
+  "settings.item.expNoRailways.name": "Sans voies ferrées",
   "settings.item.expPriorityStops.desc": "Expérimental. Sans feu ni panneau cartographié, la route principale a la priorité. Les voies secondaires reçoivent des panneaux et lignes de stop, que respecte le trafic IA. Ajoute des stops à plus de carrefours, y compris en campagne.",
   "settings.item.expPriorityStops.name": "Priorité selon la classe de route",
   "settings.item.expPuddlesV2.desc": "Expérimental. Le serveur du monde joint à la météo la pluie réelle des dernières 24 heures. Le « Nouvel aspect des flaques » tient ainsi compte de l'eau déjà tombée. De nouvelles formes de flaques et l'eau le long des bordures viendront plus tard. Les lieux visités sont reconstruits une fois.",

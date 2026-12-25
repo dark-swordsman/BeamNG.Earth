@@ -1181,9 +1181,9 @@ def tree_publisher():
     threading.Thread(target=loop, daemon=True, name="mem-table").start()
 
 
-def _env_num(name, default=0.0):
+def _num(value, default=0.0):
     try:
-        return max(0.0, float(os.environ.get(name, "") or default))
+        return max(0.0, float(value or default))
     except ValueError:
         return default
 
@@ -1196,9 +1196,9 @@ def _env_num(name, default=0.0):
 #   price of fresh zeroed pages at each allocation
 # BNGE_TRIM_S=s: the trim every s, not TRIM_S
 # BNGE_TRIM_JOB_S=s: a trim after a worker's job too, at most every s (0, the default: none)
-MMAP_KB = int(_env_num("BNGE_MMAP_KB"))
-TRIM_EVERY_S = _env_num("BNGE_TRIM_S", TRIM_S) or TRIM_S
-TRIM_JOB_S = _env_num("BNGE_TRIM_JOB_S")
+MMAP_KB = int(_num(os.environ.get("BNGE_MMAP_KB")))
+TRIM_EVERY_S = _num(os.environ.get("BNGE_TRIM_S"), TRIM_S) or TRIM_S
+TRIM_JOB_S = _num(os.environ.get("BNGE_TRIM_JOB_S"))
 trims, trim_s = 0, 0.0              # (malloc_trim's calls and the seconds they took: memcaps' log)
 _last_trim = -1e9
 

@@ -771,6 +771,8 @@
   "settings.item.expNewSidewalks.name": "Aceras nuevas",
   "settings.item.expNlRoadSigns.desc": "Experimental. Primer conjunto de señales propias de los Países Bajos. Requiere la opción Señales de tráfico de arriba.",
   "settings.item.expNlRoadSigns.name": "Señales de tráfico neerlandesas",
+  "settings.item.expNoRailways.desc": "Experimental. Omite vías, estaciones y pasos a nivel, y no adapta el terreno para ellos. El mundo se genera con menos trabajo, sobre todo en ciudades con muchas vías.",
+  "settings.item.expNoRailways.name": "Sin ferrocarriles",
   "settings.item.expPriorityStops.desc": "Experimental. En cruces sin semáforos ni señales cartografiadas, la carretera principal tiene prioridad. Las secundarias reciben señales y líneas de stop, y el tráfico de IA se detiene. Se aplica a muchos cruces, también rurales.",
   "settings.item.expPriorityStops.name": "Prioridad de paso según el tipo de vía",
   "settings.item.expPuddlesV2.desc": "Experimental. El servidor del mundo envía con el tiempo la lluvia real de las últimas 24 horas. «Nuevo aspecto de los charcos» parte así del agua que ya dejó la lluvia. En versiones posteriores se añadirán formas nuevas y agua junto a los bordillos. Los lugares visitados se regeneran una vez.",

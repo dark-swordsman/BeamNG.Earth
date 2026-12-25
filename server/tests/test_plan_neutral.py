@@ -134,6 +134,8 @@ NOT_LISTED = {
     "BNE_FR_HOUSES": "comes only with BNE_FR_ROADS and BNE_EU_ROAD_DETAILS (the EU scenery setting), which the plans "
                      "read; its gated code also stores into its callers' objects (buildings.tile_buildings)",
     "BNE_STALE_REVISIT": "no build switch at all (revisit.NOT_SWITCHES)",
+    "BNE_RAILWAYS": "takes the railways out of the world: beds, embankments and crossings in the plans go with them "
+                    "(mapdata.RAILWAYS), so it is keyed",
     "BNE_WINTER": "no build switch at all (revisit.NOT_SWITCHES): a live snowstate message only (snow.py); the snow "
                   "on the ground photos is keyed by its specs in the items it changes (snowcover.key_parts: far "
                   "textures, base photos), never in plans or facts; nothing the planning reaches imports snowcover",
