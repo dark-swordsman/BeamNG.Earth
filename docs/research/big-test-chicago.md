@@ -16,6 +16,7 @@ Two rounds, the three setups in turn. The engine patches are on in all of them.
 | Frames a second, mean | 84.9, 82.3 | 77.9, 79.0 | 80.3, 80.3 |
 | Slowest 1 % of frames, ms | 24.3, 22.8 | 26.6, 25.8 | 26.3, 27.6 |
 | Hitches over 50 ms a minute | 3.5, 5.0 | 6.7, 4.9 | 8.4, 8.3 |
+| World ready after the teleport to the start, s | 11.0, 9.0 | 11.1, 11.3 | 23.1, 21.2 |
 | Terrain block ready, median s | 7.6, 6.3 | 8.0, 7.7 | 18.1, 18.8 |
 | Terrain block ready, 95 % s | 52, 54 | 57, 58 | 118, 117 |
 | Road tile ready, median s | 6.0, 5.4 | 5.5, 6.2 | 11.2, 13.1 |
