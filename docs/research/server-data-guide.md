@@ -1,7 +1,7 @@
 # Guide: the data the server keeps, and how else it could be kept
 
 For dark, to dig through. 2026-12-24. Numbers are from one memory scan (cold Chicago drive, all our switches, 8 GB limit, 6 processes) and from small
-tests on saved Chicago data. **Measured** and **estimated** are marked. Nothing here is built yet, unless it says so.
+tests on saved Chicago data. **Measured** and **estimated** are marked. What has been built since is marked, and listed in section 5.1.
 
 ## In one minute
 
@@ -92,15 +92,33 @@ Savings are **estimated** from the scan and section 4, for the whole server. The
 | A | **Compact text for every text column**, roads' shared file included (**built 2026-12-25**, `BNGE_TEXT_CODES`, `server/textcodes.py`, `native/earthfast/src/textrows.rs`) | ~300 MB | small: widen `tagcolumn.py` | code that wants the real array makes a big copy; those places must be found |
 | B | **One table for road ends** (**built 2026-12-25**, `BNGE_ROAD_ENDS`, `native/earthfast/src/roadends.rs`) | ~125 MB | small: 7 places use them | low |
 | C | Climate grid shared, not once per process | ~30 MB | tiny | low |
-| D | Ground grids dropped when idle, positions worked out again | 50-100 MB | small | some CPU |
-| E | Fewer copies of coordinates | ~100 MB | small | ~0.8 ms a cell to redo |
-| F | **Worked-out road tables as number tables**, kept in the shared file with the roads | 400-500 MB, and CPU: made once, not in each process | **large**: ~20 tables, one at a time | medium: each needs an identical-output test |
+| D | Ground grids dropped when idle, positions worked out again (**positions built 2026-12-25**, `BNGE_GRID_AGAIN`) | 50-100 MB | small | some CPU |
+| E | Fewer copies of coordinates (**partly built**, `BNGE_LAYER_KEPT`) | ~100 MB | small | ~0.8 ms a cell to redo |
+| F | **Worked-out road tables as number tables**, kept in the shared file with the roads (**started**: lane parts, `BNGE_LANE_ARRAYS`) | 400-500 MB, and CPU: made once, not in each process | **large**: ~20 tables, one at a time | medium: each needs an identical-output test |
 | G | Planner tables the same way | ~150 MB | large | medium |
 | H | **One map store**: each cell one file with features, text, lookups and worked-out tables; processes only map it | what A, B, F and G leave, plus faster start and teleport | the end point of A, B, F | needs a format version and clean-up rules |
 | I | More work inside native code, in threads instead of processes | up to ~100 MB per process less, and its copies | very large | upstream tried one process: 10 of 17 blocks were late |
 
 **My recommendation: A and B first**, then C to E, then F one table at a time, biggest first. Each step is useful alone, and together they lead to H without a big rewrite.
 I wouldn't start I.
+
+### 5.1 Built 2026-12-25
+
+Measured on the recorded Chicago jobs, one road process and one block process, every output identical. "Held" is own memory after the last job.
+
+| Step | Road process | Block process |
+|---|---|---|
+| A, text | 76-92 MB less | 76-92 MB less |
+| B, road ends | peak 1,392 -> 1,329 MB | peak 1,033 -> 1,017 MB |
+| Adopt the shared file, keep cheap tables on 12 layers, empty columns | held 1,087 -> 914 MB, peak 1,357 -> 1,246 | held 669 -> 586, peak 998 -> 983 |
+| Lane parts, raw road pieces dropped, ground positions | held 914 -> 879 MB, peak 1,323 -> 1,294 | held 580 -> 576, peak 1,006 -> 924 |
+
+(Each row was measured against the row before it, in its own session, so the starting numbers differ a little.)
+
+**What the first scan missed.** It counted Python objects and arrays. Memory held inside our native code didn't show, and was part of the 2,000 MB "other".
+A profile of the memory allocator (jemalloc's, by function) names it: text buffers with spare room, and road pieces in
+[cip.py](../../server/cip.py) kept after their layer was made. Fixing both was most of the last two rows: native memory in use fell from 680 to 484 MB in a
+road process and from 487 to 281 MB in a block process, all of the steps together. [heldscan.py](../../tools/heldscan.py) shows Python's side by owner.
 
 ### Where loss would be fine, and where not
 

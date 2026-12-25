@@ -65,13 +65,19 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Map text without padding | `BNGE_LAZY_TAGS` | map loads -55 %, trees ~26 s instead of ~80-240 s | drive (3) | [07](server-ram-07-sharing-road-layers.md) |
 | All map text once, with a small number a row (covers `BNGE_LAZY_TAGS`; needs our kernel) | `BNGE_TEXT_CODES` | recorded Chicago jobs: 76-92 MB less in each process, CPU even, every output identical; whole run still to do | isolated | [guide](server-data-guide.md) |
 | Road ends as one sorted number table instead of two dictionaries per layer (needs our kernel) | `BNGE_ROAD_ENDS` | recorded Chicago jobs: 63 MB less at the peak of a road tile process, 16 MB in a block process, CPU even, every output identical; whole run still to do | isolated | [guide](server-data-guide.md) |
+| A road layer just written is read back from its shared file, instead of keeping the one in memory | `BNGE_LAYER_ADOPT` | this line and the next two together, recorded Chicago jobs: 173 MB less held in a road process, 83 in a block process, CPU +1 %, every output identical; whole run still to do | isolated | [guide](server-data-guide.md#51-built-2026-12-25) |
+| Cheap worked-out tables kept only on the last layers used | `BNGE_LAYER_KEPT=12` | see above | isolated | [guide](server-data-guide.md#51-built-2026-12-25) |
+| A map column that is empty everywhere kept as one value | `BNGE_EMPTY_COLUMNS` | see above | isolated | [guide](server-data-guide.md#51-built-2026-12-25) |
+| Lane parts of a road layer in number tables, in the shared file (needs our kernel) | `BNGE_LANE_ARRAYS` | this line and the next two together, recorded Chicago jobs: peak 29 MB less in a road process, 82 in a block process, CPU -1 to -2 %, every output identical; whole run still to do | isolated | [guide](server-data-guide.md#51-built-2026-12-25) |
+| Raw download pieces of roads dropped once the layer is made | `BNGE_CIP_DROP_ROADS` | see above | isolated | [guide](server-data-guide.md#51-built-2026-12-25) |
+| Ground positions of the last block worked out again, not kept | `BNGE_GRID_AGAIN` | see above | isolated | [guide](server-data-guide.md#51-built-2026-12-25) |
 | Elevation tiles shared by all workers | `BNGE_SHARED_DEM` | ~50-150 MB (estimate) | isolated | [09](server-ram-09-shared-store.md) |
 | Finished road layers shared by all workers | `BNGE_SHARED_LAYERS` | ~200-350 MB private memory (estimate) | isolated | [09](server-ram-09-shared-store.md) |
 | Remembered answers counted in the map cache's limit | `BNGE_MAP_COUNT_MEMOS` | none, +6 % CPU | no gain | [01](server-ram-01-what-fills-it.md) |
 | That counting held to 0.5 % of the time | `BNGE_MAP_COUNT_LEAN` | counting took ~50 of ~1,190 CPU-s in a profiled 8 GB drive | built | this line |
 | Station rows kept for the last 6 map layers only | `BNGE_BUS_ITEMS_KEPT=6` | 44 -> 7 MB held in a road process, but +2 s CPU in 60 jobs and the same peak | no gain | this line |
 | Shared arrays not counted in the map cache's limit | `BNGE_MAP_MAPPED_FREE` | not measured alone | built | [07](server-ram-07-sharing-road-layers.md) |
-| Freed blocks returned at once / trim more often | `BNGE_MMAP_KB`, `BNGE_TRIM_S` | not measured alone | built | [06](server-ram-06-bounds.md) |
+| Freed blocks returned at once / trim more often | `BNGE_MMAP_KB`, `BNGE_TRIM_S` | `BNGE_MMAP_KB=256`, recorded Chicago jobs, one run: peak 1,279 -> 1,147 MB (road process) and 923 -> 848 (block), for ~6 % more CPU | isolated | [06](server-ram-06-bounds.md) |
 
 ## Server: roads
 
