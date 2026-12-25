@@ -38,6 +38,7 @@ import dnp
 import mapgeom
 import heightmap
 import mapcells
+import photolean
 import revisit
 import roads as roadsmod
 import staging
@@ -1669,10 +1670,13 @@ def photo_lawns(out_dir, ter_name, mask_names_, rgb):
     snow = lay == SNOW
     if not lawn.any() and not snow.any():
         return 0
-    px = rgb.shape[0]
-    rows = np.clip(((n - 1 - np.arange(n)) + 0.5) * px / n, 0, px - 1).astype(np.int64)
-    cols = np.clip((np.arange(n) + 0.5) * px / n, 0, px - 1).astype(np.int64)
-    c = rgb.astype(np.int32)[rows[:, None], cols[None, :]]
+    if isinstance(rgb, photolean.LawnPixels):
+        c = rgb.at(n).astype(np.int32)
+    else:
+        px = rgb.shape[0]
+        rows = np.clip(((n - 1 - np.arange(n)) + 0.5) * px / n, 0, px - 1).astype(np.int64)
+        cols = np.clip((np.arange(n) + 0.5) * px / n, 0, px - 1).astype(np.int64)
+        c = rgb.astype(np.int32)[rows[:, None], cols[None, :]]
     exg = 2 * c[:, :, 1] - c[:, :, 0] - c[:, :, 2]
     green = exg > LAWN_GREEN
     white = (c.mean(2) >= SNOW_BRIGHT) & (c.max(2) - c.min(2) <= SNOW_GREY)

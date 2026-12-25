@@ -193,6 +193,7 @@ import cpupin  # noqa: E402
 import netstate as netstatemod  # noqa: E402
 import netfetch  # noqa: E402
 import fast  # noqa: E402
+import photolean  # noqa: E402
 import protocol  # noqa: E402
 msgs = protocol.ef  # noqa: E402  (made in Rust: far_tile, far_swap, far_remove, far_done, status, load_progress)
 import weather as weathermod  # noqa: E402
@@ -5604,7 +5605,7 @@ class Server:
             name, bk = Server._base_from_revisit(self, anchor, cx, cy, photo, snow=snow)
             if name is not None:
                 Server._base_snow_note(self, name, gen0)
-                return name, photo, time.perf_counter() - t1, snow
+                return name, Server._photo_held(self, photo), time.perf_counter() - t1, snow
         f0 = revisitmod.begin()             # (this photo's own faults: revisit.scope)
         try:
             ck = {"canopy_out": canopies} if genground.ON else {}
@@ -5623,7 +5624,12 @@ class Server:
         if bk is not None and name is not None:
             self._base_keep(anchor, cx, cy, bk, name, (f0,),
                             (photo[-1], canopies[-1]) if canopies and canopies[-1] is not None and photo else None)
-        return name, photo, time.perf_counter() - t1, snow
+        return name, Server._photo_held(self, photo), time.perf_counter() - t1, snow
+
+    def _photo_held(self, photo):
+        """A photo job's [rgb] as its future holds it until the block's heights are done (BNGE_PHOTO_LEAN: photolean)."""
+        layout = getattr(self, "layout", None)
+        return photolean.lawn(photo, layout.block) if photolean.ON and photo and layout is not None else photo
 
     # A block's finished base photo kept in the revisit cache (kind "basephoto": the photo file and the game's packed
     # copy, linked in): a place loaded again in a fresh server process took it from there instead of painting it again.
@@ -5971,7 +5977,7 @@ class Server:
         self.base_stale.discard(key)
         photo.append(rgb)
         with self.base_lock:    # (the stand-ins of the blocks after it take its overlap, as write_base's)
-            self.recent_full.append((anchor.id, cx, cy, rgb, canopy))
+            self.recent_full.append((anchor.id, cx, cy, rgb, photolean.canopy(rgb, canopy)))
         log.info("base photo %s from the revisit cache", (anchor.id, cx, cy))
         return name
 
@@ -6554,6 +6560,7 @@ class Server:
             with self.base_lock:
                 recent = list(self.recent_full)
             fast.require(564, "terrain base overlap")
+            recent = photolean.recent(recent, anchor.id, cx, cy, size)
             overlap = fast._ef.BlockPhotoOverlap(recent, anchor.id, cx, cy, n, sc)
             fill = None
             if not overlap.complete:
@@ -6748,7 +6755,7 @@ class Server:
         if photo is not None:
             photo.append(rgb)
         with self.base_lock:    # (the stand-ins of the blocks after it take its overlap: write_quick_base)
-            self.recent_full.append((anchor.id, cx, cy, rgb, canopy))
+            self.recent_full.append((anchor.id, cx, cy, rgb, photolean.canopy(rgb, canopy)))
         if canopy_out is not None:      # (kept with it in the revisit cache, _base_keep)
             canopy_out.append(canopy)
         t1 = time.perf_counter()

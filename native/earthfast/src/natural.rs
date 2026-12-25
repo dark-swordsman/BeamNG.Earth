@@ -317,7 +317,7 @@ pub fn natural_trees<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, slot
                           row_height: PyReadonlyArray1<'py, f32>, row_crown: PyReadonlyArray1<'py, f32>,
                           hs: PyReadonlyArray2<'py, f32>, blocked: PyReadonlyArray2<'py, u8>,
                           road: PyReadonlyArray2<'py, u8>, curb: PyReadonlyArray2<'py, u8>,
-                          push: PyReadonlyArray3<'py, f32>, grid: Vec<f64>, bounds: Vec<f64>,
+                          push: crate::roadpush::PushIn<'py>, grid: Vec<f64>, bounds: Vec<f64>,
                           tops: PyReadonlyArray2<'py, f64>, sec: f64, params: Vec<f64>, defaults: Vec<f64>)
         -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f32>>,
                      Bound<'py, PyArray1<f32>>, Bound<'py, PyArray1<u8>>, Bound<'py, PyArray1<bool>>,
@@ -331,7 +331,9 @@ pub fn natural_trees<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, slot
                                 row_crown.as_slice()?);
     let g = Grid { hs: hs.as_array(), blocked: blocked.as_array(), road: road.as_array(), curb: curb.as_array(),
                    x0: grid[0], y0: grid[1], dx: grid[2], dy: grid[3] };
-    let pu = push.as_array();
+    if push.shape() != (g.hs.shape()[0], g.hs.shape()[1]) {
+        return Err(PyValueError::new_err("natural_trees: push of another grid"));
+    }
     let tv = tops.as_array();
     let (row_sp_m, dedupe_m, search_m, tree_min_m) = (params[0], params[1], params[2], params[3]);
     let wall_px = (params[4] * sec / g.dx).ceil().max(0.0) as i64;
@@ -447,7 +449,7 @@ pub fn natural_trees<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, slot
             continue;
         }
         if g.road[[r, col]] != 0 {
-            let (pc, pr) = (pu[[0, r, col]] as f64, pu[[1, r, col]] as f64);
+            let (pc, pr) = push.at(r, col);
             if !(pc.is_finite() && pr.is_finite()) {
                 continue;
             }

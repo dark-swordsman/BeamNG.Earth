@@ -50,6 +50,7 @@ mod osmrows;
 mod textcol;
 mod textrows;
 mod roadends;
+mod roadpush;
 mod lanerows;
 mod osmjoin;
 mod lanesjoin;
@@ -4880,13 +4881,29 @@ pub fn view_distance(bb: [f64; 4], px: f64, py_: f64, cone: &[f64], penalty: f64
 fn road_corridors<'py>(py: Python<'py>, mut mask: numpy::PyReadwriteArray2<'py, bool>,
                        mut push: Option<numpy::PyReadwriteArray3<'py, f32>>, segs: PyReadonlyArray2<'py, f64>,
                        hw: PyReadonlyArray1<'py, f64>) {
-    let s = segs.as_array();
-    let h = hw.as_array();
-    let mut m = mask.as_array_mut();
+    let (s, h, m) = (segs.as_array(), hw.as_array(), mask.as_array_mut());
     let mut p = push.as_mut().map(|a| a.as_array_mut());
+    py.detach(|| corridors(m, p.as_mut(), s, h));
+}
+
+/// road_corridors with its push held in tiles (roadpush::RoadPush): the same values where a corridor writes them.
+#[pyfunction]
+fn road_corridors_tiles<'py>(py: Python<'py>, mut mask: numpy::PyReadwriteArray2<'py, bool>,
+                             push: &mut roadpush::RoadPush, segs: PyReadonlyArray2<'py, f64>,
+                             hw: PyReadonlyArray1<'py, f64>) -> PyResult<()> {
+    let (s, h, m) = (segs.as_array(), hw.as_array(), mask.as_array_mut());
+    if push.size() != (m.shape()[0], m.shape()[1]) {
+        return Err(pyo3::exceptions::PyValueError::new_err("road_corridors_tiles: mask and push of one size"));
+    }
+    py.detach(|| corridors(m, Some(push), s, h));
+    Ok(())
+}
+
+fn corridors<P: roadpush::PushStore>(mut m: numpy::ndarray::ArrayViewMut2<bool>, mut p: Option<&mut P>,
+                                     s: numpy::ndarray::ArrayView2<f64>, h: numpy::ndarray::ArrayView1<f64>) {
     let (n_r, n_c) = (m.shape()[0] as i64, m.shape()[1] as i64);
     let quick = fastk::on(fastk::TREES);
-    py.detach(|| {
+    {
         for k in 0..s.shape()[0] {
             let (a0, a1, b0, b1, hwk) = (s[[k, 0]], s[[k, 1]], s[[k, 2]], s[[k, 3]], h[k]);
             let c0 = ((a0.min(b0) - hwk) as i64).max(0);
@@ -4926,7 +4943,7 @@ fn road_corridors<'py>(py: Python<'py>, mut mask: numpy::PyReadwriteArray2<'py, 
                             match p.as_ref() {
                                 None => continue,
                                 Some(pa) => {
-                                    let was = pa[[2, r as usize, c as usize]] as f64;
+                                    let was = pa.dist(r as usize, c as usize) as f64;
                                     if d2 > was * was * (1.0 + 1e-12) {
                                         continue;       // (another road is nearer)
                                     }
@@ -4940,18 +4957,16 @@ fn road_corridors<'py>(py: Python<'py>, mut mask: numpy::PyReadwriteArray2<'py, 
                         m[[r as usize, c as usize]] = true;
                     }
                     if let Some(pa) = p.as_mut() {
-                        if inside && d < pa[[2, r as usize, c as usize]] as f64 {
+                        if inside && d < pa.dist(r as usize, c as usize) as f64 {
                             let (ux, uy) = if d > 1e-3 { (ox / d.max(1e-3), oy / d.max(1e-3)) } else { (nx / nl, ny / nl) };
                             let go = hwk + 0.6 - d;
-                            pa[[0, r as usize, c as usize]] = (ux * go) as f32;
-                            pa[[1, r as usize, c as usize]] = (uy * go) as f32;
-                            pa[[2, r as usize, c as usize]] = d as f32;
+                            pa.set(r as usize, c as usize, [(ux * go) as f32, (uy * go) as f32, d as f32]);
                         }
                     }
                 }
             }
         }
-    });
+    }
 }
 
 /// deshadow.horizon_tan's march for a batch of steps: best (n, n) float32 = max(best, (h(step) - h0) / d), h(step) the
@@ -7007,6 +7022,8 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(seam_pass, m)?)?;
     m.add_function(wrap_pyfunction!(view_distances, m)?)?;
     m.add_function(wrap_pyfunction!(road_corridors, m)?)?;
+    m.add_function(wrap_pyfunction!(road_corridors_tiles, m)?)?;
+    m.add_class::<roadpush::RoadPush>()?;
     m.add_function(wrap_pyfunction!(deshadow::sun_scores, m)?)?;
     m.add_function(wrap_pyfunction!(deshadow::shadow_box, m)?)?;
     m.add_function(wrap_pyfunction!(deshadow::shadow_normals, m)?)?;

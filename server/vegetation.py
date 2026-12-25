@@ -180,6 +180,9 @@ ONCE = bool(os.environ.get("BNGE_VEG_ONCE"))
 # BNGE_VEG_HALVES=1 (fork experiment, off): a road layer's half widths (class, drawn, with its sidewalks) worked out once
 # and kept on it: a tree cell masks its nine layers' roads three times each, and a layer serves nine tree cells
 HALVES = os.environ.get("BNGE_VEG_HALVES", "").strip().lower() in ("1", "on", "true", "yes")
+# BNGE_VEG_LEAN=1 (fork experiment, off): the move out of a road's corridor (_build's push, 50 MB a cell as an array) held
+# in small tiles where a road is (roadpush.rs), and _build's other large grids let go after their last use: the same trees
+VEG_LEAN = os.environ.get("BNGE_VEG_LEAN", "0") == "1"
 ONCE_WAIT_S = 30.0           # s a process waits for the one building a cell, then builds it itself
 
 
@@ -838,8 +841,11 @@ class Vegetation:
         blocked = np.zeros(h.shape, bool)
         road = np.zeros(h.shape, bool)
         curb = np.zeros(h.shape, bool)      # the roads themselves (+ TREE_PIT_M): where a street tree may not land
-        push = np.zeros((3,) + h.shape, np.float32)
-        push[2] = np.inf
+        if VEG_LEAN:
+            push = fast._ef.RoadPush(*h.shape)
+        else:
+            push = np.zeros((3,) + h.shape, np.float32)
+            push[2] = np.inf
         deck = np.zeros(h.shape, bool)      # bridge decks (+ DECK_CLEAR_M): no tree on, beside or moved off one
         lon0_, lat0_, lon1_, lat1_ = cd.bounds
         near_water = np.zeros(h.shape, bool) if _in_box((lat0_ + lat1_) / 2, (lon0_ + lon1_) / 2, RIPARIAN_BOX) \
@@ -884,7 +890,10 @@ class Vegetation:
         # smoothed heights (3 x 3 mean), then the local maxima by height band
         p = np.pad(h, 1, mode="edge")
         hs = sum(p[a:a + n_r, b:b + n_c] for a in range(3) for b in range(3)) / 9.0
-        tops = np.zeros(h.shape, bool)
+        shape = h.shape
+        if VEG_LEAN:
+            del h, p
+        tops = np.zeros(shape, bool)
         k = _merc_k((lat0 + lat1) / 2)     # (the radii below in pixels at MERC_REF_LAT: scaled to the ground's)
         for lo_m, hi_m, r in ((BUSH_MIN_M, TREE_MIN_M, 1), (TREE_MIN_M, 8.0, 2), (8.0, 15.0, 3), (15.0, 1e9, 4)):
             band = (hs >= lo_m) & (hs < hi_m)
@@ -901,20 +910,24 @@ class Vegetation:
         tops &= ~road
         rj_, ri_ = np.nonzero(on_road)
         if len(rj_):
-            nc = np.rint(ri_ + push[0, rj_, ri_]).astype(np.int64)
-            nr = np.rint(rj_ + push[1, rj_, ri_]).astype(np.int64)
+            pc, pr = push.at(rj_, ri_) if VEG_LEAN else (push[0, rj_, ri_], push[1, rj_, ri_])
+            nc = np.rint(ri_ + pc).astype(np.int64)
+            nr = np.rint(rj_ + pr).astype(np.int64)
             ok = (nc >= 0) & (nc < n_c) & (nr >= 0) & (nr < n_r)
             ok[ok] &= ~blocked[nr[ok], nc[ok]] & ~curb[nr[ok], nc[ok]]
-            moved = np.zeros(h.shape, bool)
+            moved = np.zeros(shape, bool)
             moved[nr[ok], nc[ok]] = True
             moved[~rj, :] = False
             moved[:, ~ci] = False
-            hs = hs.copy()
+            if not VEG_LEAN:
+                hs = hs.copy()
             hs[nr[ok], nc[ok]] = np.maximum(hs[nr[ok], nc[ok]], hs[rj_[ok], ri_[ok]])     # keep its height
             tops |= moved
         solid = blocked.copy()              # (buildings, water, decks: no mapped tree there, natural_trees)
         blocked |= road
         jj, ii = np.nonzero(tops)
+        if VEG_LEAN:
+            band = tops = on_road = moved = deck = None
         # one top per crown (flat crowns had several); a crown's radius in pixels as at MERC_REF_LAT (chm.dx / k), and
         # equal heights (a canopy raster upsampled into flat plateaus) ranked by a hash of the global pixel, not by
         # position: the position order left the tops of a plateau on a regular lattice, rows seen from afar
@@ -952,9 +965,11 @@ class Vegetation:
             if not keep.all():
                 jj, ii, th, tlon, tlat, lcls, is_tree = jj[keep], ii[keep], th[keep], tlon[keep], tlat[keep], \
                     lcls[keep], is_tree[keep]
+        if VEG_LEAN:
+            push = curb = None
         leaf = None
         if natural.LEAF:                    # the forests' leaf type / cycle on the canopy grid
-            leaf = self._leaf_raster(x, y, own_land, chm, h.shape)
+            leaf = self._leaf_raster(x, y, own_land, chm, shape)
         # hashed choices keyed on the global pixel (z17 Web-Mercator index: the CHM grid)
         gx = np.floor((mx[ii] + 20037508.342789244) / chm.dx).astype(np.int64)
         gy = np.floor((20037508.342789244 - my[jj]) / chm.dy).astype(np.int64)
@@ -980,9 +995,9 @@ class Vegetation:
                      (0.85 + 0.3 * _hash01(gx, gy, 6)).astype(np.float32))
         # squares, pedestrian areas and parking lots: no scattered bushes or rocks (a real tree there stays).
         # An orchard keeps its planted rows and loses the canopy's trees inside it.
-        paved = np.zeros(h.shape, bool)
-        orchard = np.zeros(h.shape, bool)
-        vines = np.zeros(h.shape, bool)
+        paved = np.zeros(shape, bool)
+        orchard = np.zeros(shape, bool)
+        vines = np.zeros(shape, bool)
         lu = None
         try:
             cl = self.md.cell((mapcells.ZOOM, x, y), layers=("land_use", "infrastructure"))
@@ -1012,7 +1027,7 @@ class Vegetation:
         if natural.GROUND and own_land is not None:     # mapped sand / ice / bare rock for the scatter
             got = natural.ground_codes([own_land])
             if got:
-                nat_ground = natural.code_raster(got, h.shape, (chm.x0, chm.y0, chm.dx, chm.dy))
+                nat_ground = natural.code_raster(got, shape, (chm.x0, chm.y0, chm.dx, chm.dy))
         scatter = self._scatter(cd, lc, blocked | paved | orchard | vines, chm, hs, nat_ground)
         edge = self._edge(cd, lc, blocked | orchard | vines, road, chm, hs)
         bounds = (lon0, lat0, lon1, lat1)
@@ -1063,7 +1078,7 @@ class Vegetation:
         got = ef.natural_trees(
             np.ascontiguousarray(pts, np.float64), u8(slot), f32(hh), f32(cr), f32(circ),
             np.ascontiguousarray(rows, np.float64), np.ascontiguousarray(roff, np.int64), u8(rslot), f32(rh), f32(rcr),
-            f32(hs), solid.view(np.uint8), road.view(np.uint8), curb.view(np.uint8), f32(push),
+            f32(hs), solid.view(np.uint8), road.view(np.uint8), curb.view(np.uint8), push if VEG_LEAN else f32(push),
             [float(chm.x0), float(chm.y0), float(chm.dx), float(chm.dy)], [float(b) for b in bounds],
             np.ascontiguousarray(np.stack([tx, ty], axis=1), np.float64), float(sec),
             [natural.ROW_SPACING_M, natural.DEDUPE_M, natural.CANOPY_SEARCH_M, natural.TREE_MIN_M,
@@ -2277,7 +2292,8 @@ def _mask_roads(f, mask, chm, push=None, clear=ROAD_CLEAR_M, specs=None, walks=F
     Seattle on a drawn carriageway (the user, 2026-10-28: "make sure no trees spawn on the road")."""
     got = _road_segs(f, mask.shape, chm, clear, specs, walks)
     if got is not None:
-        fast._ef.road_corridors(mask, push, np.ascontiguousarray(got[0]), np.ascontiguousarray(got[1]))
+        kernel = fast._ef.road_corridors_tiles if VEG_LEAN and push is not None else fast._ef.road_corridors
+        kernel(mask, push, np.ascontiguousarray(got[0]), np.ascontiguousarray(got[1]))
 
 
 def _road_segs(f, shape, chm, clear=ROAD_CLEAR_M, specs=None, walks=False, margins=None):
