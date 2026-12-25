@@ -126,8 +126,17 @@ Measured on the recorded Chicago jobs, one road process and one block process, e
 | + slim station rows, id and range rows (2 runs, with a memory probe on, which adds to peak and CPU) | 6,228 / 6,395 | 4,331 / 4,405 | 663 / 665 |
 | + graphics driver's small blocks, longer table limits (2 runs) | 5,416 / 5,263 | 4,134 / 4,019 | 627 / 637 |
 | + chain ends sorted, photo painted in place, rows in lists, leaf table and runways mapped, snow ground dropped (2 runs) | 5,220 / 5,176 | 4,033 / 3,974 | 643 / 627 |
+| + speed sign rows, plans at 24 MB, results let go (2 runs) | 5,270 / 5,186 | 3,971 / 3,912 | 636 / 644 |
+| + finished photos and tree grids small (2 runs) | 4,923 / 5,226 | 3,810 / 3,932 | 641 / 646 |
+| + ground photo with small working grids (2 runs) | 5,153 / 5,088 | 3,796 / 3,875 | 642 / 630 |
 
-Two runs with the same switches differ by up to 300 MB at the peak and 120 MB in the mean, so the third and fourth rows are too close to tell apart.
+Two runs with the same switches differ by up to 300 MB at the peak and 120 MB in the mean, so neighbouring rows are often too close to tell apart. The last three steps
+together took about 200 MB off the mean; at the peak they are inside that noise.
+
+**What is left at the peak** (one run of the "speed sign rows" step, 5,261 MB): main process 1,266 MB, two block processes 909 and 1,002, two road processes
+820 and 758, far tiles 504. 790 MB of the total is files mapped from disk. A recording of the large memory blocks, two steps later, shows no large leftover data in any
+of them: what is big is working memory of jobs running at that moment (photo canvases, colour and height grids), 180-370 MB a process. The rest is many
+small Python objects, the interpreter and its libraries, once per process. So the next large step would be fewer processes, not smaller tables.
 
 **The same at lower limits** (all of the above on, one run each). 5 GB ends up using the same memory as 6: that is what this set of processes needs.
 
@@ -144,7 +153,7 @@ grew to 1.6 GB; ours stay near 0.8 in these 5-minute runs. **Not checked:** a dr
 
 **What the first scan missed.** It counted Python objects and arrays. Memory held inside our native code didn't show, and was part of the 2,000 MB "other".
 A profile of the memory allocator (jemalloc's, by function) names it: text buffers with spare room, and road pieces in
-[cip.py](../../server/cip.py) kept after their layer was made. Fixing both was most of the last two rows: native memory in use fell from 680 to 484 MB in a
+[cip.py](../../server/cip.py) kept after their layer was made. Fixing both was a large part of the fall in the table above: native memory in use fell from 680 to 484 MB in a
 road process and from 487 to 281 MB in a block process, all of the steps together. [heldscan.py](../../tools/heldscan.py) shows Python's side by owner.
 
 ### Where loss would be fine, and where not
@@ -160,6 +169,8 @@ road process and from 487 to 281 MB in a block process, all of the steps togethe
 - **numpy's own variable text type**: small, but slower to search (41 µs against 1.1) and can't be shared by mapping a file.
 - **Road tag columns as a small code a row** (they are nearly empty, but not wholly): built and tested on the recorded Chicago jobs, 0 MB less in a road process
   and 4 in a block process. Taken out again.
+- **Turning off the system's huge memory pages** for the workers: at most 20 MB less in a process, for 2-5 % more CPU.
+- **The climate map in each process** (6 MB, six times): could be one mapped file; not done, under 1 % of the total.
 - **Compressing tables in memory**: each read would unpack them. Section 4 gets most of the gain without that.
 
 ## 6. If you want to dig
