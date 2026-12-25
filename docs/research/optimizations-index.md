@@ -25,7 +25,9 @@ other):
 |---|---|---|
 | The setup above + shared work and shared store | 6.8 GB | 907 core-s |
 | + ground, photos, far tiles, railways | 7.1 GB | 827 |
-| + roads, signs, traffic graph, chains | 7.3 GB | 726 |
+| + roads, signs, traffic graph, chains | 7.3, 7.2 GB | 726, 723 (the same run twice) |
+| the same, without railways | 6.7 GB | 668 (-8 %) |
+| the same, without buildings | 7.2 GB | 631 (-13 %) |
 
 Same scenery and same picture as the original once loaded; standing fps unchanged ([game-smooth-03](game-smooth-03-memory-setup-in-game.md)).
 
@@ -170,18 +172,19 @@ setup), so rough. Switches: the server's options (`server/earthargs.py`) and the
 | Traffic road graph | was 160 s; now ~2.5 % of a drive with our switches, so no toggle | `--traffic` | AI traffic, GPS, the mini-map's roads |
 | Signs (all kinds together) | 86 s | in the game's settings: highway, direction, town and road signs | Signs |
 | Trees | at least 18 s | `--trees` (server); amount and distance in the menu | Trees |
-| Railways | downtown Chicago, recorded jobs, 1 run each: road tiles 65.3 → 55.1 s (17 jobs), ground plans 25.5 → 21.6 s (4 jobs) | **new:** `BNE_RAILWAYS=off`, in the menu as Experimental > No railways (needs a server restart) | Tracks, stations, crossings, and the ground shaped for them |
+| Railways | 8 % of a drive and ~0.5 GB (725 -> 668 core-s, 7.2 -> 6.7 GB, 1 run) | **new:** `BNE_RAILWAYS=off`, in the menu as Experimental > No railways (needs a server restart) | Tracks, stations, crossings, and the ground shaped for them |
 | Distant scenery | about 210 s | `--far-radius` (distance) | View distance |
-| Buildings | being measured | `BNE_BUILDINGS=off`, in the menu as Experimental > No buildings (needs a server restart) | All buildings |
+| Buildings | 13 % of a drive (725 -> 631 core-s, 1 run) | `BNE_BUILDINGS=off`, in the menu as Experimental > No buildings (needs a server restart) | All buildings |
 
 Other options that exist: `--roads`, `--sidewalks`, `--airports`, `--sea`, `--gas-stations`, `--grading`, `--surface`.
 
-**Plan (design, not built):**
+**Plan (points 1 and 2 are built for railways and buildings; 4 is not):**
 
 1. Make a feature cheaper first; that helps everyone. A toggle is for what still costs a lot after that.
 2. Off means the work is not done, not only hidden. Railways also shape the ground and bridges, so the setting must be in the cache keys:
    saved ground is kept apart for on and off.
-3. Presets (Full, Balanced, Light) with the single toggles under them. Defaults stay as they are.
+3. No presets of our own: the game's settings page has five quality presets already (Low to Extreme). Whether Low should also leave out
+   railways is for the project to decide. Defaults stay as they are.
 4. The measured cost shown beside each toggle.
 
 To measure: each feature off against on, CPU, RAM and frame time, first visit and return visit.
