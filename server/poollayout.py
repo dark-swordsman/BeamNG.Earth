@@ -7,6 +7,9 @@ BNGE_LAYOUT=asis      --workers and --road-processes taken as written, also when
 BNGE_LAYOUT=fit       asis, and fewer processes where the limit (--max-ram-gb) has no room for all of them at work with
                       caches of a useful size (memcaps.need_mb): FIT_STEPS in order until they fit. A second block
                       process is kept before a third road process.
+BNGE_LAYOUT=fit-bld   fit, but the far buildings' process goes after a third road process and a second far one: in the road
+                      processes its jobs wait behind the first road tiles, over 300 s in Tokyo (2 building jobs done in
+                      five minutes; 129 in one minute with the process).
 BNGE_LAYOUT=fit-roads the first version of fit: a third road process kept before a second block process, and more
                       memory left free (FITS).
 BNGE_LAYOUT=block=1,road=3,far=1,farbld=0,late=1,photo=0
@@ -28,11 +31,15 @@ MODE = os.environ.get("BNGE_LAYOUT", "").strip().lower()
 _FIRST = (("late", 1), ("block", 2), ("photo", 0), ("far", 2), ("farbld", 0), ("road", 3), ("far", 1))
 FIT_STEPS = _FIRST + (("road", 2), ("block", 1), ("road", 1))
 ROADS_STEPS = _FIRST + (("block", 1), ("road", 2), ("road", 1))
+BLD_STEPS = tuple(x for x in _FIRST if x != ("farbld", 0)) + (("road", 2), ("farbld", 0), ("block", 1), ("road", 1))
 # The part of the limit left free when a layout is judged. Four cold drives at 8 GB (one place, one PC) peaked at 94-101 %
 # of what the division had handed out, its own 8 % (memcaps.HEADROOM) not counted: so 5 % is enough to say "it fits". The
 # division keeps its 8 %: a layout let in by this still gets no more memory than before.
 FIT_HEADROOM = 0.05
-FITS = {"fit": (FIT_STEPS, FIT_HEADROOM), "fit-roads": (ROADS_STEPS, memcaps.HEADROOM)}
+# fit-bld: none. need_mb is from before the switches that make a process smaller: what it calls 8,088 MB with none left
+# free (2 block, 2 road, 1 far, the building process, late) peaked at 5,417 MB in Tokyo.
+FITS = {"fit": (FIT_STEPS, FIT_HEADROOM), "fit-bld": (BLD_STEPS, 0.0),
+        "fit-roads": (ROADS_STEPS, memcaps.HEADROOM)}
 LEAST = {"block": 1, "road": 1, "far": 1, "farbld": 0, "late": 0, "photo": 0}
 OPTION = {"road": "road_processes", "far": "workers"}
 

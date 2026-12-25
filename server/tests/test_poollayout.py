@@ -35,6 +35,13 @@ class PoolLayoutTest(unittest.TestCase):
             self.assertEqual(tuple(got[k] for k in ("block", "photo", "far", "road", "farbld", "late")), want, limit)
             self.assertLessEqual(memcaps.plan(limit, got)[1], limit)
 
+    def test_the_building_process_kept(self):
+        for limit, want in ((8192, {**FULL, "road": 2, "far": 1}),
+                            (6144, {**FULL, "block": 1, "road": 1, "far": 1, "farbld": 0}), (18432, FULL)):
+            got = poollayout.choose(limit, FULL, mode="fit-bld")
+            self.assertEqual(got, want, limit)
+        self.assertEqual(poollayout.choose(8192, FULL, {"road"}, "fit-bld")["road"], 3)
+
     def test_the_first_fit_by_its_name(self):
         self.assertEqual(poollayout.choose(8192, FULL, mode="fit-roads"), {**FULL, "block": 1, "far": 1, "farbld": 0})
 
