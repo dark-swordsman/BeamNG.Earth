@@ -19,6 +19,8 @@
 //! Deterministic: an integer distance transform, integer sums, f32 / f64 arithmetic and sqrt only (no libm), each
 //! output row from its inputs alone (the same bits on any number of threads).
 
+use std::borrow::Cow;
+
 use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, PyReadwriteArray2};
 use pyo3::prelude::*;
 
@@ -1436,11 +1438,26 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
         || s2a.shape() != [n, n, 3] || !(t > 0.0) || !ox.is_finite() || !oy.is_finite() {
         return Err(pyo3::exceptions::PyValueError::new_err("gen_ground: bad shapes"));
     }
-    let s2: Vec<u8> = s2a.iter().copied().collect();
+    // (fork experiment BNGE_COVER_LEAN: the inputs read where they are, not copied, and the canopy version's colours kept
+    // only for the texels where they are its own: ~35 MB at a block's 1264², the same photo)
+    let lean = fastk::on(fastk::COVER);
+    let s2: Cow<[u8]> = match s2a.to_slice() {
+        Some(v) if lean => Cow::Borrowed(v),
+        _ => s2a.iter().copied().collect(),
+    };
     let kind: Vec<u8> = kind.iter().map(|&k| if (k as usize) < NKINDS { k } else { NONE }).collect();
-    let region: Vec<u32> = region.iter().copied().collect();
-    let canopy: Vec<u8> = canopy.iter().copied().collect();
-    let poly: Vec<u32> = poly.iter().copied().collect();
+    let region: Cow<[u32]> = match region.to_slice() {
+        Some(v) if lean => Cow::Borrowed(v),
+        _ => region.iter().copied().collect(),
+    };
+    let canopy: Cow<[u8]> = match canopy.to_slice() {
+        Some(v) if lean => Cow::Borrowed(v),
+        _ => canopy.iter().copied().collect(),
+    };
+    let poly: Cow<[u32]> = match poly.to_slice() {
+        Some(v) if lean => Cow::Borrowed(v),
+        _ => poly.iter().copied().collect(),
+    };
     let dirs: Vec<(f64, f64, f64)> = (0..pphase.len()).map(|p| (pdir[[p, 0]], pdir[[p, 1]], pphase[p])).collect();
     // (water and the surfaces (MIX): the region's colour everywhere, not the photo's inside)
     let flat = |k: u8| k == WATER || MIX[k as usize] > 0.0;
@@ -1558,12 +1575,19 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
             }
         });
         // (dual: each texel's colour then its canopy version's, gen_ground_pair)
-        let stride = if dual { 6 } else { 3 };
+        let stride = if dual && !lean { 6 } else { 3 };
+        // (lean: a row's texels whose canopy version is its own, (column, colour), left to right)
+        let own: Vec<std::sync::Mutex<Vec<(u32, [f32; 3])>>> = if dual && lean {
+            (0..n).map(|_| std::sync::Mutex::new(Vec::new())).collect()
+        } else {
+            Vec::new()
+        };
         let mut col = vec![0f32; n * n * stride];
         par::rows(&mut col, n * stride, threads, |r, row| {
             // (quick: the row's noises, one per kind and octave, the tint's last)
             let mut noise = [NO_NOISE; NKINDS * 3 + 1];
             let mut at = slides();
+            let mut mine: Vec<(u32, [f32; 3])> = Vec::new();
             for c in 0..n {
                 let i = r * n + c;
                 let k = kind[i];
@@ -1753,17 +1777,40 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
                 };
                 let rgb = finish(base);
                 row[c * stride..c * stride + 3].copy_from_slice(&rgb);
-                if dual {
+                if dual && lean {
+                    if floored {
+                        mine.push((c as u32, finish(bare)));
+                    }
+                } else if dual {
                     let rgb2 = if floored { finish(bare) } else { rgb };
                     row[c * stride + 3..c * stride + 6].copy_from_slice(&rgb2);
                 }
             }
+            if dual && lean {
+                mine.shrink_to_fit();
+                *own[r].lock().unwrap_or_else(|e| e.into_inner()) = mine;
+            }
         });
+        let own: Vec<Vec<(u32, [f32; 3])>> = own.into_iter().map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner())).collect();
         // the borders' texels (a 4-neighbour in another region) antialiased: the mean of their 3 x 3 (the regions'
         // 1 m stairs; the photo's are softer)
         let aa = |off: usize| -> Vec<u8> {
             let mut out = vec![0u8; n * n * 3];
             par::rows(&mut out, n * 3, threads, |r, row| {
+                // (lean's canopy version: the ground's rows r - 1 to r + 1 with the canopy's own texels put in)
+                let (first, off, rows) = if off == 3 && lean {
+                    let (r0, r1) = (r.saturating_sub(1), (r + 1).min(n - 1));
+                    let mut rows = col[r0 * n * 3..(r1 + 1) * n * 3].to_vec();
+                    for y in r0..=r1 {
+                        for (c, v) in &own[y] {
+                            let o = ((y - r0) * n + *c as usize) * 3;
+                            rows[o..o + 3].copy_from_slice(v);
+                        }
+                    }
+                    (r0, 0, Cow::Owned(rows))
+                } else {
+                    (0, off, Cow::Borrowed(&col[..]))
+                };
                 for c in 0..n {
                     let i = r * n + c;
                     for ch in 0..3 {
@@ -1771,13 +1818,13 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
                             let (mut sum, mut k) = (0f32, 0f32);
                             for y in r.saturating_sub(1)..=(r + 1).min(n - 1) {
                                 for x in c.saturating_sub(1)..=(c + 1).min(n - 1) {
-                                    sum += col[(y * n + x) * stride + off + ch];
+                                    sum += rows[((y - first) * n + x) * stride + off + ch];
                                     k += 1.0;
                                 }
                             }
                             sum / k
                         } else {
-                            col[i * stride + off + ch]
+                            rows[(i - first * n) * stride + off + ch]
                         };
                         row[c * 3 + ch] = if quick { fastk::round_u8(v) } else { v.round().clamp(0.0, 255.0) as u8 };
                     }

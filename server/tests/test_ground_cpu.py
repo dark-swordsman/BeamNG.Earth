@@ -362,9 +362,10 @@ class FastKernelTest(unittest.TestCase):
             gr, gc = rng.integers(-5000, 5000, 2).tolist()
             floor = rng.integers(0, 256, (n, n)).astype(np.uint8)
             for mode, gaps in ((0, False), (1, False), (2, False), (2, True)):
-                with self.subTest(case=case, mode=mode, gaps=gaps):
-                    self.same(lambda: EF.gen_ground_pair(s2, kind, region, canopy, poly, dirs, ph, ox, oy, t, gr, gc,
-                                                         floor if mode == 2 else None, mode, gaps), 1)
+                for bits in (1, 512, 513):      # (512: BNGE_COVER_LEAN, the canopy version's own texels alone kept)
+                    with self.subTest(case=case, mode=mode, gaps=gaps, bits=bits):
+                        self.same(lambda: EF.gen_ground_pair(s2, kind, region, canopy, poly, dirs, ph, ox, oy, t, gr,
+                                                             gc, floor if mode == 2 else None, mode, gaps), bits)
             self.same(lambda: (EF.gen_ground(s2, kind, region, canopy, poly, dirs, ph, ox, oy, t, gr, gc, None, 0),), 1)
 
     def test_road_corridors(self):
