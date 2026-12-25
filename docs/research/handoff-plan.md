@@ -8,7 +8,8 @@ the maintainers can pick what they want to build.
 Not by hand in the game: the same drives recorded twice at 1080p60, and watched side by side.
 
 - **Old** = upstream's code at the base commit, their own kernel, no switches. **New** = our code, everything on.
-- Several areas (dense city, a second city, suburbs or desert, mountains, open country), from the same starting cache, with the same time of day,
+- **I-25 south of the 470 interchange near Denver, at 75 mph** (`tools/perfcap/profiles/denver_i25.json`): town to open hills in one drive.
+- Several other areas (dense city, a second city, suburbs or desert, mountains, open country), from the same starting cache, with the same time of day,
   fixed clear weather and no traffic, so that what differs is ours.
 - Stacked top (old) and bottom (new), each with its frame time graph. Matched by place on the route, because the mod holds the car while ground
   loads and the two fall out of step; how far apart they are in time is shown on the picture.
