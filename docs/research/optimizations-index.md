@@ -18,6 +18,14 @@ Test PC: i7-7700K (4 cores, 8 threads), 31 GB. Drive: downtown Chicago. RAM is t
 | Original, 8 GB limit (does not hold) | 13.4 GB | 1,269 | 4 |
 | Few workers + our switches, 8 GB limit | 6.6-7.0 GB | 978 | 3 |
 
+**In the game, everything on (2026-12-24)**, two rounds, details in [big-test-chicago.md](big-test-chicago.md):
+
+| Setup | Peak RAM | Server CPU | Terrain ready, median |
+|---|---|---|---|
+| Original | 15.4-15.5 GB | 1,857-1,988 core-s | 18-19 s |
+| Everything on, 16 GB limit | 10.3-11.2 GB | 1,120-1,125 | 8 s |
+| Everything on, 8 GB limit | 6.9-7.4 GB | 1,030-1,034 | 6-8 s |
+
 **Newer work, replays of that drive without the game** (cold, 300 s, 8 GB limit, being profiled, 1 run each; compare them only with each
 other):
 
