@@ -25,6 +25,7 @@ the file; the handle closes after each append so Windows can remove an idle cach
 built with (sig(): one short hash per setting, compared with earthd.Server.world_signature()), kind, key, the anchor
 and the item's box in degrees. compact() (the server's start)
 folds the files into one and drops the lines whose item is gone."""
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -437,9 +438,40 @@ def take(own):
         jobtrace.take_sites(st, own, (Build, _Task))
 
 
+# fork experiment (off by default): a bound future without a circle. bind's functions, kept on the future, hold the future
+# they stand on: its result (a block's 12.6 MB photo and its forest version, a tile's mesh) stayed after its last use until
+# Python's cycle collector came by, up to ten photos at once in the server's process.
+RESULT_FREE = os.environ.get("BNGE_RESULT_FREE", "0") == "1"
+
+
+class _Bound(concurrent.futures.Future):
+    """A future that hands its tasks' faults (_owns) to whoever takes its result or exception (bind)."""
+
+    def _take(self, ask, timeout):
+        owns = self._owns
+        try:
+            if jobtrace.ON:
+                kind = getattr(getattr(owns[-1], "jt", None), "kind", None) or "f_job"
+                return jobtrace.bound_wait(kind, self, ask, timeout)
+            return ask(timeout)
+        finally:
+            for own in owns:
+                take(own)
+
+    def result(self, timeout=None):
+        return self._take(super().result, timeout)
+
+    def exception(self, timeout=None):
+        return self._take(super().exception, timeout)
+
+
 def bind(fut, own):
     """fut (a concurrent.futures.Future of task's fn) hands own's faults to whoever takes its result or exception.
     BNGE_JOBTRACE (tq449): a plan window's thread blocked on it is in an f_<fn> wait (jobtrace.bound_wait)."""
+    if RESULT_FREE and type(fut) in (concurrent.futures.Future, _Bound):
+        fut._owns = getattr(fut, "_owns", ()) + (own,)      # (bound twice, a pool in a pool: both have it)
+        fut.__class__ = _Bound
+        return fut
     result, exception = fut.result, fut.exception
 
     def res(timeout=None):

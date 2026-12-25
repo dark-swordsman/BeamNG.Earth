@@ -26,6 +26,7 @@ import logging
 import math
 
 import dmath
+import revisit
 import queue
 import threading
 import time
@@ -87,6 +88,8 @@ class DaemonExecutor:
                 f.set_result(fn(*args))
             except BaseException as e:      # (the caller's future has it)
                 f.set_exception(e)
+            if revisit.RESULT_FREE:         # (not held here until the next one: a far tile's picture)
+                del item, f, fn, args
 
     def shutdown(self, wait=True, cancel_futures=False):
         self.closed = True

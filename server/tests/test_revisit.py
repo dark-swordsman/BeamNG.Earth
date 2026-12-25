@@ -222,6 +222,110 @@ class RevisitTest(unittest.TestCase):
         self.assertIn(revisit.format_marker("plans", plancache.plans_format()), codes)
 
 
+class ResultFreeTest(unittest.TestCase):
+    """BNGE_RESULT_FREE: a bound job's future hands on its result, its exception, its timeout and its faults as before, and
+    its result goes with its last user, not at the next garbage collection."""
+
+    def run_all(self, on):
+        import asyncio
+        import concurrent.futures
+        import runtimeprofiler
+        import threading
+        import time
+
+        class Pool(runtimeprofiler._ProfiledSubmit, ThreadPoolExecutor):
+            def _submit(self, fn, /, *a, **k):
+                return ThreadPoolExecutor.submit(self, fn, *a, **k)
+
+        def job(what):
+            revisit.fault()
+            if what == "bad":
+                raise ValueError("no")
+            return [what]
+
+        def taken(f):
+            n = revisit.thread_faults()
+            try:
+                got = f()
+            except Exception as e:
+                got = (type(e).__name__, str(e))
+            return got, revisit.thread_faults() - n
+        out, stop = [], threading.Event()
+        with mock.patch.object(revisit, "RESULT_FREE", on), Pool(1) as ex:
+            out.append(taken(ex.submit(job, "a").result))
+            out.append(taken(lambda: ex.submit(job, "a").result(5)))
+            out.append(taken(ex.submit(job, "bad").result))
+            f = ex.submit(job, "bad")
+            out.append(taken(lambda: str(f.exception(5))))
+            f = ex.submit(job, "b")
+            out.append(taken(f.exception))
+            slow = ex.submit(stop.wait, 5)
+            out.append(taken(lambda: slow.result(0.01))[0][0])
+            waits = ex.submit(job, "c")
+            out.append((waits.cancel(), waits.cancelled(), taken(waits.result)[0][0]))
+            stop.set()
+            two = revisit.bind(ex.submit(job, "d"), revisit.task(job)[1])       # (bound twice)
+            out.append(taken(two.result))
+            seen = []
+            f = ex.submit(job, "e")
+            f.add_done_callback(lambda g: seen.append((g is f, taken(g.result))))
+            out.append((list(concurrent.futures.as_completed([f])) == [f], isinstance(f, concurrent.futures.Future)))
+            ex.submit(int).result()
+            out.append(seen)
+            out.append(asyncio.run(asyncio.wait_for(self.wrapped(ex.submit(job, "f")), 5)))
+        time.sleep(0)
+        return out
+
+    @staticmethod
+    async def wrapped(f):
+        import asyncio
+        return await asyncio.wrap_future(f)
+
+    def test_the_same_answers(self):
+        got = self.run_all(True)
+        self.assertEqual(got, self.run_all(False))
+        self.assertEqual(got[:2], [(["a"], 1)] * 2)
+
+    def test_the_result_goes_with_its_last_user(self):
+        import gc
+        import weakref
+
+        class Big:
+            pass
+        gone = {}
+        gc.collect()
+        gc.disable()
+        try:
+            for on in (False, True):
+                with mock.patch.object(revisit, "RESULT_FREE", on), ThreadPoolExecutor(1) as ex:
+                    run, own = revisit.task(Big)
+                    f = revisit.bind(ex.submit(run), own)
+                    ref = weakref.ref(f.result())
+                    ex.submit(int).result()         # (the thread is past it)
+                    del f
+                    gone[on] = ref() is None
+        finally:
+            gc.enable()
+        self.assertEqual(gone, {False: False, True: True})
+
+    def test_the_preloader_lets_its_last_result_go(self):
+        import preload
+        import time
+        import weakref
+
+        class Big:
+            pass
+        with mock.patch.object(revisit, "RESULT_FREE", True):
+            ex = preload.DaemonExecutor("t")
+            ref = weakref.ref(ex.submit(Big).result(5))
+            for _ in range(100):
+                if ref() is None:
+                    break
+                time.sleep(0.02)
+            self.assertIsNone(ref())
+            ex.shutdown()
+
+
 class FrameKeyTest(unittest.TestCase):
     """An item built in an anchor's frame is keyed by that frame exactly (revisit.frame_parts). MeshDrive64Test l2_bad
     in the gates (2026-11-07 to 11-26): the drive's rebase anchor, the car's spot, lands a few 1e-7 degrees from the
