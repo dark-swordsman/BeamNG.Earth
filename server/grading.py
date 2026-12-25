@@ -2469,6 +2469,25 @@ _COMPUTED = (
 )
 
 
+# BNGE_PLAN_LEAVE=1 (fork experiment, off): a map cell being planned for a place a teleport left is given up between
+# two of its roads or passes, not only before the next cell (a dense cell is 40-100 CPU-s): _leave. What is planned to
+# its end is the same; a cell given up is stored nowhere.
+PLAN_LEAVE = os.environ.get("BNGE_PLAN_LEAVE", "").strip().lower() in ("1", "on", "true", "yes")
+
+
+def _leave():
+    """(BNGE_PLAN_LEAVE) Raise pools.Abandoned when a teleport left the place this thread plans for (xproc.left). A
+    fault first: whatever goes on without these plans all the same is never kept."""
+    if not PLAN_LEAVE:
+        return
+    import xproc
+    if xproc.left():
+        import pools
+        import revisit
+        revisit.fault(here=True)
+        raise pools.Abandoned()
+
+
 def _caught(e):
     """In a handler that goes on with a fallback ("... rather than no grading"): pools.Abandoned goes on up (a job of
     a place the player left is never planned on). Any other error makes what is built on the fallback short
@@ -2650,6 +2669,7 @@ class _Planner:
             return []               # offline: no block waits on the same failing fetch again
         import xproc
         xproc.check_cancel()        # (a block / road tile of a place a teleport left: not planned for it)
+        _leave()
         deleg = getattr(self.store, "delegate", None)
         if deleg is not None and self.shared is not None:
             # (the server's own process: a worker process plans the cell, this thread waits for its plans and reads
@@ -2758,6 +2778,7 @@ class _Planner:
         got = self._road_stage(key)
         if got is None:
             return None
+        _leave()
         feats, plans, keeps = got
         base = plans
         plans = list(plans)
@@ -2804,6 +2825,7 @@ class _Planner:
         if got is not None:
             self._stage_read(key, short)
             return got
+        _leave()
         with (jobtrace.locked("l_stage", kl) if jobtrace.ON else kl):
             with self.lock:
                 got = memo.get(key)
@@ -3027,6 +3049,7 @@ class _Planner:
             abut = None
             if (ABUT_FILL_ON or APPROACH_ON) and parts:
                 try:
+                    _leave()
                     pe = np.array([[r[0], r[-1]] for r, _sp in parts], np.float64).reshape(-1, 2)
                     e, n, _ = self.frame.geodetic_to_enu(pe[:, 1], pe[:, 0], 0.0)
                     abut = self._abut_ends(key, np.stack([np.asarray(e), np.asarray(n)], axis=1)).reshape(-1, 2)
@@ -3036,6 +3059,7 @@ class _Planner:
             ext = pins = ext_ids = None
             if CHAIN_ON and parts:
                 try:
+                    _leave()
                     self._chain_cands(key, feats, specs)        # (this cell's own: its specs are at hand)
                     if FAST_GAP:        # (and the extensions' own roads: a sample's provenance, gap_apply)
                         ext, ext_ids = self._extensions(parts, ids, with_ids=True)
@@ -3048,6 +3072,7 @@ class _Planner:
             landings = None
             if FAST_GAP and parts:
                 try:
+                    _leave()
                     landings = self._landings_of(parts)
                 except Exception as e:      # no gap fills rather than no grading
                     _caught(e)
@@ -3081,6 +3106,7 @@ class _Planner:
             bases = [np.array(p.z, np.float64) for _f, p in plans] if GUARD_ON else None
             if NEIGHBOUR_ON and plans and self._coarse(key):
                 try:
+                    _leave()
                     r = 2.0 * NEIGHBOUR_TREND_SIGMA_M
                     couple_neighbours([p for _f, p in plans], pspecs,
                                       lambda xy: field_heights(self.frame, self.elev, xy, r, NEIGHBOUR_TREND_SIGMA_M))
@@ -3090,6 +3116,7 @@ class _Planner:
             pad_nodes = None
             if JUNCTION_SNAP_ON and plans:
                 try:
+                    _leave()
                     snap_junctions([p for _f, p in plans], pspecs)
                     pad_nodes = junction_pads([p for _f, p in plans], pspecs)
                 except Exception as e:      # blended as before rather than no grading
@@ -3097,12 +3124,14 @@ class _Planner:
                     log.debug("grading: junctions of %s: %s: %s", key, type(e).__name__, e)
             if COARSE_EASE_ON and plans:
                 try:
+                    _leave()
                     self._ease_coarse(key, plans, pspecs)
                 except Exception as e:      # as they were rather than no grading
                     _caught(e)
                     log.debug("grading: coarse easing of %s: %s: %s", key, type(e).__name__, e)
             if APPROACH_ON and plans:
                 try:
+                    _leave()
                     self._lift_approaches(key, plans, pspecs)
                 except Exception as e:      # ungraded approaches rather than no grading
                     _caught(e)
@@ -3110,12 +3139,14 @@ class _Planner:
             # (the carriageways' profiles before the dips: a motorway under another road's low deck still dips)
             if CW_ON and plans:
                 try:
+                    _leave()
                     self._apply_carriageways(plans, pspecs)
                 except Exception as e:      # as they were rather than no grading
                     _caught(e)
                     log.debug("grading: carriageways of %s: %s: %s", key, type(e).__name__, e)
             if UNDER_ON and plans:
                 try:
+                    _leave()
                     self._lower_underpasses(key, plans)
                 except Exception as e:      # as the data has it rather than no grading
                     _caught(e)
@@ -3125,6 +3156,7 @@ class _Planner:
                 # (snapped before them, every alley along Baltimore's Haven Street stood up to 3.5 m over the street
                 # the dip had lowered: a hump at each, the user 2026-10-28)
                 try:
+                    _leave()
                     snap_junctions([p for _f, p in plans], pspecs)
                     junction_pads([p for _f, p in plans], pspecs, pad_nodes)
                 except Exception as e:
@@ -3132,6 +3164,7 @@ class _Planner:
                     log.debug("grading: junctions after the dips of %s: %s: %s", key, type(e).__name__, e)
             if SEAMS_ON and CW_ON and plans:
                 try:            # the deck's height at each carriageway road's abutment end, whatever the passes did to it
+                    _leave()
                     if self._pin_cw_ends(plans, pspecs) and JUNCTION_SNAP_ON:
                         snap_junctions([p for _f, p in plans], pspecs)      # (the side roads meet it again)
                 except Exception as e:      # the plans as the passes left them rather than no grading
@@ -3153,6 +3186,7 @@ class _Planner:
                     log.debug("grading: ramp envelope of %s: %s: %s", key, type(e).__name__, e)
             if GUARD_ON and plans:
                 try:            # the finished plans under the grade ceilings and the window rule (grade_guard)
+                    _leave()
                     st = grade_guard([p for _f, p in plans], pspecs, bases,
                                      [i for i, (f, _p) in enumerate(plans) if TUNNEL_TAG in f])
                     if st is not None and st[4] > 0:
@@ -3163,24 +3197,28 @@ class _Planner:
                     log.debug("grading: grade guard of %s: %s: %s", key, type(e).__name__, e)
             if CORRIDOR_ON and plans:
                 try:            # roads side by side at one height (before the welds and snaps that join them again)
+                    _leave()
                     share_corridors(plans, pspecs, self._decks_near(key) if CORRIDOR_UNDER_ON else ())
                 except Exception as e:      # each on its own rather than no grading
                     _caught(e)
                     log.debug("grading: corridors of %s: %s: %s", key, type(e).__name__, e)
             if WELD_ON and plans:
                 try:            # one road planned in pieces meets itself at one height (a dip across a junction)
+                    _leave()
                     weld_continuations(plans, pspecs)
                 except Exception as e:      # the pieces as planned rather than no grading
                     _caught(e)
                     log.debug("grading: welded continuations of %s: %s: %s", key, type(e).__name__, e)
             if JUNCTION_SNAP_ON and plans:
                 try:            # the side roads meet the welded main again, at its new height (no step at the mouth)
+                    _leave()
                     snap_junctions([p for _f, p in plans], pspecs)
                 except Exception as e:      # the welded heights alone rather than no grading
                     _caught(e)
                     log.debug("grading: junctions after welding of %s: %s: %s", key, type(e).__name__, e)
             if _st.ABUT and APPROACH_ON and plans:
                 try:            # one abutment height per structure end (BNE_DECK_STRUCT=abut), after every pass that moves ends
+                    _leave()
                     if self._pin_struct_ends(plans, pspecs) and JUNCTION_SNAP_ON:
                         snap_junctions([p for _f, p in plans], pspecs)      # (the side roads meet it again)
                 except Exception as e:      # the plans as the passes left them rather than no grading
@@ -3188,6 +3226,7 @@ class _Planner:
                     log.debug("grading: structure ends of %s: %s: %s", key, type(e).__name__, e)
             if plans:
                 try:            # a pass road's widened hairpins (roads.HAIRPIN_*): its core wider round each
+                    _leave()
                     hairpin_cores(plans, pspecs, self.frame)
                 except Exception as e:      # the road's own core rather than none
                     _caught(e)
@@ -3196,6 +3235,7 @@ class _Planner:
                 # the mapped speed bumps / humps / tables in the roads' profiles (calming.py), after every pass that
                 # moves a road's heights (before the corners graded to them and the trim to the cell's box)
                 try:
+                    _leave()
                     import calming
                     calming.apply(self.md, self.frame, plans[:len(pspecs)], calming.lattice_min_base(), feats)
                 except Exception as e:      # the roads as graded rather than no grading
@@ -3204,6 +3244,7 @@ class _Planner:
             if drivefeat.ENDS and plans:
                 # the mapped turning circles' bulbs and passing places held at their roads' heights (roadends.py)
                 try:
+                    _leave()
                     import roadends
                     epads = roadends.corner_pads(roadends.rows_of(pparts, self.frame), self.frame)
                     eplans = roadends.grade(epads, plans[:len(pspecs)])
@@ -3216,6 +3257,7 @@ class _Planner:
                 # the rounded corners of curbless junctions (roadcorners.py): the ground under each graded to its roads'
                 # solved heights (trimmed to the cell's box with the roads' plans below)
                 try:
+                    _leave()
                     import roadcorners
                     rings = roadcorners.ring_ids(feats)
                     crows, heights = roadcorners.grade_rows(pparts, [p for _f, p in plans], self.frame, rings)
@@ -3241,6 +3283,7 @@ class _Planner:
                     log.warning("surface grading of %s: %s", key, e)
             if RAIL_GRADE_ON and own is not None and sub is not None and (np.asarray(sub).astype(str) == "rail").any():
                 try:            # the railways' bed lines (railways.grade_plans): cuttings and embankments for the track
+                    _leave()
                     import railways     # (the cells around only where this one has a line: their fetches cost)
                     rcells = [self.md.cell(k, layers=("roads",), kind="demand").layers.get("roads")
                               for k in railways.cells_near(self.frame, own)]
@@ -3883,6 +3926,7 @@ class _Planner:
         for i, (fid, p) in enumerate(plans):
             if not touch[i].any():
                 continue
+            _leave()
             add = None
             for at_end in (False, True):
                 e = p.xy[-1] if at_end else p.xy[0]
@@ -3989,6 +4033,7 @@ class _Planner:
             if specs[i] is None or _never_raised(specs[i]) or len(p.xy) < 2 or touch[i].any():
                 continue            # (a freeway's link does rise: its ramp climbs to the raised junction, left on the
                                     # ground it ran into the junction's fill, Findlay's diverging diamond, the user)
+            _leave()
             add = None
             for at_end in (False, True):
                 e = p.xy[-1] if at_end else p.xy[0]
@@ -4366,6 +4411,7 @@ class _Planner:
         for i, cr in enumerate(crs):
             if not cr:
                 continue
+            _leave()
             xy = lines[i]
             s = nativemaths.arcs(xy)
             ab = np.diff(xy, axis=0)
@@ -7500,6 +7546,7 @@ class _Planner:
                     e_, n_ = np.asarray(e_), np.asarray(n_)
                     if e_.max() < own[0] or e_.min() > own[2] or n_.max() < own[1] or n_.min() > own[3]:
                         continue
+                _leave()
                 cs = self._tunnel_chains() if cs is None else cs
                 k = (fid, j)
                 try:

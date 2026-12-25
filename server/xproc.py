@@ -1033,6 +1033,23 @@ def _cancelled():
     return extra is not None and extra()
 
 
+_leave_proc = [None]            # a worker process's running job's "a teleport left its place", for grading._leave alone
+
+
+def set_leave(check):
+    """(BNGE_PLAN_LEAVE) The process's check for left() alone, not for check_cancel or a wait in once(): a job whose
+    other steps go on after an error (the trees) is given up only while it plans roads. None: none."""
+    _leave_proc[0] = check
+
+
+def left():
+    """Is the work this thread does for a place a teleport left (its own check, the job's, or set_leave's)?"""
+    if _cancelled():
+        return True
+    check = _leave_proc[0]
+    return check is not None and not getattr(_cancel, "check", None) and bool(check())
+
+
 def check_cancel():
     """Raise pools.Abandoned when this thread's (or worker process's) job is no longer wanted (set_cancel)."""
     if _cancelled():

@@ -216,6 +216,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_LEAN_SETS",    # (grading: merged plan sets held small and read near the asked points only, the same heights)
     "BNGE_BUS_ITEMS_KEPT",    # (busstations: the rows bus and railway station layouts read are kept for the last n map layers only, made again otherwise: the same rows)
     "BNGE_HALVES_KEPT",    # (groundlines: a tunnel chain's ground road widths gathered once per chain, the same floors)
+    "BNGE_PLAN_LEAVE",    # (grading._leave: a cell planned for a place a teleport left is given up between two of its roads, finished plans the same)
     "BNGE_QUICK_CLEAR",    # (bldclear.rs: a footprint's samples measured once against the roads, the same outlines)
     "BNGE_POINT_CELLS",    # (pointcells: the map cells, planning region and decks many points lie near found in one Rust pass, the same answers)
     "BNGE_DECK_SHARE",    # (deckshare: a cell's corrected decks made by one process of the run read by the others, the same decks)

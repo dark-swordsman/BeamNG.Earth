@@ -671,6 +671,7 @@ def _take_warm(aid, lat, lon, keys, rest):
         return
     with _s.cv:
         _s.want = [(g, k) for k in keys]
+        _s.want_aid = aid               # (BNGE_PLAN_LEAVE: _warm_left)
         # (earthd.Server.warm_roads: this process only reads them while it builds a block, _warm_loop)
         _s.warm_read_only = bool(rest and rest[0])
         _s.cv.notify()
@@ -716,9 +717,32 @@ def _warm_next(want, read_only):
     return None
 
 
+_OUT_DIR = [None]           # the session's folder, as the last job had it (_abandon_check): where ABANDONED_FILE is
+_WARM_AT = [None]           # (anchor id, cell) _warm_loop plans now (BNGE_PLAN_LEAVE)
+
+
+def _warm_left():
+    """(BNGE_PLAN_LEAVE) Is the cell _warm_loop plans now of a place a teleport left, and in no newer place's list?"""
+    at = _WARM_AT[0]
+    if at is None or _OUT_DIR[0] is None or not abandoned(_OUT_DIR[0], at[0]):
+        return False
+    with _s.cv:
+        return getattr(_s, "want_aid", None) == at[0] or all(k != at[1] for _g, k in _s.want)
+
+
+def _warm_wanted():
+    """_warm_loop's list (_s.cv held); under BNGE_PLAN_LEAVE none of a place a teleport left."""
+    if gradingmod.PLAN_LEAVE and _s.want and _OUT_DIR[0] is not None and \
+            abandoned(_OUT_DIR[0], getattr(_s, "want_aid", None)):
+        _s.want = []
+    return _s.want
+
+
 def _warm_loop():
     # (its own cancel check: the process-wide one is the running job's, of a place a teleport may have left)
     xproc.set_thread_cancel(lambda: False)
+    if gradingmod.PLAN_LEAVE:   # (or: its own cell's place left)
+        xproc.set_thread_cancel(_warm_left)
     while True:
         with _s.cv:
             job = None
@@ -726,11 +750,12 @@ def _warm_loop():
                 # (none beside a first block's cell being planned in this process, plan_first: the two would share
                 # one interpreter lock, and the block waits for that cell)
                 job = None if _FIRST[0] > 0 else \
-                    _warm_next(_s.want, getattr(_s, "warm_read_only", False) and _BUILDING[0] > 0)
+                    _warm_next(_warm_wanted(), getattr(_s, "warm_read_only", False) and _BUILDING[0] > 0)
                 if job is None:
                     # (the cells other processes are planning now are looked at again: no pose may come to say so)
                     # ... nor that this process's block is built: the cells left are planned here then)
                     _s.cv.wait(WARM_RECHECK_S if _FIRST[0] > 0 or any(not g.planned(k) for g, k in _s.want) else None)
+            _WARM_AT[0] = (getattr(_s, "want_aid", None), job[1])
         try:
             t0 = time.perf_counter()
             job[0].warm(job[1])
@@ -738,7 +763,9 @@ def _warm_loop():
         except pools.Abandoned:
             log.debug("road plans ahead for %s: abandoned (a teleport left its place)", job[1])
             with _s.cv:
-                _s.want = [w for w in _s.want if w[1] != job[1]]
+                # (BNGE_PLAN_LEAVE: a newer place's list, come meanwhile, keeps the cell)
+                if not (gradingmod.PLAN_LEAVE and getattr(_s, "want_aid", None) != _WARM_AT[0][0]):
+                    _s.want = [w for w in _s.want if w[1] != job[1]]
         except Exception:
             log.exception("road plans ahead for %s", job[1])
             with _s.cv:
@@ -1016,12 +1043,17 @@ def veg_geo_many(aid, lat, lon, zoom, tiles, out_dir, vfs_dir, flat=False):
     map cell this process has is ~10 ms; one job each, every one waited behind the road tiles in the pool's queue
     (Server.build_veg_geo)."""
     out = []
-    for gx, gy in tiles:
-        try:
-            out.append(veg_geo(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, flat))
-        except Exception as e:
-            import revisit
-            out.append(None if isinstance(e, revisit.StaleMiss) else e)
+    if gradingmod.PLAN_LEAVE:           # (its roads' plans given up once a teleport leaves aid: grading._leave)
+        xproc.set_leave(lambda: abandoned(out_dir, aid))
+    try:
+        for gx, gy in tiles:
+            try:
+                out.append(veg_geo(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, flat))
+            except Exception as e:
+                import revisit
+                out.append(None if isinstance(e, revisit.StaleMiss) else e)
+    finally:
+        xproc.set_leave(None)
     return out
 
 def _take_pads(fuel_pads):
@@ -1991,6 +2023,7 @@ class _abandon_check:
 
     def __init__(self, out_dir, aid):
         self.out_dir, self.aid = out_dir, aid
+        _OUT_DIR[0] = out_dir
 
     def __enter__(self):
         xproc.set_cancel(lambda: abandoned(self.out_dir, self.aid))

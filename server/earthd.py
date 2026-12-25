@@ -2724,6 +2724,8 @@ class Server:
             if time.perf_counter() - t0 > ROAD_GEO_SLOW_S:
                 log.info("trees geotile %d_%d in %.1f s (queue %.1f, %d in its job)", gx, gy,
                          time.perf_counter() - t0, waited[0] if waited else 0.0, n)
+            if isinstance(got, poolsmod.Abandoned):
+                return None             # (BNGE_PLAN_LEAVE: a teleport left its place while it ran)
             if isinstance(got, Exception):
                 raise got
             return got
