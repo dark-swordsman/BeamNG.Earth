@@ -1850,10 +1850,12 @@ fn gen_ground_impl<'py>(py: Python<'py>, s2: PyReadonlyArray3<'py, u8>, kind: Py
 /// (x0 + (j + 0.5) t, top - (i + 0.5) t) of the frame (origin, rot: geodesy.EnuFrame's), row 0 = north. The same numbers
 /// as before: e2g_one is enu_to_geodetic's, the texel centres numpy's, np.radians a multiply by pi / 180, dnp's tan and
 /// log the libm crate's. A rectangle: genground's grid cache computes only the strips a block adds to the last one.
+/// row0: the first row's i (a square taken some rows at a time, genground.strip_fields: every centre the whole's).
 #[pyfunction]
+#[pyo3(signature = (origin, rot, x0, top, t, rows, cols, row0 = 0))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn gg_grid<'py>(py: Python<'py>, origin: PyReadonlyArray1<'py, f64>, rot: PyReadonlyArray2<'py, f64>, x0: f64,
-                    top: f64, t: f64, rows: usize, cols: usize)
+                    top: f64, t: f64, rows: usize, cols: usize, row0: usize)
                     -> PyResult<(Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>,
                                  Bound<'py, PyArray2<f64>>)> {
     let (o, r) = crate::frame_of(&origin, &rot)?;
@@ -1871,7 +1873,7 @@ pub fn gg_grid<'py>(py: Python<'py>, origin: PyReadonlyArray1<'py, f64>, rot: Py
             let parts: Vec<_> = la.chunks_mut(cols).zip(lo.chunks_mut(cols)).zip(mx.chunks_mut(cols))
                 .zip(my.chunks_mut(cols)).enumerate().collect();
             par::run_parts(parts, threads, |(i, (((la, lo), mx), my))| {
-                let n = top - (i as f64 + 0.5) * t;
+                let n = top - ((row0 + i) as f64 + 0.5) * t;
                 for j in 0..cols {
                     let e = x0 + (j as f64 + 0.5) * t;
                     let (a, b, _) = crate::e2g_one(e, n, 0.0, &o, &r);
@@ -1886,7 +1888,7 @@ pub fn gg_grid<'py>(py: Python<'py>, origin: PyReadonlyArray1<'py, f64>, rot: Py
         }
         let mut ll = vec![[0.0f64; 4]; rows * cols];
         par::rows(&mut ll, cols, threads, |i, row| {
-            let n = top - (i as f64 + 0.5) * t;
+            let n = top - ((row0 + i) as f64 + 0.5) * t;
             for (j, v) in row.iter_mut().enumerate() {
                 let e = x0 + (j as f64 + 0.5) * t;
                 let (la, lo, _) = crate::e2g_one(e, n, 0.0, &o, &r);

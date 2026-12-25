@@ -121,6 +121,45 @@ class GridAgainTest(unittest.TestCase):
             for n in genground.FIELD_NAMES:
                 self.assertEqual((a[n].dtype, a[n].shape, a[n].tobytes()), (b[n].dtype, b[n].shape, b[n].tobytes()), n)
 
+    @mock.patch.object(genground.fast, "FAST_GROUND", True)
+    def test_the_same_fields_some_rows_at_a_time(self):
+        """BNGE_GRID_STRIPS: strip_fields' land cover, kinds, canopy and shade()'s cells are the whole square's."""
+        import mapcells
+        ef = genground.fast._ef
+        nz, span, half = 1 << mapcells.ZOOM, 2 * np.pi * genground.R_MERC, np.pi * genground.R_MERC
+        # (the frame's origin near a corner of four data cells, so the squares read several)
+        c = mapcells.cells_for_bbox(41.9, -87.6, 41.9, -87.6)[0]
+        w, s, e, n = c.bounds()
+        frame = geodesy.EnuFrame(n, e, 180.0)
+
+        def classes(lat, lon):
+            return (np.floor(np.asarray(lat) * 3e4) + np.floor(np.asarray(lon) * 2e4)).astype(np.int64).astype(np.uint8) % 60, True
+        surface = SimpleNamespace(classes=classes, _cached=lambda k, kept={}: kept.setdefault(str(k), object()))
+        mid = genground._grid_rect(frame, -1.0, 1.0, 1.0, 2, 2)
+        rng = np.random.default_rng(5)
+        ras = [SimpleNamespace(data=rng.integers(0, 256, (90, 70), np.uint8), x0=float(mid[2][0, 0]) + dx,
+                               y0=float(mid[3][0, 0]) + dy, dx=1.7, dy=1.9, nodata=255)
+               for dx, dy in ((-100.0, 90.0), (5.0, 60.0))] + [None]
+        squares = [(-64.0, -64.0, 128.0, 128), (-32.0, -64.0, 128.0, 128), (-31.5, -72.5, 128.0, 128),
+                   (0.5, -40.5, 128.0, 128), (900.0, 900.0, 128.0, 128), (-333.3, -210.7, 700.1, 128)]
+        for rows in (16, 50, 128):
+            genground._fields_last.clear()
+            for x, y, size, px in squares:
+                with self.subTest(rows=rows, x=x):
+                    with mock.patch.object(genground, "_fields_last", []):
+                        want, ok = genground.texel_fields(frame, x, y, size, px, surface)
+                    with mock.patch.object(genground, "STRIP_ROWS", rows):
+                        cls, base, canopy, ok2, got = genground.strip_fields(frame, x, y, size, px, surface, ras, True)
+                    cells, number = ef.gg_cells(want["mx"], want["my"], half, span, nz)
+                    self.assertEqual(ok, ok2)
+                    for a, b in ((want["classes"], cls), (want["base"], base), (number, got[1]),
+                                 (genground.canopy_grid(want["mx"], want["my"], ras), canopy)):
+                        self.assertEqual((a.dtype, a.shape, a.tobytes()), (b.dtype, b.shape, b.tobytes()))
+                    self.assertEqual(list(cells), list(got[0]))
+                    self.assertEqual(genground._cells(want["lat"], want["lon"]),
+                                     genground._edge_cells(frame, x, y + size, size / px, px))
+        genground._fields_last.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

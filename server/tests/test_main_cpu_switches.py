@@ -176,6 +176,7 @@ class ShadeGridTest(unittest.TestCase):
         def shade(x0):
             seen.clear()
             with mock.patch.object(genground, "texel_fields", fields), mock.patch.object(genground.fast, "_ef", ef), \
+                    mock.patch.object(genground, "GRID_STRIPS", False), \
                     mock.patch.object(genground.fast, "FAST_GROUND", True):
                 genground.shade(rgb, frame, x0, 0.5, 64, 64, None, None, None, None, None, None, None, [], 0, 0)
             return list(seen)

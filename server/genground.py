@@ -294,6 +294,84 @@ def texel_fields(frame, x0, y0, size, px, surface):
     return out, complete
 
 
+# BNGE_GRID_STRIPS=1 (a fork experiment): inputs() takes the square STRIP_ROWS rows at a time (strip_fields), so the four
+# positions (32 bytes a texel) and their warped copies are never held for a whole square; what is kept of a texel is a
+# byte each of its land cover, kind, canopy height and shade()'s cell. The same bits: each is a function of its own
+# texel's place, the centres are gg_grid's of the whole square (row0).
+GRID_STRIPS = os.environ.get("BNGE_GRID_STRIPS", "0") == "1"
+STRIP_ROWS = 128
+
+
+def _edge_cells(frame, x0, top, t, px):
+    """_cells of the whole square from its border's texels: latitude grows northwards and longitude eastwards all over
+    a square, so the four border lines have both extremes."""
+    e, n = x0 + (np.arange(px) + 0.5) * t, top - (np.arange(px) + 0.5) * t
+    la, lo, _ = frame.enu_to_geodetic(np.concatenate([e, e, np.full(px, e[0]), np.full(px, e[-1])]),
+                                      np.concatenate([np.full(px, n[0]), np.full(px, n[-1]), n, n]), 0.0)
+    return _cells(np.asarray(la), np.asarray(lo))
+
+
+def strip_fields(frame, x0, y0, size, px, surface, canopies, cells=False):
+    """(classes, base, canopy (px, px) uint8, complete, shade()'s cells: gg_cells' (codes, number) or None) of the
+    square, made STRIP_ROWS rows at a time; the land cover of the last block used again as texel_fields does."""
+    t, top = size / px, y0 + size
+    origin, rot = np.asarray(frame.origin, np.float64), np.asarray(frame.rot, np.float64)
+    exact = t == 1.0 and float(2 * x0).is_integer() and float(2 * top).is_integer()
+    key = (origin.tobytes(), rot.tobytes(), t, id(surface), _versions_key(surface))
+    sources = _land_cover_sources(frame, x0, top, size, surface) if exact else None
+    prev = None
+    if exact:
+        with _FIELDS_LOCK:
+            prev = _fields_last[0] if _fields_last else None
+    out = {n: np.empty((px, px), np.uint8) for n in FIELD_NAMES[4:]}
+    r_lo = r_hi = c_lo = c_hi = 0               # (the part the last block has)
+    if prev is not None and prev[0] == key and _same_sources(prev[6], sources):
+        _k, ox0, otop, orows, ocols, old, _src = prev
+        dc, dr = x0 - ox0, otop - top
+        if float(dc).is_integer() and float(dr).is_integer():
+            dc, dr = int(dc), int(dr)
+            a0, a1 = max(0, -dr), min(px, orows - dr)
+            b0, b1 = max(0, -dc), min(px, ocols - dc)
+            if a0 < a1 and b0 < b1:
+                r_lo, r_hi, c_lo, c_hi = a0, a1, b0, b1
+                for n, a in out.items():
+                    a[r_lo:r_hi, c_lo:c_hi] = old[n][r_lo + dr:r_hi + dr, c_lo + dc:c_hi + dc]
+    canopy = np.empty((px, px), np.uint8)
+    number = np.empty((px, px), np.uint8) if cells else None
+    codes = []                                  # (in the order met; sorted at the end)
+    nz, span = 1 << mapcells.ZOOM, 2 * np.pi * R_MERC
+    complete = True
+    cuts = sorted(set(range(0, px, STRIP_ROWS)) | {r_lo, r_hi, px})
+    for a, b in zip(cuts, cuts[1:]):
+        grid = fast._ef.gg_grid(origin, rot, float(x0), float(top), float(t), b - a, int(px), a)
+        for c0, c1 in (((0, c_lo), (c_hi, px)) if r_lo <= a < r_hi else ((0, px),)):
+            if c1 > c0:
+                part = grid if c1 - c0 == px else [np.ascontiguousarray(g[:, c0:c1]) for g in grid]
+                got, ok = _fields_rect(None, 0.0, 0.0, t, b - a, c1 - c0, surface, part)
+                complete = complete and ok
+                for n, v in out.items():
+                    v[a:b, c0:c1] = got[n]
+                del part, got
+        canopy[a:b] = canopy_grid(grid[2], grid[3], canopies)
+        if number is not None:
+            got = fast._ef.gg_cells(grid[2], grid[3], np.pi * R_MERC, span, nz)
+            if got is None or len(set(codes) | set(got[0])) > 256:
+                number = None
+            else:
+                codes += [c for c in got[0] if c not in codes]
+                number[a:b] = np.array([codes.index(c) for c in got[0]], np.uint8)[got[1]]
+            del got
+        del grid
+    if exact:
+        with _FIELDS_LOCK:
+            _fields_last[:] = [(key, x0, top, px, px, out, sources)] if complete and sources is not None else []
+    if number is not None:
+        order = sorted(codes)
+        number = np.array([order.index(c) for c in codes], np.uint8)[number]
+        codes = order
+    return out["classes"], out["base"], canopy, complete, None if number is None else (codes, number)
+
+
 def _cells(lat, lon):
     return mapcells.cells_for_bbox(float(lat.min()), float(lon.min()), float(lat.max()), float(lon.max()))
 
@@ -1513,15 +1591,20 @@ def shade(rgb, frame, x0, y0, size, px, kind, region, canopy, md, dem, imagery, 
           surface=None):
     """The square's photo (rgb, (px, px, 3) uint8: a relit copy) with the capture sun's shadows taken out, and the
     region with LOST on the texels it could not recover (gg_relight). The sun of each texel's data cell (cell_sun)."""
-    got = getattr(_grid_tl, "got", None) if SHADE_GRID else None
+    got = getattr(_grid_tl, "got", None) if SHADE_GRID or GRID_STRIPS else None
+    known = None
     if got is not None and got[0] is frame and got[1:5] == (x0, y0, size, px):
         mx, my = got[5:]
+        if mx is None:          # (strip_fields': the cells themselves)
+            known = my
     else:
         fields, _complete = texel_fields(frame, x0, y0, size, px, surface)
         mx, my = fields["mx"], fields["my"]
     nz = 1 << mapcells.ZOOM
     span = 2 * np.pi * R_MERC
-    got = fast._ef.gg_cells(mx, my, np.pi * R_MERC, span, nz) if fast.FAST_GROUND else None
+    got = known
+    if got is None:
+        got = fast._ef.gg_cells(mx, my, np.pi * R_MERC, span, nz) if fast.FAST_GROUND else None
     if got is not None:         # (the cells' codes and each texel's number among them, in one pass)
         cells, number = got
         lut = np.full(256, 255, np.uint8)
@@ -1611,13 +1694,17 @@ def inputs(frame, x0, y0, size, px, md, surface, widths=None, veg=None):
     import buildings as buildingsmod
     import surface as surfacemod
     fast.require(NEED, "generated ground")
-    fields, complete = texel_fields(frame, x0, y0, size, px, surface)
-    lat, lon, mx, my, base = fields["lat"], fields["lon"], fields["mx"], fields["my"], fields["base"]
-    if SHADE_GRID:
-        _grid_tl.got = (frame, x0, y0, size, px, mx, my)
+    strips = GRID_STRIPS and fast.FAST_GROUND and hasattr(frame, "origin") and hasattr(frame, "rot")
+    if strips:
+        keys = _edge_cells(frame, x0, y0 + size, size / px, px)
+    else:
+        fields, complete = texel_fields(frame, x0, y0, size, px, surface)
+        lat, lon, mx, my, base = fields["lat"], fields["lon"], fields["mx"], fields["my"], fields["base"]
+        if SHADE_GRID:
+            _grid_tl.got = (frame, x0, y0, size, px, mx, my)
+        keys = _cells(lat, lon)
     feats, canopies, missing = [], [], []
     by_layer = {"roads": [], "water": [], "infrastructure": []}
-    keys = _cells(lat, lon)
     for key in keys:
         for layer in ("land_use", "water", "infrastructure"):
             f = _layer(md, key, layer, missing, surface)
@@ -1640,9 +1727,16 @@ def inputs(frame, x0, y0, size, px, md, surface, widths=None, veg=None):
         if k2 not in loaded:
             loaded[k2] = _layer(md, k2, "land_use", missing, surface)
         return loaded[k2]
+    if strips:              # (before the polygons: their strips are gone again by then)
+        _cls, base, canopy, complete, got = strip_fields(frame, x0, y0, size, px, surface, canopies,
+                                                         not getattr(_far_tl, "on", False))
+        if got is not None:
+            _grid_tl.got = (frame, x0, y0, size, px, None, got)
+        del _cls, got
     poly, pkinds, dirs, phases = polygons(frame, x0, y0, size, px, feats, more)
     line, lkinds = lines(frame, x0, y0, size, px, by_layer["roads"], by_layer["water"], by_layer["infrastructure"])
-    canopy = canopy_grid(mx, my, canopies)
+    if not strips:
+        canopy = canopy_grid(mx, my, canopies)
     cover = np.zeros((px, px), np.uint8)
     if surface is not None:
         try:

@@ -139,6 +139,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_LANE_ARRAYS",       # (laneparts: a road layer's lane parts as arrays, the same rows)
     "BNGE_CIP_DROP_ROADS",    # (mapdata: how long a cell's raw roads stay in memory)
     "BNGE_GRID_AGAIN",        # (genground: the last block's positions made again, the same bits)
+    "BNGE_GRID_STRIPS",       # (genground: a square's positions some rows at a time, the same bits)
     "BNGE_LAYER_KEPT",        # (layerkept: cheap tables only on the layers read last, the same tables)
     "BNGE_GEO_INPUTS_KEPT",    # (blockworker: how many tiles' skin inputs stay in memory, read again from the same files)
     "BNGE_GRADESEP_IDS",       # (gradesep: a layer's ids not copied beside its rows (no reader))
