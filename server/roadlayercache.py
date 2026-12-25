@@ -35,6 +35,7 @@ import numpy as np
 import jobtrace
 import layerstats
 import mapgeom
+import textcodes
 
 log = logging.getLogger("earthd.roadlayercache")
 
@@ -114,7 +115,7 @@ def _shared():
 def key(code, stamp, rails, lanes, switches, osm):
     """The key of a decode: the code, the layer file's stamp, the rail / lane / OSM road tags' builds it joined, the
     switches."""
-    return json.dumps([f"{FORMAT}raw" if _shared() else FORMAT, code, stamp, rails, lanes, switches, osm], sort_keys=True)
+    return json.dumps([(f"{FORMAT}raw" if _shared() else FORMAT) if not textcodes.ON else f"{FORMAT}{'raw' if _shared() else ''}-codes", code, stamp, rails, lanes, switches, osm], sort_keys=True)
 
 
 def encode(f):
@@ -129,11 +130,11 @@ def encode(f):
     for name in ("ids", "kind", "part_off", "ring_off", "coord_off", "lonlat", "en", "own", "clipped"):
         v = getattr(f, name)
         if v is not None:
-            if not isinstance(v, np.ndarray):
+            if not isinstance(v, (np.ndarray, textcodes.Text)):
                 raise Unkept(name)
             arrays["f." + name] = v
     for k, v in f.attrs.items():
-        if not isinstance(v, np.ndarray):
+        if not isinstance(v, (np.ndarray, textcodes.Text)):
             raise Unkept("attr " + k)
         if v.dtype.hasobject:
             if v.ndim != 1:
@@ -148,7 +149,7 @@ def encode(f):
     for k, r in f.rules.items():
         for col in ("feature", "value", "start", "end"):
             v = getattr(r, col)
-            if not isinstance(v, np.ndarray) or v.dtype.hasobject:
+            if not isinstance(v, (np.ndarray, textcodes.Text)) or v.dtype.hasobject:
                 raise Unkept(f"rule {k}.{col}")
             arrays[f"r.{k}.{col}"] = v
     state = {}
@@ -156,6 +157,9 @@ def encode(f):
         if k in f.__dict__:
             state[k] = _enc(f.__dict__[k])
     meta = {"layer": f.layer, "attrs": list(f.attrs), "rules": list(f.rules), "objs": objs, "state": state}
+    arrays, coded = textcodes.parts(arrays)
+    if coded:
+        meta["text"] = coded
     return arrays, meta
 
 
@@ -164,9 +168,9 @@ def decode(arrays, meta, copy=True):
     import fast
     fast.require(664, "road_cache_items")
 
-    def own(name):
-        a = arrays.get(name)
-        return a if a is None or not copy else np.array(a)       # (a copy: writable, not the file's mapping)
+    if copy:            # (copies: writable, not the file's mapping)
+        arrays = {k: np.array(a) for k, a in arrays.items()}
+    own = textcodes.joined(arrays, meta.get("text")).get
     f = mapgeom.Features(meta["layer"], own("f.ids"), own("f.kind"), own("f.part_off"), own("f.ring_off"),
                          own("f.coord_off"), own("f.lonlat"), own("f.en"), own("f.own"), own("f.clipped"))
     for k in meta["attrs"]:

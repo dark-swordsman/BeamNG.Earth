@@ -21,6 +21,7 @@ Switches (environment, read at import):
   BNE_LAMP_TAGS=on       the mapped street lamps' light:colour / light:count / lamp_mount
 """
 import os
+import textcodes
 
 
 _ON = ("on", "1", "true", "yes")
@@ -442,7 +443,7 @@ def infra_points(md, keys, frame, classes):
         if cls is None:
             continue
         tags = f.attrs.get("tags")
-        for i in np.flatnonzero(np.isin(np.asarray(cls).astype(str), list(classes))).tolist():
+        for i in np.flatnonzero(np.isin(textcodes.text(cls), list(classes))).tolist():
             if int(f.kind[i]) != mapgeom.POINT:
                 continue
             fid = str(f.ids[i])
@@ -672,7 +673,7 @@ def rail_lines_of(frame, cells):
         sub = f.attrs.get("subtype")
         if sub is None:
             continue
-        for i in np.flatnonzero(np.asarray(sub).astype(str) == "rail").tolist():
+        for i in np.flatnonzero(textcodes.text(sub) == "rail").tolist():
             fid = str(f.ids[i])
             if fid in seen:
                 continue

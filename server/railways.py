@@ -26,6 +26,7 @@ import footbridges
 import mapgeom
 import railxing
 import roads
+import textcodes
 
 # the ballasted classes drawn (Overture's rail classes); ground trams stay in rails.py,
 # their mapped bridges alone are meshed here. Subways, monorails and funiculars are not.
@@ -301,7 +302,7 @@ def _box_hits(fb, box, mask=None):
 
 def _is(col, values):
     """(n,) bool: str(col[i]) in values."""
-    return np.isin(np.asarray(col).astype(str), list(values))
+    return np.isin(textcodes.text(col), list(values))
 
 
 def parts(frame, cells, box, reach=REACH_M, clip=False, worn=None, gauges=None, underpasses=None, cut_ends=None):

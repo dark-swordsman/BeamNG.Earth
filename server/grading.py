@@ -54,6 +54,7 @@ import railways as railwaysmod
 import roads as roadsmod
 import roadshape
 import seatiles
+import textcodes
 
 log = logging.getLogger("earthd.grading")
 
@@ -3289,7 +3290,7 @@ class _Planner:
                 except Exception as e:
                     _caught(e)
                     log.warning("surface grading of %s: %s", key, e)
-            if RAIL_GRADE_ON and own is not None and sub is not None and (np.asarray(sub).astype(str) == "rail").any():
+            if RAIL_GRADE_ON and own is not None and sub is not None and (textcodes.text(sub) == "rail").any():
                 try:            # the railways' bed lines (railways.grade_plans): cuttings and embankments for the track
                     _leave()
                     import railways     # (the cells around only where this one has a line: their fetches cost)

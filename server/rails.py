@@ -15,6 +15,7 @@ import numpy as np
 import dnp
 
 import railxing
+import textcodes
 
 KINDS = {"standard_gauge": "rail", "narrow_gauge": "narrow", "light_rail": "tram", "tram": "tram"}   # (no "unknown":
 # OpenStreetMap's proposed and unbuilt lines, railways.DRAWN)
@@ -149,7 +150,7 @@ def tram_lines(frame, tx, ty, cells):
     for feats in cells:
         if feats is None or len(feats) == 0 or "subtype" not in feats.attrs:
             continue
-        hit = (np.asarray(feats.attrs["subtype"]).astype(str) == "rail") & (np.asarray(feats.attrs["class"]).astype(str) == "tram")
+        hit = (textcodes.text(feats.attrs["subtype"]) == "rail") & (textcodes.text(feats.attrs["class"]) == "tram")
         for i in np.flatnonzero(hit):
             if str(feats.ids[i]) in seen:
                 continue

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import dnp
+import textcodes
 
 WALK_CLASSES = ("footway", "path", "pedestrian", "cycleway", "bridleway", "steps")   # (grading.WALK_SPAN_CLASSES)
 STEP_M = 2.0                # m between cross-sections (railways.STEP_M)
@@ -79,10 +80,10 @@ def parts(frame, cells, box, reach=REACH_M):
         if feats is None or len(feats) == 0 or "class" not in feats.attrs:
             continue
         sub = feats.attrs.get("subtype")
-        cls = np.asarray(feats.attrs["class"]).astype(str)
+        cls = textcodes.text(feats.attrs["class"])
         hit = np.isin(cls, WALK_CLASSES)
         if sub is not None:
-            hit &= np.asarray(sub).astype(str) == "road"
+            hit &= textcodes.text(sub) == "road"
         if hit.any():                   # (a street closed to cars is a road, its bridge the roads': roads.cycle_streets)
             hit &= ~roads.cycle_streets(feats)
         fb = None

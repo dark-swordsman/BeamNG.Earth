@@ -354,13 +354,13 @@ def take(f, keep):
                    None if f.en is None else np.asarray(f.en)[coords],
                    None if f.own is None else np.asarray(f.own)[rows],
                    None if f.clipped is None else np.asarray(f.clipped)[rows])
-    out.attrs = {k: np.asarray(v)[rows] for k, v in f.attrs.items()}
+    out.attrs = {k: (v if hasattr(v, "held") else np.asarray(v))[rows] for k, v in f.attrs.items()}      # (held: textcodes.Text)
     new_index = np.full(len(f), -1, np.int64)
     new_index[rows] = np.arange(len(rows))
     for k, r in f.rules.items():
         fi = new_index[np.asarray(r.feature, np.int64)] if len(r.feature) else np.zeros(0, np.int64)
         m = fi >= 0
-        out.rules[k] = RuleTable(fi[m].astype(np.int32), np.asarray(r.value)[m], np.asarray(r.start)[m],
+        out.rules[k] = RuleTable(fi[m].astype(np.int32), (r.value if hasattr(r.value, "held") else np.asarray(r.value))[m], np.asarray(r.start)[m],
                                  np.asarray(r.end)[m])
     return out
 

@@ -152,7 +152,7 @@ pub fn in_generator<T>(py: Python<'_>, r: PyResult<T>) -> PyResult<T> {
 /// The R2a input contract (the road revamp's port of the spec glue; roadnet's module notes): a kernel that takes a
 /// road layer's columns takes them as the pipeline makes them, and refuses anything else with a TypeError before it
 /// reads a row, rather than following every object protocol a Python value could override. A column is None, an exact
-/// list or tuple, or an exact 1-D numpy.ndarray of a number, text or bytes dtype ("biufUS") or of objects ("O"); each
+/// list or tuple, or an exact 1-D numpy.ndarray of a number, text or bytes dtype ("biufUS") or of objects ("O"), or textcodes.Text; each
 /// item of a list, tuple or object array is None, an exact bool / int / float / str, or an exact numpy scalar (bool_,
 /// int8 .. uint64, float16 .. float64, str_, bytes_). Subclasses, proxies and other objects are refused.
 pub struct Contract<'py> {
@@ -204,6 +204,11 @@ impl<'py> Contract<'py> {
             if a.ndim() == 1 && !objects_only && "biufUS".contains(kind) {
                 return Ok(None);
             }
+        }
+        // (textcodes.Text, BNGE_TEXT_CODES: a text array's values held as codes; every reader here takes its tolist())
+        let t = col.get_type();
+        if !objects_only && t.name().is_ok_and(|n| n == "Text") && t.module().is_ok_and(|m| m == "textcodes") {
+            return Ok(None);
         }
         Err(Self::refuse(what, col))
     }

@@ -43,6 +43,7 @@ import mapcells
 import pacer
 import revisit
 import staging
+import textcodes
 
 log = logging.getLogger("earthd.vegetation")
 
@@ -1562,7 +1563,7 @@ def orchard_items(feats, chm, blocked, bounds=None):
     in this cell. None of the random canopy."""
     if feats is None or len(getattr(feats, "kind", ())) == 0 or feats.attrs.get("class") is None:
         return _empty()
-    cls = np.asarray(feats.attrs["class"]).astype(str)
+    cls = textcodes.text(feats.attrs["class"])
     ids = getattr(feats, "ids", None)
     xs, ys, hs, yaws, ranks, us = [], [], [], [], [], []
     seen = set()
@@ -1693,7 +1694,7 @@ def _field_rings(feats, cls_name, min_m2):
     polygon of class cls_name, once per id."""
     if feats is None or len(getattr(feats, "kind", ())) == 0 or feats.attrs.get("class") is None:
         return
-    cls = np.asarray(feats.attrs["class"]).astype(str)
+    cls = textcodes.text(feats.attrs["class"])
     ids = getattr(feats, "ids", None)
     seen = set()
     for i in np.flatnonzero((np.asarray(feats.kind) == 3) & (cls == cls_name)):
@@ -2035,7 +2036,7 @@ def farm_foliage(feats, chm, blocked, bounds=None):
     import geodesy
     import surface as sf
     from polygon import Path
-    cls = np.asarray(feats.attrs["class"]).astype(str)
+    cls = textcodes.text(feats.attrs["class"])
     ids = getattr(feats, "ids", None)
     xs, ys, hs, yaws, ranks, us = [], [], [], [], [], []
     seen = set()

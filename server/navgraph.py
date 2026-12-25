@@ -25,6 +25,7 @@ import nativemaths
 import lanesections
 import roads
 import staging
+import textcodes
 
 # classes the AI drives on: drivability (path cost divisor) and a default speed limit (mph, US practice). A busway (PR
 # #836) is buses only: in the graph so a car on it can drive out, at a low drivability so routes keep off it
@@ -977,7 +978,7 @@ def _mainline_connectors(feats_list):
         if cls is None or con is None:
             continue
         sub = feats.rules.get("subclass")
-        for i in np.flatnonzero(np.asarray(cls).astype(str) == "motorway").tolist():
+        for i in np.flatnonzero(textcodes.text(cls) == "motorway").tolist():
             if roads._rule_value(sub, i) == "link":
                 continue
             out.update(str(con.value[r]) for r in con.rows(i))

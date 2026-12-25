@@ -13,6 +13,7 @@ import re
 from collections import namedtuple
 
 import numpy as np
+import textcodes
 
 import fast
 import dnp
@@ -270,7 +271,7 @@ def context(frame, feats_list, routes_list=(), priority=None, signs=(), towns=No
         if f is None or not len(f):
             continue
         sub = f.attrs.get("subtype")
-        kind = np.asarray(sub).astype(str) if sub is not None else np.full(len(f), "road")
+        kind = textcodes.text(sub) if sub is not None else np.full(len(f), "road")
         cl = f.attrs.get("class")
         prio, zone = f.attrs.get("osm_priority_road"), f.attrs.get("osm_zone_maxspeed")
         for i in np.flatnonzero(kind == "road"):

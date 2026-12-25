@@ -22,6 +22,7 @@ import citylamps
 import designsigns
 import nativemaths
 import poleprofiles
+import textcodes
 
 # class: (spacing m along one side, both sides staggered: a lamp every half that along the road). Measured (the user,
 # 2026-10-27: "check that they are realistically spaced apart") from OpenStreetMap's mapped street lamps (Overture
@@ -380,9 +381,9 @@ def mapped_signals(frame, infra_list):
         if cls is None:
             continue
         # (whole arrays: a city cell has thousands of infrastructure features and a road tile reads ~9 cells)
-        hit = np.asarray(cls).astype(str) == "traffic_signals"
+        hit = textcodes.text(cls) == "traffic_signals"
         if sub is not None:
-            hit &= np.asarray(sub).astype(str) == "transportation"
+            hit &= textcodes.text(sub) == "transportation"
         for i in np.flatnonzero(hit):
             fid = str(f.ids[i])
             if fid in seen:

@@ -34,6 +34,7 @@ import numpy as np
 
 import fast
 import mapgeom
+import textcodes
 
 NATIVE = 501                    # earthfast.VERSION with osm_over_ml and its small-outline rescue
 ON = os.environ.get("BNE_OSM_OVER_ML", "1").strip() not in ("0", "false", "off", "no")
@@ -50,7 +51,7 @@ def sources(f):
     ds = f.attrs.get("src_dataset")
     if ds is None:
         return np.zeros(len(f), np.int8)
-    ds = np.asarray(ds).astype(str)
+    ds = textcodes.text(ds)
     out = np.zeros(len(ds), np.int8)
     out[ds == OSM_DATASET] = 1
     out[np.isin(ds, ML_DATASETS)] = 2

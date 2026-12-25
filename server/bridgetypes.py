@@ -16,6 +16,7 @@ import math
 import os
 
 import numpy as np
+import textcodes
 import dmath
 import dnp
 import deckgeom
@@ -545,7 +546,7 @@ def pylon_sites(frame, feats_list, ground_fn):
         if f is None or not len(f) or f.attrs.get("class") is None or f.attrs.get("height") is None:
             continue
         cls, hs, tags = f.attrs["class"], f.attrs["height"], f.attrs.get("tags")
-        for i in np.flatnonzero(np.asarray(cls).astype(str) == "bridge_support"):
+        for i in np.flatnonzero(textcodes.text(cls) == "bridge_support"):
             h = float(hs[i]) if hs[i] is not None else float("nan")
             if not np.isfinite(h) or f.kind[i] != 3:
                 continue

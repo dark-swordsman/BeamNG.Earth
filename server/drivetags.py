@@ -21,6 +21,7 @@ import threading
 import numpy as np
 
 import railtags
+import textcodes
 
 log = logging.getLogger("earthd.drivetags")
 
@@ -141,7 +142,7 @@ def ways_of(feats):
     rec = feats.attrs.get("src_record") if feats is not None else None
     if rec is None:
         return [None] * (len(feats) if feats is not None else 0)
-    return [railtags.way_id(str(r)) for r in np.asarray(rec).astype(str)]
+    return [railtags.way_id(str(r)) for r in textcodes.text(rec)]
 
 
 # a track's surface where only its tracktype is mapped (BNE_UNPAVED; OpenStreetMap's tracktype: grade1 solid, usually

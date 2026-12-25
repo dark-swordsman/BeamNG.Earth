@@ -26,6 +26,7 @@ import numpy as np
 import drivefeat
 import dmath
 import dnp
+import textcodes
 
 log = logging.getLogger("earthd.worldprops")
 
@@ -417,7 +418,7 @@ def _picked(feats, rows, at):
 
 def _cls(feats):
     cls = feats.attrs.get("class")
-    return None if cls is None else _memo(feats, "cls", None, lambda: np.asarray(cls).astype(str))
+    return None if cls is None else _memo(feats, "cls", None, lambda: textcodes.text(cls))
 
 
 def _tags_of(feats, i):

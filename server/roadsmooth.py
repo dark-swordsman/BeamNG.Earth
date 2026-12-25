@@ -24,6 +24,7 @@ import numpy as np
 import fast
 import dnp
 import nativemaths
+import textcodes
 
 VERSION = 5                     # bump when the arcs change (mapdata.versions(): the derived caches are built again)
 # On by default since 2026-11-12 (the user: "the road don't smoothly curve in some places ... most obvious with
@@ -226,7 +227,7 @@ def smooth(feats, frame):
     sc = feats.rules.get("subclass")
     link = np.zeros(n, bool)
     if sc is not None and len(sc.feature):
-        lf = np.asarray(sc.feature, np.int64)[np.asarray(sc.value) == "link"]
+        lf = np.asarray(sc.feature, np.int64)[textcodes.col(sc.value) == "link"]
         link[lf[(lf >= 0) & (lf < n)]] = True
     radius = _lookup(cls, RADIUS_M, np.nan)
     radius = np.where(link, np.minimum(radius, LINK_RADIUS_M), radius)

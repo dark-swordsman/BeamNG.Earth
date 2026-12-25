@@ -9,6 +9,7 @@ import dnp
 
 import fast
 import joinwit
+import textcodes
 
 HIGHWAYS = {"motorway", "trunk"}
 MAX_LANES = 12
@@ -135,7 +136,7 @@ def _equals(col, n, values):
     """Per feature: attrs column col's value is one of values (False all along without the column)."""
     out = np.zeros(n, bool)
     if col is not None and n:
-        c = np.asarray(col)
+        c = textcodes.col(col)
         for v in values:
             out |= c == v
     return out
@@ -148,11 +149,11 @@ def links(feats):
     table = feats.rules.get("subclass")
     if table is not None and len(table.feature) and n:
         maj = table.majors(n)
-        hit = np.asarray(table.value).astype(str) == "link"
+        hit = textcodes.text(table.value) == "link"
         out |= (maj >= 0) & hit[np.maximum(maj, 0)]
     sub = feats.attrs.get("subclass")
     if sub is not None and n:
-        out |= np.asarray(sub).astype(str) == "link"
+        out |= textcodes.text(sub) == "link"
     return out
 
 
@@ -182,7 +183,7 @@ def generated_counts(feats):
     if con is not None and len(con.feature):
         con_f = np.ascontiguousarray(con.feature, np.int64)
         con_s = np.ascontiguousarray(con.start, np.float64)
-        con_v = ucs4(con.value)
+        con_v = con.value.keys() if isinstance(con.value, textcodes.Text) else ucs4(con.value)       # (only compared)
     else:
         con_f, con_s, con_v = np.zeros(0, np.int64), np.zeros(0), np.zeros((0, 1), np.uint32)
     origin = feats.lonlat[0] if len(feats.lonlat) else np.zeros(2)

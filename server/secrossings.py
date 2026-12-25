@@ -22,6 +22,7 @@ import dnp
 
 import furniture
 import junctions
+import textcodes
 
 M15, M16 = 1, 2                 # paint: bits of paint()
 CLASSES = ("crossing", "give_way", "stop", "traffic_signals")
@@ -118,10 +119,10 @@ def nodes(frame, infra_list):
             continue
         if tags is None:
             return None
-        classes = np.asarray(cls).astype(str)
+        classes = textcodes.text(cls)
         hit = np.isin(classes, CLASSES)         # (whole arrays, as furniture.mapped_signals)
         if sub is not None:
-            hit &= np.asarray(sub).astype(str) == "transportation"
+            hit &= textcodes.text(sub) == "transportation"
         for i in np.flatnonzero(hit):
             fid = str(f.ids[i])
             if fid in seen:

@@ -25,6 +25,7 @@ import math
 import os
 
 import numpy as np
+import textcodes
 
 import fast
 import dmath
@@ -309,7 +310,7 @@ def _piers(frame, md, keys, near_box):
             cls = feats.attrs.get("class")
             ids = getattr(feats, "ids", None)
             if cls is not None:
-                for i in np.flatnonzero(np.asarray(cls).astype(str) == "pier").tolist():
+                for i in np.flatnonzero(textcodes.text(cls) == "pier").tolist():
                     kind = int(feats.kind[i])
                     fid = str(ids[i]) if ids is not None else str(i)
                     rk = 0
@@ -913,7 +914,7 @@ def _street_points(frame, md, keys, box):
             cls = feats.attrs.get("class")
             ids = getattr(feats, "ids", None)
             if cls is not None:
-                want = np.isin(np.asarray(cls).astype(str), list(STREET_KINDS))
+                want = np.isin(textcodes.text(cls), list(STREET_KINDS))
                 if near is not None:
                     want &= near
                 for i in np.flatnonzero(want).tolist():

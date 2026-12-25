@@ -41,6 +41,7 @@ import mapcells
 import revisit
 import roads as roadsmod
 import staging
+import textcodes
 
 log = logging.getLogger("earthd.surface")
 
@@ -1507,7 +1508,7 @@ def _field_phase(fid, xy):
 
 def _farmland(feats):
     cls = feats.attrs.get("class")
-    return None if cls is None else np.isin(np.asarray(cls).astype(str), list(FARM_CLASSES))
+    return None if cls is None else np.isin(textcodes.text(cls), list(FARM_CLASSES))
 
 
 def lots_mask(frame, x0, y0, size, px, feats_list):

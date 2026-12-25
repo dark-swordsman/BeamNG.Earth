@@ -94,6 +94,7 @@ import levelways
 import roadsmooth
 import staging
 import tagcolumn
+import textcodes
 import xproc
 
 log = logging.getLogger("earthd.mapdata")
@@ -392,12 +393,14 @@ def bus_places_of(f):
     if col is None:
         keep = np.zeros(len(f), bool)
     else:           # (the text as features.rs' attr() reads it: str, stripped)
-        col = np.asarray(col)
-        if col.dtype.kind == "U":
+        col = textcodes.col(col)
+        if isinstance(col, textcodes.Text):
+            keep = col.isin([w for w in col.words() if w.strip() == "bus_station"])
+        elif col.dtype.kind == "U":
             keep = np.char.strip(col) == "bus_station"
         else:
             keep = np.array([str(v).strip() == "bus_station" for v in col], bool)
-    ids = np.asarray(f.ids)
+    ids = textcodes.col(f.ids)
     if keep.any():
         keep |= np.isin(ids, ids[keep])
     cut = mapgeom.Features(f.layer, f.ids, f.kind, f.part_off, f.ring_off, f.coord_off, f.lonlat, None, None, None,
@@ -514,7 +517,8 @@ def _shared_nbytes(f):
     """(what a restored roads layer f counts for: its arrays that are its own, as _nbytes counts a file's; the bytes of
     those that are views of its mapped file) (SHARED_LAYERS)."""
     own = mapped = 0
-    for v in {id(v): v for v in _held_arrays(f) if isinstance(v, np.ndarray)}.values():
+    held = [x for v in _held_arrays(f) for x in (v.held if isinstance(v, textcodes.Text) else (v,))]
+    for v in {id(v): v for v in held if isinstance(v, np.ndarray)}.values():
         if _of_file(v):
             mapped += v.nbytes
         else:
@@ -680,7 +684,7 @@ def without_rails(f):
     """The roads layer f without its rail segments and level crossing nodes (RAILWAYS); f itself when it has neither.
     The joins' state goes with it (lanesections.KEPT)."""
     sub = f.attrs.get("subtype")
-    rail = np.asarray(sub).astype(str) == "rail" if sub is not None and len(f) else np.zeros(len(f), bool)
+    rail = textcodes.text(sub) == "rail" if sub is not None and len(f) else np.zeros(len(f), bool)
     if not rail.any() and not f.__dict__.get("_rail_nodes"):
         return f
     out = f
@@ -882,7 +886,7 @@ class MapData:
             railtags._joinev(feats, "rails", ("none",))
             return
         sub = feats.attrs.get("subtype")
-        if sub is None or not (np.asarray(sub).astype(str) == "rail").any():
+        if sub is None or not (textcodes.text(sub) == "rail").any():
             railtags._joinev(feats, "rails", ("none",))
             return                          # (no rails: nothing to ask for)
         if built is _ASK:
@@ -965,7 +969,7 @@ class MapData:
         import railtags
         ids, sub = arrays.get("ids"), arrays.get("attr.subtype")
         n = len(ids) if ids is not None else 0
-        asks = {"rail_tags": bool(n) and sub is not None and bool((np.asarray(sub).astype(str) == "rail").any()),
+        asks = {"rail_tags": bool(n) and sub is not None and bool((textcodes.text(sub) == "rail").any()),
                 "lane_tags": bool(n)}
         vers = {}
         for name in ("rail_tags", "lane_tags"):
@@ -1114,7 +1118,7 @@ class MapData:
             return False
         n = len(feats)
         sub = feats.attrs.get("subtype") if n else None
-        asked = {"rail_tags": bool(n) and sub is not None and bool((np.asarray(sub).astype(str) == "rail").any()),
+        asked = {"rail_tags": bool(n) and sub is not None and bool((textcodes.text(sub) == "rail").any()),
                  "lane_tags": bool(n)}
         for name, mark in (("rail_tags", "_rails_built"), ("lane_tags", "_lanes_built")):
             t = getattr(self, name, None)
@@ -2308,7 +2312,9 @@ class MapData:
             arrays = dict(arrays)
             prov = json.loads(str(arrays.pop("provenance")))
             en = arrays.pop("en.local", None)
-            if tagcolumn.ON:            # (not the cell archive's: its reader did)
+            if textcodes.ON and layer != "roads":
+                arrays = textcodes.lean(arrays)
+            elif tagcolumn.ON:          # (not the cell archive's: its reader did)
                 arrays = tagcolumn.lean(arrays)
             if layer in VECTOR_LAYERS:
                 # (the roads as they were left here before, by this or another process: roadlayercache.py)
@@ -2377,6 +2383,8 @@ class MapData:
                     if ms is not None:
                         ms.mark("smooth")
                     f.__dict__["_bnge_ctx"] = tuple(ctx)    # (tq557 D3 S4: the lane-section context read, for the archive)
+                    if textcodes.ON:
+                        f = textcodes.layer(f)              # (before it is stored: the file holds it so too)
                     if v0 is not None and _joins(self.versions()) != _joins(v0):
                         revisit.fault(here=True)    # (another join build in use since its reader's: not stored)
                     if (dec is not None and osm_ok and revisit.thread_faults() == read_faults
@@ -2418,6 +2426,8 @@ class MapData:
                                          else "osm_tags" if not osm_ok else "decode_fault"
                                          if revisit.thread_faults() != read_faults
                                          or revisit.thread_lidar_faults() != read_lidar else "expires")
+                if textcodes.ON:
+                    f = textcodes.layer(f)
                 if wc is not None:      # (the one stand-in mark covers fallback, OSM, lanes, faults and until)
                     f.__dict__["_bnge_wit"] = joinwit.end(wc, "_bnge_fallback" not in f.__dict__)
                     wc = None

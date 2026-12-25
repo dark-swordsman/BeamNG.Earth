@@ -28,88 +28,18 @@ def _as_is(a):
     return a
 
 
-class Column:
-    """A read-only (n,) unicode array's values (of)."""
+class AsArray:
+    """What stands for a unicode array: whatever its class does not answer itself, the array made for it does (its _whole,
+    dtype)."""
 
-    __slots__ = ("dtype", "_codes", "_off", "_text", "__weakref__")
+    __slots__ = ()
     ndim = 1
     __hash__ = None         # (as an array)
-
-    @classmethod
-    def of(cls, a):
-        """The Column of unicode array a, or None where it has none (its shape or byte order, no valid text)."""
-        if not isinstance(a, np.ndarray) or a.ndim != 1 or a.dtype.kind != "U" or not a.dtype.isnative:
-            return None
-        at = {}
-        try:
-            codes = np.array([at.setdefault(v, len(at)) for v in a.tolist()], np.int32)
-            words = [w.encode("utf-8", "surrogatepass") for w in at]
-        except (ValueError, SystemError):   # (code points past Unicode's: the array raises at its reader, as before)
-            return None
-        out = cls()
-        out.dtype, out._codes, out._text = a.dtype, codes, b"".join(words)
-        out._off = np.cumsum([0] + [len(w) for w in words], dtype=np.int64)
-        return out
-
-    # --- a row
-    def _row(self, i):
-        c = self._codes[i]
-        return self._text[self._off[c]:self._off[c + 1]].decode("utf-8", "surrogatepass")
-
-    def __len__(self):
-        return len(self._codes)
-
-    def __getitem__(self, k):
-        if type(k) is int or isinstance(k, np.integer):
-            return np.str_(self._row(k))
-        rows = np.arange(len(self))[k]          # (numpy's own indexing: its errors, shapes and order)
-        if not isinstance(rows, np.ndarray):
-            return np.str_(self._row(rows))
-        return np.array([self._row(i) for i in rows.ravel().tolist()], self.dtype).reshape(rows.shape)
-
-    def __setitem__(self, k, v):
-        raise ValueError("assignment destination is read-only")
-
-    def _words(self):
-        return [self._text[a:b].decode("utf-8", "surrogatepass")
-                for a, b in zip(self._off[:-1].tolist(), self._off[1:].tolist())]
-
-    def tolist(self):
-        words = self._words()
-        return [words[c] for c in self._codes.tolist()]
-
-    def __iter__(self):
-        return map(np.str_, self.tolist())
-
-    # --- what it is
-    @property
-    def shape(self):
-        return (len(self),)
-
-    @property
-    def size(self):
-        return len(self)
-
-    @property
-    def itemsize(self):
-        return self.dtype.itemsize
-
-    @property
-    def nbytes(self):
-        """The bytes held (the caches' accounts), not the array's."""
-        return self._codes.nbytes + self._off.nbytes + len(self._text)
-
-    @property
-    def flags(self):
-        return _READ_ONLY.flags
-
-    def __repr__(self):
-        return f"<tag column: {len(self)} rows, {len(self._off) - 1} texts, {self.nbytes} bytes>"
 
     # --- the array, made for who asks
     def full(self):
         """The (n,) array itself, new and writable; counted."""
-        out = np.array(self._words() or [""], self.dtype)[self._codes]
+        out = self._whole()
         f = sys._getframe(1)
         while f.f_back is not None and f.f_globals.get("__name__") == __name__:
             f = f.f_back
@@ -168,6 +98,86 @@ class Column:
 
     def __ge__(self, o):
         return self.full() >= o
+
+
+class Column(AsArray):
+    """A read-only (n,) unicode array's values (of)."""
+
+    __slots__ = ("dtype", "_codes", "_off", "_text", "__weakref__")
+
+    @classmethod
+    def of(cls, a):
+        """The Column of unicode array a, or None where it has none (its shape or byte order, no valid text)."""
+        if not isinstance(a, np.ndarray) or a.ndim != 1 or a.dtype.kind != "U" or not a.dtype.isnative:
+            return None
+        at = {}
+        try:
+            codes = np.array([at.setdefault(v, len(at)) for v in a.tolist()], np.int32)
+            words = [w.encode("utf-8", "surrogatepass") for w in at]
+        except (ValueError, SystemError):   # (code points past Unicode's: the array raises at its reader, as before)
+            return None
+        out = cls()
+        out.dtype, out._codes, out._text = a.dtype, codes, b"".join(words)
+        out._off = np.cumsum([0] + [len(w) for w in words], dtype=np.int64)
+        return out
+
+    # --- a row
+    def _row(self, i):
+        c = self._codes[i]
+        return self._text[self._off[c]:self._off[c + 1]].decode("utf-8", "surrogatepass")
+
+    def __len__(self):
+        return len(self._codes)
+
+    def __getitem__(self, k):
+        if type(k) is int or isinstance(k, np.integer):
+            return np.str_(self._row(k))
+        rows = np.arange(len(self))[k]          # (numpy's own indexing: its errors, shapes and order)
+        if not isinstance(rows, np.ndarray):
+            return np.str_(self._row(rows))
+        return np.array([self._row(i) for i in rows.ravel().tolist()], self.dtype).reshape(rows.shape)
+
+    def __setitem__(self, k, v):
+        raise ValueError("assignment destination is read-only")
+
+    def _whole(self):
+        return np.array(self._words() or [""], self.dtype)[self._codes]
+
+    def _words(self):
+        return [self._text[a:b].decode("utf-8", "surrogatepass")
+                for a, b in zip(self._off[:-1].tolist(), self._off[1:].tolist())]
+
+    def tolist(self):
+        words = self._words()
+        return [words[c] for c in self._codes.tolist()]
+
+    def __iter__(self):
+        return map(np.str_, self.tolist())
+
+    # --- what it is
+    @property
+    def shape(self):
+        return (len(self),)
+
+    @property
+    def size(self):
+        return len(self)
+
+    @property
+    def itemsize(self):
+        return self.dtype.itemsize
+
+    @property
+    def nbytes(self):
+        """The bytes held (the caches' accounts), not the array's."""
+        return self._codes.nbytes + self._off.nbytes + len(self._text)
+
+    @property
+    def flags(self):
+        return _READ_ONLY.flags
+
+    def __repr__(self):
+        return f"<tag column: {len(self)} rows, {len(self._off) - 1} texts, {self.nbytes} bytes>"
 
 
 def _root(a):

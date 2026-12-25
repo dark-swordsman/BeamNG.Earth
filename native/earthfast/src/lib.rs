@@ -48,6 +48,7 @@ mod roofs;
 mod onewayjoin;
 mod osmrows;
 mod textcol;
+mod textrows;
 mod osmjoin;
 mod lanesjoin;
 mod domes;
@@ -7782,6 +7783,8 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(osmrows::osm_tags, m)?)?;
     // 453: the full port's OpenStreetMap tag rows (osmrows: osmtags._rows, tags_and_ways' tag dicts)
     m.add_function(wrap_pyfunction!(textcol::text_column, m)?)?;
+    m.add_function(wrap_pyfunction!(textrows::text_codes, m)?)?;
+    m.add_class::<textrows::TextRows>()?;
     // 454: the full port's mapgeom.text_column (textcol: the decode's text attributes as one "<U" array)
     m.add_function(wrap_pyfunction!(osmjoin::osm_join, m)?)?;
     // 455: the full port's osmtags.join columns (osmjoin: way ids, the same-named ways, the float and text columns,

@@ -27,6 +27,7 @@ import netfetch
 import pagesdata
 import signshards
 from pagesdata import FETCH_WAIT_S, MANIFEST_TTL_S, PAGES, RETRY_S, data_url, fetch_data   # (re-exported: nycmassing, nyctanks)
+import textcodes
 
 log = logging.getLogger("earthd.railtags")
 
@@ -532,7 +533,7 @@ class RailTags(Shards):
         if sub is None or not len(feats):
             _joinev(feats, "rails", ("none",))
             return
-        rail = np.flatnonzero(np.asarray(sub).astype(str) == "rail")
+        rail = np.flatnonzero(textcodes.text(sub) == "rail")
         if not len(rail):
             _joinev(feats, "rails", ("none",))
             return

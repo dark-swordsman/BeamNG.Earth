@@ -12,6 +12,7 @@ from collections import OrderedDict
 import numpy as np
 
 import fast
+import textcodes
 
 _native = fast.native(545, "bus stations")
 
@@ -349,7 +350,7 @@ _memo_lock = threading.Lock()
 
 def seed_points(feats):
     cls = feats.attrs.get("class") if feats is not None and len(feats) else None
-    return [] if cls is None else _native.bus_seed_points(feats, np.flatnonzero(np.asarray(cls) == "bus_station").tolist())
+    return [] if cls is None else _native.bus_seed_points(feats, np.flatnonzero(textcodes.col(cls) == "bus_station").tolist())
 
 
 def _group_layers(md, lats, lons):
