@@ -173,6 +173,8 @@ the five lines save an estimated 13-14 of them.
 
 **One change has no switch:** the server's road surface message carries a digest of its content, which `KEEP_SAME_SKIN` reads.
 
+**Tried, not worth a setting:** lower data resolution (elevation, ground grid): -3 % CPU, no memory. [server-ram-10](server-ram-10-data-resolution.md)
+
 ## Cost by feature: what a player could switch off
 
 For players who would trade quality for speed. CPU of one traced first-visit drive (cold downtown Chicago in the game, 1 run, 8 GB
