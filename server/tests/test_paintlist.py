@@ -9,6 +9,7 @@ import os
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
@@ -162,6 +163,24 @@ class PaintParityTest(unittest.TestCase):
                 painted[(k, simple)] = int(np.any(want != rgb, axis=2).sum())
             self.assertTrue(np.array_equal(rgb, photo(px, k)), "the input untouched")
         self.assertTrue(all(painted[(k, False)] > 0 for k in range(len(SQUARES))), painted)
+
+    def test_painted_in_place(self):
+        """BNGE_PAINT_LEAN: a photo given away is painted where it is, the same pixels; one kept is not touched."""
+        inplace = []
+        for k, (x0, y0, size, px) in enumerate(SQUARES):
+            rgb = photo(px, k)
+            for simple in (False, True):
+                want = sf.paint_square(rgb, FRAME, x0, y0, size, self.surf, None, simple=simple)
+                with mock.patch.object(sf, "PAINT_LEAN", True):
+                    kept = sf.paint_square(rgb, FRAME, x0, y0, size, self.surf, None, simple=simple)
+                    mine = rgb.copy()
+                    got = sf.paint_square(mine, FRAME, x0, y0, size, self.surf, None, simple=simple, own=True)
+                np.testing.assert_array_equal(got, want, f"square {k} simple {simple}")
+                np.testing.assert_array_equal(kept, want)
+                self.assertTrue(np.array_equal(rgb, photo(px, k)), "the input untouched")
+                inplace.append(got is mine)
+        if hasattr(fast._ef.PaintLayers, "paint_in"):
+            self.assertTrue(all(inplace), inplace)
 
     def test_each_step_was_exercised(self):
         """The scene has what each step paints, in the big square: fields, golf, lots, pads, islands, gores,

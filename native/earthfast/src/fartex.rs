@@ -1003,7 +1003,9 @@ pub fn finish_far_photo<'py>(py: Python<'py>, source: Rendered<'py>,
         let shaded = rock.and_then(|(u,s)| crate::rock_core(a, u, s));
         let mut owned = shaded.or(graded);
         if let Some(layers) = paint {
-            owned = Some(layers.apply(owned.unwrap_or_else(|| img.to_owned())));
+            let mut a = owned.unwrap_or_else(|| img.to_owned());
+            layers.apply(&mut a.view_mut(), false);
+            owned = Some(a);
         }
         if let Some(sl) = snow_ref {
             let snowy = sl.apply_core(owned.as_ref().map_or_else(|| img.view(), |v| v.view()), None);

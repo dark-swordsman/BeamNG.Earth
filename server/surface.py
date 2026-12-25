@@ -983,7 +983,12 @@ def far_photo_roads(size, px):
     return roadsmod.ROADS_IN_GROUND and imagery.gutter_square(0, 0, size, px)[2] / px <= PHOTO_ROADS_MAX_TEXEL
 
 
-def paint_square(rgb, frame, x0, y0, size, surface, widths=None, simple=False, pending=None, pads=None):
+# (fork experiment BNGE_PAINT_LEAN, off: a photo its caller gives away is painted where it is, not in a copy, and the
+# corners remember their own windows of it, not all of it: ~100 MB for a moment at 4096 px. The same pixels)
+PAINT_LEAN = os.environ.get("BNGE_PAINT_LEAN", "0") == "1"
+
+
+def paint_square(rgb, frame, x0, y0, size, surface, widths=None, simple=False, pending=None, pads=None, own=False):
     """photo_roads for a ground photo over [x0, x0 + size]² of frame with the roads of surface's cached cells (a
     Surface; never waits); as it was when its texels are coarser than PHOTO_ROADS_MAX_TEXEL or no cell is cached.
     Crop rows are painted first (photo_fields: dirt furrows, the photo left between them; a dirt road is left bare,
@@ -991,10 +996,16 @@ def paint_square(rgb, frame, x0, y0, size, surface, widths=None, simple=False, p
     carriageways over them: in one native call from the cells' paint lists (paintlist.py, earthfast 295), made once
     per set of cells, not again for every square.
     simple: the carriageways alone (a stand-in photo). pads: the gas station pads [(lat, lon)] (the server's, handed
-    to a far-tile process with the square); None: the surface's own (_square_pads)."""
+    to a far-tile process with the square); None: the surface's own (_square_pads). own: rgb is given away, and may be
+    painted in place (PAINT_LEAN)."""
     h, w = rgb.shape[:2]
     layers = square_paint_layers(frame, x0, y0, size, w, h, surface, widths, simple, pending, pads)
-    return rgb if layers is None else layers.paint(np.asarray(rgb, np.uint8))
+    if layers is None:
+        return rgb
+    if own and PAINT_LEAN and hasattr(layers, "paint_in") and type(rgb) is np.ndarray and rgb.dtype == np.uint8 \
+            and rgb.flags.writeable:
+        return layers.paint_in(rgb)
+    return layers.paint(np.asarray(rgb, np.uint8))
 
 
 def square_paint_layers(frame, x0, y0, size, w, h, surface, widths=None, simple=False, pending=None, pads=None):

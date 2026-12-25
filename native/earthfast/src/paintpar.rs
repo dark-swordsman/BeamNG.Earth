@@ -14,7 +14,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use numpy::ndarray::{Array3, ArrayView2};
+use numpy::ndarray::{ArrayView2, ArrayViewMut3};
 use pyo3::prelude::*;
 
 // --- the steps' times (a measurement aid) ----------------------------------------------------------------------
@@ -183,7 +183,7 @@ fn none(v: &[f32]) -> bool {
 
 /// roadtone::tone_paint of img in place from sparse planes: the gather per row of tone cells, the blend per pixel
 /// row, over cover.rows alone (a row no plane covers has no sample and no paint).
-pub fn tone_paint_sparse(img: &mut Array3<u8>, cover: &Cover, st: &Tone) {
+pub fn tone_paint_sparse(img: &mut ArrayViewMut3<'_, u8>, cover: &Cover, st: &Tone) {
     const ROBUST_LUMA: f32 = 22.0;
     const LIGHT_RAMP: f32 = 20.0;
     let quick = crate::fastk::on(crate::fastk::PHOTO);
@@ -196,7 +196,10 @@ pub fn tone_paint_sparse(img: &mut Array3<u8>, cover: &Cover, st: &Tone) {
         return;
     }
     if !img.is_standard_layout() {
-        *img = img.as_standard_layout().into_owned();
+        let mut own = img.as_standard_layout().into_owned();
+        tone_paint_sparse(&mut own.view_mut(), cover, st);
+        img.assign(&own);
+        return;
     }
     let f = (st.radius / 3).max(1);
     let (gh, gw) = ((h + f - 1) / f, (w + f - 1) / f);

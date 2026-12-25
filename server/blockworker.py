@@ -5275,7 +5275,7 @@ def _base_photo(lat, lon, x0, y0, size, px, tex, buildings, rock_zoom, path, cac
         if roadsmod.ROADS_IN_GROUND:          # (earthd.Server.write_base)
             try:
                 rgb = surfacemod.paint_square(rgb, frame, x0, y0, size, getattr(_s, "surface", None), _s.widths,
-                                              pending=pending)
+                                              pending=pending, own=True)
             except Exception as e:      # the photo stays as it is (not kept: rule K)
                 log.info("base photo: roads: %s", e)
                 revisit.fault(here=True)

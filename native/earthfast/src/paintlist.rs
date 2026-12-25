@@ -11,8 +11,8 @@
 //! (src/libImaging/Draw.c: vertices truncated to integers, its scanline rules and float32 edge slopes), so a square
 //! painted here is byte-identical to the Python's (tests/test_paintlist.py against tests/paint_reference.py).
 
-use numpy::ndarray::{Array2, Array3, ArrayView2};
-use numpy::{IntoPyArray, PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
+use numpy::ndarray::{Array2, Array3, ArrayBase, ArrayView2, ArrayViewMut3, Data, Ix3};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
 use std::sync::Arc;
 
@@ -553,12 +553,12 @@ impl Sq {
     }
 }
 
-fn pix(img: &Array3<u8>, j: usize, i: usize) -> [u8; 3] {
+fn pix<S: Data<Elem = u8>>(img: &ArrayBase<S, Ix3>, j: usize, i: usize) -> [u8; 3] {
     [img[[j, i, 0]], img[[j, i, 1]], img[[j, i, 2]]]
 }
 
 /// photo_fields: dirt furrows across each field (the photo between them), none on a dirt road and its clear strip.
-fn step_fields(img: &mut Array3<u8>, sq: &Sq, f: &PaintFields, st: &PaintStyle) {
+fn step_fields(img: &mut ArrayViewMut3<'_, u8>, sq: &Sq, f: &PaintFields, st: &PaintStyle) {
     if f.fields.is_empty() {
         return;
     }
@@ -670,7 +670,7 @@ fn dirt_mask(sq: &Sq, f: &PaintFields, px_x: f64, px_y: f64) -> Option<Vec<u8>> 
 }
 
 /// photo_golf: each layer's polygons blended over the photo at its colour and opacity (later layers over earlier ones).
-fn step_golf(img: &mut Array3<u8>, sq: &Sq, st: &PaintStyle, py_polys: &[Option<&PaintPolys>]) {
+fn step_golf(img: &mut ArrayViewMut3<'_, u8>, sq: &Sq, st: &PaintStyle, py_polys: &[Option<&PaintPolys>]) {
     let (w, h) = (sq.w, sq.h);
     let (px_x, px_y) = (w as f64 / sq.size, h as f64 / sq.size);
     for (q, layer) in py_polys.iter().enumerate() {
@@ -709,7 +709,7 @@ fn step_golf(img: &mut Array3<u8>, sq: &Sq, st: &PaintStyle, py_polys: &[Option<
 }
 
 /// photo_pads (and photo_lots): the pads' 2 x 2 sub-pixel coverage painted as the paved roads in the photo's tone.
-fn step_pads(img: &mut Array3<u8>, sq: &Sq, polys: &PaintPolys, st: &PaintStyle) {
+fn step_pads(img: &mut ArrayViewMut3<'_, u8>, sq: &Sq, polys: &PaintPolys, st: &PaintStyle) {
     let (w, h) = (sq.w, sq.h);
     let (px_x, px_y) = (w as f64 / sq.size, h as f64 / sq.size);
     let mut cr: Vec<(Vec<f64>, Vec<f64>)> = Vec::new();
@@ -749,7 +749,7 @@ fn step_pads(img: &mut Array3<u8>, sq: &Sq, polys: &PaintPolys, st: &PaintStyle)
 
 /// _fill_island_photos: each roundabout footprint the photo shows green filled with its greens' median pulled toward a
 /// lawn (ISLAND_GRASS where too few are green), a paved one left as it is.
-fn step_islands(img: &mut Array3<u8>, sq: &Sq, polys: &PaintPolys, st: &PaintStyle) {
+fn step_islands(img: &mut ArrayViewMut3<'_, u8>, sq: &Sq, polys: &PaintPolys, st: &PaintStyle) {
     let (w, h) = (sq.w, sq.h);
     let px_m = w as f64 / sq.size;
     let shapes: Vec<Vec<(f64, f64)>> = polys.polys.iter().filter_map(|p| {
@@ -759,7 +759,7 @@ fn step_islands(img: &mut Array3<u8>, sq: &Sq, polys: &PaintPolys, st: &PaintSty
     if shapes.is_empty() {
         return;
     }
-    let orig = img.clone();
+    let orig = img.to_owned();
     let lawn_green = st.c[S_LAWN_GREEN] as i32;
     let share = st.c[S_ISLAND_LAWN_SHARE];
     let mut mask = vec![0u8; w * h];
@@ -832,17 +832,60 @@ fn step_islands(img: &mut Array3<u8>, sq: &Sq, polys: &PaintPolys, st: &PaintSty
     }
 }
 
-/// photo_corners: each corner pad drawn at 2 x 2 in its own window, blended over the roads at the median colour of
-/// the painted road pixels in its window (the flat paved colour where fewer than 6).
-fn step_corners(img: &mut Array3<u8>, before: &Array3<u8>, sq: &Sq, polys: &PaintPolys, st: &PaintStyle) {
+/// A corner pad's outline in the 2 x 2 raster (columns, rows) and its window there (c0, r0, c1, r1), None outside.
+#[allow(clippy::type_complexity)]
+fn pad_window(sq: &Sq, p: &Poly) -> Option<(Vec<f64>, Vec<f64>, i64, i64, i64, i64)> {
+    if p.is_empty() {
+        return None;
+    }
     let (w, h) = (sq.w as i64, sq.h as i64);
     let k = 2i64;
     let px_m = (w * k) as f64 / sq.size;
+    let top = sq.top();
+    let floor_div = |a: i64, b: i64| a.div_euclid(b);
+    let c: Vec<f64> = p.iter().map(|q| (q[0] - sq.x0) * px_m).collect();
+    let r: Vec<f64> = p.iter().map(|q| (top - q[1]) * px_m).collect();
+    let (cmin, cmax) = c.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, &v| (a.0.min(v), a.1.max(v)));
+    let (rmin, rmax) = r.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, &v| (a.0.min(v), a.1.max(v)));
+    let c0 = (floor_div(cmin as i64, k) * k).max(0);
+    let r0 = (floor_div(rmin as i64, k) * k).max(0);
+    let c1 = (w * k).min(-floor_div(-((cmax + 1.0) as i64), k) * k);
+    let r1 = (h * k).min(-floor_div(-((rmax + 1.0) as i64), k) * k);
+    (c1 > c0 && r1 > r0).then_some((c, r, c0, r0, c1, r1))
+}
+
+/// The photo as it was before the roads, for step_corners: all of it, or each pad's window alone (paint_in: a pad
+/// reads no pixel outside its own).
+enum Before {
+    Whole(Array3<u8>),
+    Windows(Vec<Vec<[u8; 3]>>),
+}
+
+impl Before {
+    fn windows(img: &ArrayViewMut3<'_, u8>, sq: &Sq, polys: &PaintPolys) -> Self {
+        Before::Windows(polys.polys.iter().map(|p| {
+            let Some((_, _, c0, r0, c1, r1)) = pad_window(sq, p) else { return Vec::new() };
+            let (sh, sw, pr0, pc0) = ((r1 - r0) as usize / 2, (c1 - c0) as usize / 2, r0 as usize / 2, c0 as usize / 2);
+            (0..sh * sw).map(|q| pix(img, pr0 + q / sw, pc0 + q % sw)).collect()
+        }).collect())
+    }
+
+    /// Pixel (j, i), which is (y, x) of pad n's window, sw wide.
+    fn at(&self, n: usize, sw: usize, y: usize, x: usize, j: usize, i: usize) -> [u8; 3] {
+        match self {
+            Before::Whole(a) => pix(a, j, i),
+            Before::Windows(v) => v[n][y * sw + x],
+        }
+    }
+}
+
+/// photo_corners: each corner pad drawn at 2 x 2 in its own window, blended over the roads at the median colour of
+/// the painted road pixels in its window (the flat paved colour where fewer than 6).
+fn step_corners(img: &mut ArrayViewMut3<'_, u8>, before: &Before, sq: &Sq, polys: &PaintPolys, st: &PaintStyle) {
     let pk = PAVED_KIND as usize;
     let flat = [st.colors[[pk, 0]], st.colors[[pk, 1]], st.colors[[pk, 2]]];
     let op = st.colors[[pk, 3]];
-    let top = sq.top();
-    let floor_div = |a: i64, b: i64| a.div_euclid(b);
+    let k = 2i64;
     // (652: each pad's window, coverage and colour first, read from the photo as the roads left it (no pad is
     // blended yet, so no copy of it is needed), the pads on par.rs's threads; then the blends, in the pads' order as
     // before: pads that overlap blend one over the other the same way)
@@ -854,22 +897,9 @@ fn step_corners(img: &mut Array3<u8>, before: &Array3<u8>, sq: &Sq, polys: &Pain
         a: Vec<f32>,
         colour: [f32; 3],
     }
-    let painted_in: &Array3<u8> = img;
-    let prepare = |p: &Poly| -> Option<Pad> {
-        if p.is_empty() {
-            return None;
-        }
-        let c: Vec<f64> = p.iter().map(|q| (q[0] - sq.x0) * px_m).collect();
-        let r: Vec<f64> = p.iter().map(|q| (top - q[1]) * px_m).collect();
-        let (cmin, cmax) = c.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, &v| (a.0.min(v), a.1.max(v)));
-        let (rmin, rmax) = r.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, &v| (a.0.min(v), a.1.max(v)));
-        let c0 = (floor_div(cmin as i64, k) * k).max(0);
-        let r0 = (floor_div(rmin as i64, k) * k).max(0);
-        let c1 = (w * k).min(-floor_div(-((cmax + 1.0) as i64), k) * k);
-        let r1 = (h * k).min(-floor_div(-((rmax + 1.0) as i64), k) * k);
-        if c1 <= c0 || r1 <= r0 {
-            return None;
-        }
+    let painted_in: &ArrayViewMut3<'_, u8> = img;
+    let prepare = |n: usize, p: &Poly| -> Option<Pad> {
+        let (c, r, c0, r0, c1, r1) = pad_window(sq, p)?;
         let (ww, wh) = ((c1 - c0) as usize, (r1 - r0) as usize);
         let mut mask = vec![0u8; ww * wh];
         let local: Vec<(f64, f64)> = c.iter().zip(&r).map(|(&a, &b)| (a - c0 as f64, b - r0 as f64)).collect();
@@ -888,7 +918,7 @@ fn step_corners(img: &mut Array3<u8>, before: &Array3<u8>, sq: &Sq, polys: &Pain
         for y in 0..sh {
             for x in 0..sw {
                 let (j, i) = (pr0 + y, pc0 + x);
-                if a[y * sw + x] < 0.5 && pix(painted_in, j, i) != pix(before, j, i) {
+                if a[y * sw + x] < 0.5 && pix(painted_in, j, i) != before.at(n, sw, y, x, j, i) {
                     let q = pix(painted_in, j, i);
                     for ch in 0..3 {
                         sel[ch].push(q[ch] as f32);
@@ -909,7 +939,7 @@ fn step_corners(img: &mut Array3<u8>, before: &Array3<u8>, sq: &Sq, polys: &Pain
     let n = polys.polys.len();
     let mut pads: Vec<Option<Pad>> = (0..n).map(|_| None).collect();
     let threads = crate::par::threads_for(n, 64);
-    crate::par::rows(&mut pads, 1, threads, |q, out| out[0] = prepare(&polys.polys[q]));
+    crate::par::rows(&mut pads, 1, threads, |q, out| out[0] = prepare(q, &polys.polys[q]));
     for pad in pads.into_iter().flatten() {
         let Pad { pr0, pc0, sh, sw, a, colour } = pad;
         for y in 0..sh {
@@ -926,7 +956,7 @@ fn step_corners(img: &mut Array3<u8>, before: &Array3<u8>, sq: &Sq, polys: &Pain
 }
 
 /// photo_roads' carriageways: the square's segments painted in the photo's own tone.
-fn step_roads(img: &mut Array3<u8>, sq: &Sq, rd: &PaintRoads, st: &PaintStyle,
+fn step_roads(img: &mut ArrayViewMut3<'_, u8>, sq: &Sq, rd: &PaintRoads, st: &PaintStyle,
               pavement: &[(usize, ArrayView2<'_, u8>)]) {
     let s = rd.cut(sq.x0, sq.y0, sq.size, sq.w, sq.h);
     if s.kind.is_empty() && pavement.is_empty() {
@@ -1001,7 +1031,23 @@ impl PaintLayers {
     fn paint<'py>(&self, py: Python<'py>, rgb: PyReadonlyArray3<'py, u8>) -> PyResult<Bound<'py, PyArray3<u8>>> {
         let a = rgb.as_array();
         self.validate(a.dim())?;
-        Ok(py.detach(|| self.apply(a.to_owned())).into_pyarray(py))
+        Ok(py.detach(|| {
+            let mut img = a.to_owned();
+            self.apply(&mut img.view_mut(), false);
+            img
+        }).into_pyarray(py))
+    }
+
+    /// paint, into rgb itself (writeable, the caller's alone): no copy of the photo made, and only the corners'
+    /// windows of it remembered (BNGE_PAINT_LEAN, a fork experiment). The same pixels.
+    fn paint_in<'py>(&self, py: Python<'py>, rgb: Bound<'py, PyArray3<u8>>) -> PyResult<Bound<'py, PyArray3<u8>>> {
+        {
+            let mut a = rgb.try_readwrite()?;
+            let mut v = a.as_array_mut();
+            self.validate(v.dim())?;
+            py.detach(|| self.apply(&mut v, true));
+        }
+        Ok(rgb)
     }
 }
 
@@ -1013,31 +1059,32 @@ impl PaintLayers {
         Ok(())
     }
 
-    pub(crate) fn apply(&self, mut img: Array3<u8>) -> Array3<u8> {
+    pub(crate) fn apply(&self, img: &mut ArrayViewMut3<'_, u8>, lean: bool) {
         use crate::paintpar::timed;
         let (x0,y0,size) = self.area;
         let (h,w,_) = img.dim();
         let sq = Sq { x0, y0, size, w, h };
         let st = &self.style;
-        if img.is_empty() { return img; }
+        if img.is_empty() { return; }
         if !self.simple {
-            if let Some(f) = &self.fields { timed(0, || step_fields(&mut img, &sq, f, st)); }
+            if let Some(f) = &self.fields { timed(0, || step_fields(img, &sq, f, st)); }
             let golf: Vec<_> = self.golf.iter().map(Option::as_ref).collect();
-            timed(1, || step_golf(&mut img, &sq, st, &golf));
-            if let Some(p) = &self.lots { timed(2, || step_pads(&mut img, &sq, p, st)); }
-            if let Some(p) = &self.pads { timed(3, || step_pads(&mut img, &sq, p, st)); }
+            timed(1, || step_golf(img, &sq, st, &golf));
+            if let Some(p) = &self.lots { timed(2, || step_pads(img, &sq, p, st)); }
+            if let Some(p) = &self.pads { timed(3, || step_pads(img, &sq, p, st)); }
         }
-        if !self.has_roads { return img; }
+        if !self.has_roads { return; }
         if !self.simple {
-            if let Some(p) = &self.islands { timed(4, || step_islands(&mut img, &sq, p, st)); }
+            if let Some(p) = &self.islands { timed(4, || step_islands(img, &sq, p, st)); }
         }
-        let before = (!self.simple && self.corners.is_some()).then(|| timed(6, || img.clone()));
+        let before = self.corners.as_ref().filter(|_| !self.simple).map(|p| timed(6, || {
+            if lean { Before::windows(img, &sq, p) } else { Before::Whole(img.to_owned()) }
+        }));
         if let Some(r) = &self.roads {
             let masks: Vec<_> = self.pavement.iter().map(|(k,m)| (*k,m.view())).collect();
-            timed(5, || step_roads(&mut img, &sq, r, st, &masks));
+            timed(5, || step_roads(img, &sq, r, st, &masks));
         }
-        if let (Some(p), Some(before)) = (&self.corners, before) { timed(6, || step_corners(&mut img, &before, &sq, p, st)); }
-        img
+        if let (Some(p), Some(before)) = (&self.corners, before) { timed(6, || step_corners(img, &before, &sq, p, st)); }
     }
 }
 
