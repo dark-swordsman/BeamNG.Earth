@@ -43,6 +43,7 @@ import idrows
 
 import jobtrace
 import layerkept
+import leftregions
 import junctions
 import mapcells
 import mapgeom
@@ -12265,12 +12266,15 @@ class ChainStore:
         self.cls, self.cell_fn, self.elev, self.setup = cls, cell_fn, elev, setup
         self.share = None               # (chainshare: (what the stores' ground is, the map data), None: never shared)
         self.stores = OrderedDict()     # region -> profiles
+        self.left = None                # (leftregions.Left, BNGE_LEFT_REGIONS)
         self.lock = threading.Lock()
 
     def store(self, region):
         region = (int(region[0]), int(region[1]))
         with self.lock:
             got = self.stores.get(region)
+            if leftregions.N:
+                self._leave(region)
             if got is not None:
                 self.stores.move_to_end(region)
                 return got
@@ -12286,6 +12290,13 @@ class ChainStore:
             while len(self.stores) > self.KEPT:
                 self.stores.popitem(last=False)
             return got
+
+    def _leave(self, region):
+        """(self.lock held) region was asked for: the stores far from it go (leftregions)."""
+        if self.left is None:
+            import geotiles
+            self.left = leftregions.Left(geotiles.CHAIN_Z, geotiles.PLAN_Z)
+        self.left.asked(region, self.stores)
 
     def store_at(self, lat, lon):
         import geotiles

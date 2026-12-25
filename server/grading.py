@@ -46,6 +46,7 @@ import bumps
 import coverboxes
 import deckshare
 import drivefeat
+import leftregions
 import mapcells
 import memcaps
 import pointcells
@@ -8700,6 +8701,7 @@ class PlanStore:
         self.delegate = None
         self.lock = threading.Lock()
         self.planners = OrderedDict()   # (rx, ry) -> _Planner, the least recently used first
+        self.left = None                # (leftregions.Left, BNGE_LEFT_REGIONS)
 
     @staticmethod
     def frame_of(region):
@@ -8721,6 +8723,11 @@ class PlanStore:
                     self.planners.popitem(last=False)
             else:
                 self.planners.move_to_end(region)
+            if leftregions.N:
+                if self.left is None:
+                    import geotiles
+                    self.left = leftregions.Left(geotiles.PLAN_Z, geotiles.PLAN_Z)
+                self.left.asked(region, self.planners)
             return got
 
     def planner_of_cell(self, key):
