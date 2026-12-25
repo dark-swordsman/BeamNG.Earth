@@ -65,6 +65,20 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Neighbours' lane ends shared | `BNGE_LANE_JOINTS` | 56-61 -> 31-36 ms a cell in later processes | isolated | [cpu-03](server-cpu-03-shared-work.md) |
 | Motorway lanes from the motorways' rows alone | `BNGE_LANE_ROWS` | 56-61 -> 41-50 ms a cell | isolated | [cpu-03](server-cpu-03-shared-work.md) |
 | Teleport solves only the tunnels at the spot | `BNGE_TUNNEL_SPOT` | 11.7 s CPU -> 15 ms a teleport beside tunnels | isolated | [cpu-03](server-cpu-03-shared-work.md) |
+| Only stations in a road tile's reach laid out | `BNGE_STATION_REACH` | 14.7 -> 4.4 CPU-s for 50 tiles | isolated | [cpu-01](server-cpu-01-roads.md) |
+| Far decks and other tiles' exit signs skipped by their boxes | `BNGE_SIGN_BOXES` | 17.7 -> 5.7 CPU-s for 28 sign tiles | isolated | [cpu-01](server-cpu-01-roads.md) |
+| Small bridge, tunnel, plan and sign loops in Rust (needs rebuilt kernels) | `BNGE_NATIVE_MATHS` | 1.5-58 times quicker per call | isolated | [cpu-01](server-cpu-01-roads.md) |
+| Bridge lifts made once for both ends | `BNGE_END_PAIRS` | 3.9 -> 2.5 s per traffic graph | isolated | [cpu-01](server-cpu-01-roads.md) |
+| Bridge and tunnel chains solved once in a run, shared by all processes | `BNGE_CHAIN_SHARE` | 304 -> 296 CPU-s with processes run one after another; 11.7 of 45.7 CPU-s of solves were repeats | isolated | [cpu-01](server-cpu-01-roads.md) |
+| A tunnel chain's ground roads packed once | `BNGE_TUNNEL_LINES` | together, below | isolated | [cpu-01](server-cpu-01-roads.md) |
+| Bridge parts paired by their boxes | `BNGE_DECK_GEOM` | together, below | isolated | [cpu-01](server-cpu-01-roads.md) |
+| Fence, barrier, shelter and road rows found once per layer | `BNGE_TAG_ROWS` | together, below | isolated | [cpu-01](server-cpu-01-roads.md) |
+| A tile's props from the map features near it | `BNGE_PROPS_NEAR` | together, below | isolated | [cpu-01](server-cpu-01-roads.md) |
+| No ramp layouts where no highway reaches | `BNGE_RAMPS_NEAR` | together, below | isolated | [cpu-01](server-cpu-01-roads.md) |
+| Signal spots: ground asked once | `BNGE_SIGNAL_SPOTS` | together, below | isolated | [cpu-01](server-cpu-01-roads.md) |
+| State line edges cut to the cell once | `BNGE_BOARD_EDGES` | together, below | isolated | [cpu-01](server-cpu-01-roads.md) |
+| Height limits asked by box | `BNGE_LIMIT_BOXES` | together, below | isolated | [cpu-01](server-cpu-01-roads.md) |
+| **All 13 together** |  | a drive's recorded road jobs 362 -> 227 CPU-s, ground planning 95-108 -> 69, same files | isolated | [cpu-01](server-cpu-01-roads.md) |
 
 ## Server: terrain, photos, elevation
 
@@ -154,6 +168,13 @@ To measure: each feature off against on, CPU, RAM and frame time, first visit an
 
 `BNGE_CACHE_LOG_S`, `BNGE_MAP_STATS`, `BNGE_KEY_WHY`, `BNGE_NAV_STATS`, `BNGE_BLOCK_VERIFY`, `BNGE_JOB_CPU`, `BNGE_JOB_CAPTURE` (with
 `tools/jobbench.py`: real worker jobs and single functions recorded once, run again alone, output compared).
+
+## Tests that fail with a switch on, as expected
+
+- `BNGE_FAST_PNG`: `test_surface` compares file bytes; the pixels are the same.
+- `BNGE_VEG_ONCE`: three tests of `test_vegetation` start a second reader within 60 s of a failed download; it now takes the first one's
+  unfinished tree cell for the rest of those 60 s, as one process always did for itself.
+- `BNGE_LANE_JOINTS` (`test_map_release`) and `BNGE_SEA_ONCE` (`test_seacarve`): the test's stand-in lacks a field, or counts map reads.
 
 ## Not covered by any test yet
 
