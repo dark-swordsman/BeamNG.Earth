@@ -205,7 +205,8 @@ class ShortPlansTest(unittest.TestCase):
             g._stage_read(k)
             return made["plans"]
         g._cell_road_plans = road_plans
-        with mock.patch.object(grading, "merge_plan_set", lambda plans: tuple(plans)):
+        with mock.patch.object(grading, "LEAN_SETS", False), \
+                mock.patch.object(grading, "merge_plan_set", lambda plans: tuple(plans)):
             with revisit.scope() as b:
                 short = g._plan_set([key], True)[0]
             self.assertFalse(b.complete)
@@ -236,7 +237,7 @@ class ShortPlansTest(unittest.TestCase):
         def merge(plans):
             g._road_stages[key] = "made by another thread"  # (after this read's look, before the set is put in)
             return tuple(plans)
-        with mock.patch.object(grading, "merge_plan_set", merge):
+        with mock.patch.object(grading, "LEAN_SETS", False), mock.patch.object(grading, "merge_plan_set", merge):
             self.assertEqual(g._plan_set([key], True)[0], [])
         self.assertFalse(g.__dict__.get("_plan_sets"), "a set made over a cell read as nothing was kept")
 

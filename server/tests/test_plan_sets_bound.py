@@ -40,6 +40,9 @@ class PlanSetsBoundTest(unittest.TestCase):
         p = mock.patch.object(grading, "_SETS", grading._PlanSets())
         self.sets = p.start()
         self.addCleanup(p.stop)
+        p = mock.patch.object(grading, "LEAN_SETS", False)      # (the sets' plans and arrays read here; test_lean_sets)
+        p.start()
+        self.addCleanup(p.stop)
 
     def _cap(self, mb):
         return mock.patch.object(memcaps, "cap", lambda name: None if mb is None else int(mb * 2 ** 20))

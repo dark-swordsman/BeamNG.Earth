@@ -66,6 +66,8 @@ pub struct Segs<'a> {
     pub abut: ArrayView1<'a, u8>, pub cut: ArrayView2<'a, f64>, pub ba: ArrayView1<'a, f64>,
     pub bb: ArrayView1<'a, f64>, pub steep: ArrayView1<'a, u8>, pub link: ArrayView1<'a, u8>,
     pub abut_d: ArrayView2<'a, f64>,
+    /// is there a cutting among the plans these segments were chosen from (leanpack: some of them left out before)
+    pub sharp: bool,
 }
 
 /// One segment as the pairs read it (its arrays' values, and what the reference derived from them per pair: the
@@ -597,7 +599,7 @@ pub fn bucketed(px: ArrayView1<f64>, py: ArrayView1<f64>, base: ArrayView1<f64>,
     }
     // the segments taking part, in their order
     let segs: Vec<Seg> = (0..s.h.len()).filter(|&i| keep.map_or(true, |k| k[i])).map(|i| prep(s, i, p)).collect();
-    let sharp = segs.iter().any(|g| g.has_cut);
+    let sharp = s.sharp || segs.iter().any(|g| g.has_cut);
     let (x0, y0, x1, y1) = bounds(&px, &py);
     let bucket = p.bucket;
     let bxs: Vec<i64> = (0..n).map(|i| ((px[i] - x0) / bucket).floor() as i64).collect();
@@ -731,11 +733,11 @@ fn binned_impl(px: ArrayView1<f64>, py: ArrayView1<f64>, base: ArrayView1<f64>, 
         };
         let part = |i: usize| keep.map_or(true, |k| k[i]);
         segs = (0..s.h.len()).filter(|&i| part(i) && near(i)).map(|i| prep(s, i, p)).collect();
-        sharp = segs.iter().any(|g| g.has_cut)
+        sharp = s.sharp || segs.iter().any(|g| g.has_cut)
             || (0..s.h.len()).any(|i| part(i) && (0..6).any(|c| s.cut[[i, c]].is_finite()));
     } else {
         segs = (0..s.h.len()).filter(|&i| keep.map_or(true, |k| k[i])).map(|i| prep(s, i, p)).collect();
-        sharp = segs.iter().any(|g| g.has_cut);
+        sharp = s.sharp || segs.iter().any(|g| g.has_cut);
     }
     let ns = segs.len();
     let bucket = p.bucket;

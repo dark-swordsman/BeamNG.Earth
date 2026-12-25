@@ -722,7 +722,7 @@ struct PackConsts {
 }
 
 /// PlanPack's arrays (None: no plan of 2+ vertices).
-type PackOut = Option<(usize, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<i64>,
+pub(crate) type PackOut = Option<(usize, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<i64>,
                        Vec<i64>, Vec<u8>, Vec<f64>, Vec<f64>, Vec<u8>, Vec<u8>, Vec<f64>, Vec<i64>, Vec<i64>,
                        Vec<i64>, Option<Vec<f64>>)>;
 
@@ -1114,42 +1114,28 @@ fn pack_core(p: &Plans, inp: &PackIn, k: &PackConsts) -> Result<PackOut, String>
     }
 }
 
-/// grading._Planner._plan_set's merge in one call (one reading of the plans): weld_continuations (when weld; its
-/// failure, as an error message, leaves the plans as they were), trim_side_mouths (when trim) and PlanPack of the plans
-/// that leaves, each as its own function above. The plans as plan_trim_mouths and plan_pack take them. Returns a dict:
-/// weld_err (None or the message), welded (plans,) and wz (the welded heights, as plan_weld's), trimmed / ends / txy /
-/// tz / toff (as plan_trim_mouths'), pack (plan_pack's dict).
-#[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn plan_merge<'py>(py: Python<'py>, xy: PyReadonlyArray2<'py, f64>, off: PyReadonlyArray1<'py, i64>,
-                       z: PyReadonlyArray1<'py, f64>, bank: PyReadonlyArray1<'py, f64>,
-                       bank_off: PyReadonlyArray1<'py, i64>, has_bank: PyReadonlyArray1<'py, bool>,
-                       widen: PyReadonlyArray1<'py, f64>, widen_off: PyReadonlyArray1<'py, i64>,
-                       has_widen: PyReadonlyArray1<'py, bool>, half: PyReadonlyArray1<'py, f64>,
-                       road_half: PyReadonlyArray1<'py, f64>, rid: PyReadonlyArray1<'py, i64>,
-                       rank: PyReadonlyArray1<'py, i64>, abut: PyReadonlyArray2<'py, bool>,
-                       steep: PyReadonlyArray1<'py, u8>, bbox: PyReadonlyArray2<'py, f64>,
-                       cut: PyReadonlyArray2<'py, f64>, cut_off: PyReadonlyArray1<'py, i64>,
-                       has_cut: PyReadonlyArray1<'py, bool>, wmax: PyReadonlyArray1<'py, f64>, weld: bool, trim: bool,
-                       join_m: f64, max_step: f64, taper: f64, reach: f64, ramp_m: f64, dupe_m: f64,
-                       cont_cos_min: f64, cont_join: f64, link_cos_min: f64, abut_near: f64, t_max: f64,
-                       leg_shift: u32, span_m: f64, turn_deg: f64) -> PyResult<Bound<'py, PyDict>> {
-    let p = Plans::read(&xy, &off, &z, "plan_merge")?;
+/// plan_merge's constants beside plan_pack's.
+struct MergeConsts {
+    weld: bool,
+    trim: bool,
+    join_m: f64,
+    max_step: f64,
+    taper: f64,
+    reach: f64,
+    ramp_m: f64,
+}
+
+/// plan_merge's result: (weld_err, welded, wz, trimmed, ends, txy, tz, toff, tbank, twiden, pack).
+type Merged = (Option<String>, Vec<bool>, Vec<f64>, Vec<usize>, Vec<usize>, Vec<f64>, Vec<f64>, Vec<i64>,
+               Vec<Option<Vec<f64>>>, Vec<Option<Vec<f64>>>, PackOut);
+
+/// plan_merge's work.
+fn merge_run(mut p: Plans, mut inp: PackIn, wmax: &[Option<f64>], k: &PackConsts, w: &MergeConsts)
+             -> Result<Merged, String> {
     let n = p.n();
-    let mut inp = read_pack_in(n, &bank, &bank_off, &has_bank, &widen, &widen_off, &has_widen, &half, &road_half, &rid,
-                               &rank, &abut, &steep, &bbox, &cut, &cut_off, &has_cut)?;
-    let wm = wmax.as_array();
-    if wm.len() != n {
-        return Err(PyValueError::new_err("plan_merge: mismatched plan arrays"));
-    }
-    // (the most each plan widens, None: no widen: grading.set_widen's box)
-    let wmax: Vec<Option<f64>> = (0..n).map(|j| match &inp.widens[j] {
-        Some(w) if !w.is_empty() => Some(wm[j]),
-        _ => None,
-    }).collect();
-    let k = PackConsts { dupe_m, cont_cos_min, cont_join, link_cos_min, abut_near, t_max, leg_shift, span_m, turn_deg };
-    let res = py.detach(|| -> Result<_, String> {
-        let mut p = p;
+    let MergeConsts { weld, trim, join_m, max_step, taper, reach, ramp_m } = *w;
+    let t_max = k.t_max;
+    {
         let mut weld_err = None;
         let mut welded = vec![false; n];
         if weld {
@@ -1222,7 +1208,54 @@ pub fn plan_merge<'py>(py: Python<'py>, xy: PyReadonlyArray2<'py, f64>, off: PyR
             }
         }
         Ok((weld_err, welded, wz, out_i, out_e, txy, tz, toff, tbank, twiden, packed))
-    }).map_err(PyValueError::new_err)?;
+    }
+}
+
+/// grading._Planner._plan_set's merge in one call (one reading of the plans): weld_continuations (when weld; its
+/// failure, as an error message, leaves the plans as they were), trim_side_mouths (when trim) and PlanPack of the plans
+/// that leaves, each as its own function above. The plans as plan_trim_mouths and plan_pack take them. Returns a dict:
+/// weld_err (None or the message), welded (plans,) and wz (the welded heights, as plan_weld's), trimmed / ends / txy /
+/// tz / toff (as plan_trim_mouths'), pack (plan_pack's dict). lean (BNGE_LEAN_SETS): weld_err and pack alone, pack a
+/// leanpack::BngeLeanPack or None.
+#[pyfunction(signature = (xy, off, z, bank, bank_off, has_bank, widen, widen_off, has_widen, half, road_half, rid, rank, abut, steep, bbox, cut, cut_off, has_cut, wmax, weld, trim, join_m, max_step, taper, reach, ramp_m, dupe_m, cont_cos_min, cont_join, link_cos_min, abut_near, t_max, leg_shift, span_m, turn_deg, lean=false))]
+#[allow(clippy::too_many_arguments)]
+pub fn plan_merge<'py>(py: Python<'py>, xy: PyReadonlyArray2<'py, f64>, off: PyReadonlyArray1<'py, i64>,
+                       z: PyReadonlyArray1<'py, f64>, bank: PyReadonlyArray1<'py, f64>,
+                       bank_off: PyReadonlyArray1<'py, i64>, has_bank: PyReadonlyArray1<'py, bool>,
+                       widen: PyReadonlyArray1<'py, f64>, widen_off: PyReadonlyArray1<'py, i64>,
+                       has_widen: PyReadonlyArray1<'py, bool>, half: PyReadonlyArray1<'py, f64>,
+                       road_half: PyReadonlyArray1<'py, f64>, rid: PyReadonlyArray1<'py, i64>,
+                       rank: PyReadonlyArray1<'py, i64>, abut: PyReadonlyArray2<'py, bool>,
+                       steep: PyReadonlyArray1<'py, u8>, bbox: PyReadonlyArray2<'py, f64>,
+                       cut: PyReadonlyArray2<'py, f64>, cut_off: PyReadonlyArray1<'py, i64>,
+                       has_cut: PyReadonlyArray1<'py, bool>, wmax: PyReadonlyArray1<'py, f64>, weld: bool, trim: bool,
+                       join_m: f64, max_step: f64, taper: f64, reach: f64, ramp_m: f64, dupe_m: f64,
+                       cont_cos_min: f64, cont_join: f64, link_cos_min: f64, abut_near: f64, t_max: f64,
+                       leg_shift: u32, span_m: f64, turn_deg: f64, lean: bool) -> PyResult<Bound<'py, PyDict>> {
+    let p = Plans::read(&xy, &off, &z, "plan_merge")?;
+    let n = p.n();
+    let inp = read_pack_in(n, &bank, &bank_off, &has_bank, &widen, &widen_off, &has_widen, &half, &road_half, &rid,
+                               &rank, &abut, &steep, &bbox, &cut, &cut_off, &has_cut)?;
+    let wm = wmax.as_array();
+    if wm.len() != n {
+        return Err(PyValueError::new_err("plan_merge: mismatched plan arrays"));
+    }
+    // (the most each plan widens, None: no widen: grading.set_widen's box)
+    let wmax: Vec<Option<f64>> = (0..n).map(|j| match &inp.widens[j] {
+        Some(w) if !w.is_empty() => Some(wm[j]),
+        _ => None,
+    }).collect();
+    let k = PackConsts { dupe_m, cont_cos_min, cont_join, link_cos_min, abut_near, t_max, leg_shift, span_m, turn_deg };
+    let w = MergeConsts { weld, trim, join_m, max_step, taper, reach, ramp_m };
+    if lean {
+        let (err, got) = py.detach(|| merge_run(p, inp, &wmax, &k, &w)
+            .map(|r| (r.0, crate::leanpack::BngeLeanPack::new(r.10)))).map_err(PyValueError::new_err)?;
+        let d = PyDict::new(py);
+        d.set_item("weld_err", err)?;
+        d.set_item("pack", got)?;
+        return Ok(d);
+    }
+    let res = py.detach(|| merge_run(p, inp, &wmax, &k, &w)).map_err(PyValueError::new_err)?;
     let (weld_err, welded, wz, out_i, out_e, txy, tz, toff, tbank, twiden, packed) = res;
     let d = PyDict::new(py);
     d.set_item("weld_err", weld_err)?;

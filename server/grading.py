@@ -7775,7 +7775,7 @@ class _Planner:
 
     def plans(self, lat, lon, roads_only=False):
         """The Plans touching the points' area (each road once); roads_only: not the tunnels' (TUNNEL_TAG)."""
-        return self._plan_set(self._keys(lat, lon), roads_only)[0]
+        return self._plan_set(self._keys(lat, lon), roads_only, full=True)[0]
 
     @staticmethod
     def _keys(lat, lon, reach_m=None):
@@ -7802,16 +7802,19 @@ class _Planner:
                         have.add(k)
         return [k for k in keys if k in have]
 
-    def _plan_set(self, keys, roads_only):
+    def _plan_set(self, keys, roads_only, full=False):
         """(plans, PlanPack of them) of the cells keys: each road once, in the order of their keys. Remembered once all
         the cells are planned (a road tile asks for the same few cells' plans dozens of times: merging them cost a
-        Canton tile set ~1.6 s, 2026-10-25)."""
+        Canton tile set ~1.6 s, 2026-10-25). BNGE_LEAN_SETS: (the plans' count as a range, LeanPack), the welded plans
+        themselves not kept (full: they are wanted; made for this call, as with the switch off)."""
+        lean = lean_sets()
+        full = full and lean
         if not roads_only:
             self._plan_missing(keys)
         mk = (tuple(sorted(str(k) for k in keys)), bool(roads_only))
         memo = self.__dict__.setdefault("_plan_sets", {})
         with self.lock:
-            hit = memo.get(mk)
+            hit = None if full else memo.get(mk)
         if hit is not None:
             _SETS.used(self, mk)
             self._short_read(keys)
@@ -7835,11 +7838,13 @@ class _Planner:
         # in the order of their keys: grade_points' sums run in plan order, so every caller (the block, a road
         # tile, a far tile) gets the same heights at a point whatever other cells its points reached
         plans = [got[k] for k in sorted(got)]
+        if full:
+            return plans, merge_plan_set(plans)
         cap = _SETS.cap()
         cells_own = None if cap is None else list(plans)        # (before merge_plan_set replaces some, for its size)
         # (the pieces of one road a cell edge cut apart meet at one height too, WELD_ON; a side road starts at the
         # main's painted edge, not in its middle, TRIM_SIDE_MOUTHS_ON)
-        out = (plans, merge_plan_set(plans))
+        out = (range(len(plans)), merge_plan_set(plans, lean=True)) if lean else (plans, merge_plan_set(plans))
         with self.lock:
             stages = self.__dict__.get("_road_stages", {})
             # (not while a cell's fetch failed: it is asked again; the roads' plans alone: a cell's road stage is its
@@ -8161,7 +8166,7 @@ class _Planner:
             return out
         e, n, _ = self.frame.geodetic_to_enu(lat, lon, 0.0)
         e, n = np.asarray(e, np.float64), np.asarray(n, np.float64)
-        pad = reach + float(np.max(pack.h, initial=0.0)) + 1.0
+        pad = reach + (pack.max_h if isinstance(pack, LeanPack) else float(np.max(pack.h, initial=0.0))) + 1.0
         got = pack.near(e.min() - pad, n.min() - pad, e.max() + pad, n.max() + pad)
         if got is None:
             return out
@@ -8461,13 +8466,17 @@ def mapped_plan(p, fn):
 
 
 def _pack_bytes(pack):
-    """The bytes of a PlanPack's arrays, its last slope window's (_batter_window) with them."""
+    """The bytes of a PlanPack's arrays, its last slope window's (_batter_window) with them (a LeanPack: its own)."""
+    if isinstance(pack, LeanPack):
+        return pack.nbytes
     return memcaps.held_bytes(pack)
 
 
 def _new_plan_bytes(plans, cells_own):
     """The bytes a merged set's plans hold that the cells' own plans do not: those welded or trimmed (merge_plan_set
     puts a new Plan in their place), each array not the cell plan's own, and ~300 for the object."""
+    if isinstance(plans, range):        # (BNGE_LEAN_SETS: no plan is held)
+        return 0
     n = 8 * len(plans)
     for p, q in zip(plans, cells_own):
         if p is q:
@@ -9049,10 +9058,53 @@ def rail_yield_pieces(xy, z, roads_, half):
     return out
 
 
-def merge_plan_set(plans):
+LEAN_SETS = os.environ.get("BNGE_LEAN_SETS", "").strip().lower() in ("1", "on", "true", "yes")
+
+
+def lean_sets():
+    """BNGE_LEAN_SETS (fork experiment, off): the merged plan sets held small, in Rust (native/earthfast leanpack.rs):
+    ~32 bytes a segment where PlanPack's arrays take ~190, so several times as many sets fit the same cache (nine in ten
+    merges of a road tile process were of a set it had merged before and let go), and a call reads the segments near
+    its points instead of a flag of each of the set's. The same heights, bit for bit. Not with the vanilla slopes (BATTER_ON: they read
+    PlanPack's arrays) or the reference traversal, nor with a module without the kernel."""
+    if not LEAN_SETS or BATTER_ON or not GRADE_BINNED_ON:
+        return False
+    import fast
+    return hasattr(fast._ef, "BngeLeanPack") and not isinstance(fast._ef, getattr(fast, "_Missing", ()))
+
+
+class LeanPack:
+    """A merged plan set as grade_points and road_band read it (BNGE_LEAN_SETS): earthfast's BngeLeanPack, or None where
+    no plan has two vertices."""
+    __slots__ = ("held", "n", "nbytes", "max_h")
+
+    def __init__(self, held):
+        self.held = held
+        self.n, self.nbytes, self.max_h = (held.n, held.nbytes, held.max_h) if held is not None else (0, 0, 0.0)
+
+    def near(self, x0, y0, x1, y1):
+        """PlanPack.near."""
+        got = self.held.near(float(x0), float(y0), float(x1), float(y1)) if self.held is not None else None
+        return None if got is None else tuple(got[:15])
+
+    def grade(self, px, py, base, lift):
+        """_grade_points_today over the points (float64)."""
+        if self.held is None:
+            return base.copy()
+        f64 = np.float64
+        return self.held.grade(
+            np.ascontiguousarray(px, f64), np.ascontiguousarray(py, f64), np.ascontiguousarray(base, f64),
+            [float(v) for v in (EXTRAP_M, lift, SLOPE_RUN, T_MIN, T_MAX, STEEP_RUN, STEEP_T_MIN, BLEND_R, BUCKET, WALL_CUT_M,
+                                WALL_T_M, WALL_FLAT_M, WALL_AHEAD_M, SEP_ON, SEP_FROM_M, SEP_FULL_M, CORE_FADE_M,
+                                SIDE_FADE_M, SHARP_STEP_M, YIELD_RAMP_M, RANK_SIDE_FADE_M, RANK_HEIGHT_FADE_M,
+                                ABUT_UNDER_GRADE)], float(GRADE_BIN_M))
+
+
+def merge_plan_set(plans, lean=False):
     """A plan set's merge as _Planner._plan_set makes it, in one Rust call (planset::plan_merge, one reading of the
     plans): weld_continuations (WELD_ON; a failure logged, the plans left as they were), trim_side_mouths
-    (TRIM_SIDE_MOUTHS_ON), each with the plans' own ranks, on plans (a plain [Plan], in place); returns PlanPack(plans)."""
+    (TRIM_SIDE_MOUTHS_ON), each with the plans' own ranks, on plans (a plain [Plan], in place); returns PlanPack(plans).
+    lean: the plans left as they are, a LeanPack of the welded and trimmed ones (BNGE_LEAN_SETS)."""
     import fast
     fast.require(560, "plan_merge")     # (217: the trimmed plans' banks / widens; 283: the plans' flags, _plan_flags)
     f64 = np.float64
@@ -9070,9 +9122,12 @@ def merge_plan_set(plans):
         bool(TRIM_SIDE_MOUTHS_ON), float(CHAIN_JOIN_M), float(WELD_MAX_STEP_M), float(WELD_TAPER_M),
         float(JUNCTION_REACH_M), float(TRIM_RAMP_M), float(DUPE_XY_M), -dmath.cos(math.radians(CONT_TURN_DEG)),
         float(CONT_JOIN_M), -dmath.cos(math.radians(LINK_TURN_DEG)), float(ABUT_NEAR_M), float(T_MAX),
-        int(LEG_RID_SHIFT), float(roadsmod.MOUNTAIN_SPAN_M), float(roadsmod.MOUNTAIN_TURN_DEG))
+        int(LEG_RID_SHIFT), float(roadsmod.MOUNTAIN_SPAN_M), float(roadsmod.MOUNTAIN_TURN_DEG),
+        **({"lean": True} if lean else {}))
     if got["weld_err"] is not None:
         log.debug("grading: welded plan set: %s", got["weld_err"])
+    if lean:
+        return LeanPack(got["pack"])
     wz = got["wz"]
     for i in np.flatnonzero(got["welded"]).tolist():
         plans[i] = _replan(plans[i], plans[i].xy, wz[off[i]:off[i + 1]].copy(), cut=True)
@@ -9200,6 +9255,8 @@ def grade_points(px, py, base, plans, lift=0.0, batter=None):
     out = base.copy()
     if not len(px):
         return out
+    if isinstance(plans, LeanPack):
+        return plans.grade(px, py, base, lift)
     pack = plans if isinstance(plans, PlanPack) else PlanPack(plans)
     slopes = pack if batter is None else batter
     bt = getattr(slopes, "bt", None) if BATTER_ON else None
