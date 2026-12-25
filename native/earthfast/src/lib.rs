@@ -3154,8 +3154,11 @@ fn rock_core(img: numpy::ndarray::ArrayView3<u8>, u: numpy::ndarray::ArrayView2<
     // (quick: the texels where the height grid may be steep, a span a row; elsewhere k is 0 and the photo stays)
     let spans = fastk::on(fastk::PHOTO).then(|| rock_spans(u, usp, steep_a, px, &fi, &fj));
     let span = |j: usize| spans.as_ref().map_or((0, px), |s: &Vec<(usize, usize)>| s[j]);
-    let mut h = vec![0.0f64; px * px];
-    for j in 0..px {
+    // (fork experiment BNGE_COVER_LEAN: three rows of heights at a time, the slope as it is needed, not three grids of
+    // the photo's size, 32 MB each at 2048²: the same values)
+    let lean = fastk::on(fastk::COVER);
+    let mut h = vec![0.0f64; if lean { 0 } else { px * px }];
+    for j in 0..if lean { 0 } else { px } {
         let (j0, wj) = fj[j];
         let (mut a, mut b) = (px, 0);
         for q in j.saturating_sub(1)..=(j + 1).min(px - 1) {
@@ -3183,10 +3186,10 @@ fn rock_core(img: numpy::ndarray::ArrayView3<u8>, u: numpy::ndarray::ArrayView2<
             (f(a + 1) - f(a - 1)) / (2.0 * t)
         }
     };
-    let mut slope = vec![0.0f64; px * px];
-    let mut kk = vec![0.0f64; px * px];
+    let mut slope = vec![0.0f64; if lean { 0 } else { px * px }];
+    let mut kk = vec![0.0f64; if lean { 0 } else { px * px }];
     let mut any = false;
-    for j in 0..px {
+    for j in 0..if lean { 0 } else { px } {
         for i in span(j).0..span(j).1 {
             let gx = grad(i, 0, px, &|q| h[j * px + q]);
             let gy = grad(j, 0, px, &|q| h[q * px + i]);
@@ -3200,21 +3203,51 @@ fn rock_core(img: numpy::ndarray::ArrayView3<u8>, u: numpy::ndarray::ArrayView2<
             }
         }
     }
-    if !any {
+    if !any && !lean {
         return None;
     }
     let wsum: f64 = oct.iter().map(|o| o.1).sum();
-    let mut out = img.to_owned();
+    let mut out = if lean { None } else { Some(img.to_owned()) };
     let (one_m_desat, desat32, darken32) = ((1.0 - desat) as f32, desat as f32, darken as f32);
     let lw = (0.299f32, 0.587f32, 0.114f32);
+    let height = |j: usize, i: usize| {
+        let ((j0, wj), (i0, wi)) = (fj[j], fi[i]);
+        (u[[j0, i0]] * (1.0 - wi) + u[[j0, i0 + 1]] * wi) * (1.0 - wj)
+            + (u[[j0 + 1, i0]] * (1.0 - wi) + u[[j0 + 1, i0 + 1]] * wi) * wj
+    };
+    // (lean: rows j - 1, j and j + 1 of the heights in ring[row % 3], each over the columns row j reads)
+    let mut ring = if lean { vec![0.0f64; 3 * px] } else { Vec::new() };
+    let mut held = [(usize::MAX, 0, 0); 3];
     for j in 0..px {
-        for i in span(j).0..span(j).1 {
-            let q = j * px + i;
-            let k = kk[q];
+        let (ia, ib) = span(j);
+        if lean && ia < ib {
+            let (a, b) = (ia.saturating_sub(1), (ib + 1).min(px));
+            for r in j.saturating_sub(1)..=(j + 1).min(px - 1) {
+                let had = held[r % 3];
+                if had.0 != r || had.1 > a || had.2 < b {
+                    for i in a..b {
+                        ring[(r % 3) * px + i] = height(r, i);
+                    }
+                    held[r % 3] = (r, a, b);
+                }
+            }
+        }
+        for i in ia..ib {
+            let (k, hs, sl) = if lean {
+                let at = |r: usize, c: usize| ring[(r % 3) * px + c];
+                let gx = grad(i, 0, px, &|q| at(j, q));
+                let gy = grad(j, 0, px, &|q| at(q, i));
+                let sl = gx.dhypot(gy);
+                let tt = ((sl - steep_a) / (steep_b - steep_a)).clamp(0.0, 1.0);
+                (tt * tt * (3.0 - 2.0 * tt), at(j, i), sl)
+            } else {
+                let q = j * px + i;
+                (kk[q], h[q], slope[q])
+            };
             if !(k > 0.01) {
                 continue;
             }
-            let (hs, sl) = (h[q], slope[q]);
+            let out = out.get_or_insert_with(|| img.to_owned());
             let ex = lon * m_lon + xs[i];
             let nyv = lat * m_lat + ys[j];
             let foot = t * sl.max(1.0);
@@ -3240,7 +3273,7 @@ fn rock_core(img: numpy::ndarray::ArrayView3<u8>, u: numpy::ndarray::ArrayView2<
             }
         }
     }
-    Some(out)
+    out
 }
 
 #[pyfunction]

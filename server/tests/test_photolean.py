@@ -81,6 +81,67 @@ class CanopyTest(unittest.TestCase):
                     np.testing.assert_array_equal(u, v)
 
 
+class CanopyHeldTest(unittest.TestCase):
+    def test_the_same_canopy_copy(self):
+        """BNGE_COVER_LEAN (fastk COVER, 512): block_base_photo's canopy copy follows the paint as with whole copies."""
+        rng = np.random.default_rng(5)
+        for n, px in ((64, 64), (61, 122), (64, 40)):
+            rgb = rng.integers(0, 256, (n, n, 3), np.uint8)
+            for share in (0.0, 0.3, 1.0):
+                can = np.where(rng.random((n, n, 1)) < share, 255 - rgb, rgb)
+                got = []
+                for bits in (0, 512):
+                    r = np.random.default_rng(6)
+
+                    def painter(in_place):
+                        def f(a):
+                            if not in_place:
+                                a = a.copy()
+                            m = r.random(a.shape[:2]) < 0.2
+                            a[m] = r.integers(0, 256, 3)
+                            return a
+                        return f
+                    was = EF.set_fast_kernels(bits)
+                    try:
+                        got.append([EF.block_base_photo(rgb.copy(), c, px, painter(False), painter(True))
+                                    for c in (can.copy(), None)])
+                    finally:
+                        EF.set_fast_kernels(was)
+                for (a, ac), (b, bc) in zip(*got):
+                    np.testing.assert_array_equal(a, b)
+                    self.assertEqual(ac is None, bc is None)
+                    if ac is not None:
+                        np.testing.assert_array_equal(ac, bc)
+
+
+class RockRowsTest(unittest.TestCase):
+    def test_the_same_rock(self):
+        """BNGE_COVER_LEAN: the cliffs' heights three rows at a time, with and without the faster form's spans."""
+        rng = np.random.default_rng(8)
+        some = 0
+        for case in range(60):
+            px, n = int(rng.integers(2, 90)), int(rng.integers(2, 12))
+            rgb = rng.integers(0, 256, (px, px, 3), np.uint8)
+            u = rng.uniform(0, 1, (n, n)) * (0.0, 20.0, 60.0, 200.0)[case % 4] * (rng.random((n, n)) < (0.2, 1.0)[case % 2])
+            if case % 7 == 6:
+                u[rng.integers(0, n), rng.integers(0, n)] = np.nan
+            size = 256.0
+            area = (0.0, 0.0, size, 0.0, 0.0, size / (n - 1), 46.6, 7.9)
+            for quick in (0, 4):
+                got = []
+                for bits in (quick, quick | 512):
+                    was = EF.set_fast_kernels(bits)
+                    try:
+                        got.append(EF.rock(rgb, u, area))
+                    finally:
+                        EF.set_fast_kernels(was)
+                self.assertEqual(got[0] is None, got[1] is None)
+                if got[0] is not None:
+                    some += 1
+                    np.testing.assert_array_equal(got[0], got[1])
+        self.assertGreater(some, 30)
+
+
 @unittest.skipUnless(hasattr(EF, "RoadPush"), "an older kernel")
 class PushTilesTest(unittest.TestCase):
     def test_the_same_moves(self):

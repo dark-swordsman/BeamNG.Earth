@@ -4,6 +4,7 @@ on any number of threads, at a photo large enough for every step to split (test_
 import os
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -70,6 +71,30 @@ class PaintThreadsTest(unittest.TestCase):
                 fast._ef.set_native_threads(t)
                 got = sf.paint_square(rgb, FRAME, x0, y0, size, roads_only, None, simple=True)
                 np.testing.assert_array_equal(got, want, f"square {k} threads {t}")
+
+    def test_the_same_photo_with_the_coverage_held_small(self):
+        """BNGE_COVER_LEAN (fastk COVER, 512): roads, pads and pavement masks, with and without the faster forms, at a
+        width that is no multiple of a stretch."""
+        rng = np.random.default_rng(3)
+        for k, (x0, y0, size, px) in enumerate((BIG, OFF, (-140.0, -260.0, 420.0, 1203))):
+            rgb = photo(px, 50 + k)
+            mask = np.zeros((px, px), np.uint8)
+            mask[px // 3:px // 2, 100:px // 2 + 7] = rng.integers(0, 256, (px // 2 - px // 3, px // 2 - 93), np.uint8)
+            for quick in (0, 4):
+                got = []
+                for lean in (0, 512):
+                    was = fast._ef.set_fast_kernels(quick | lean)
+                    try:
+                        got.append(sf.paint_square(rgb, FRAME, x0, y0, size, self.surf, None))
+                        with mock.patch.object(sf, "_photo_pavement", return_value=np.stack([mask, mask[::-1]])):
+                            paintlist.clear()
+                            got.append(sf.paint_square(rgb, FRAME, x0, y0, size, self.surf, None))
+                        paintlist.clear()
+                    finally:
+                        fast._ef.set_fast_kernels(was)
+                np.testing.assert_array_equal(got[0], got[2])
+                np.testing.assert_array_equal(got[1], got[3])
+                self.assertTrue((got[0] != got[1]).any())       # (the masks painted something)
 
     def test_step_times_are_counted(self):
         fast._ef.paint_step_ms(True)

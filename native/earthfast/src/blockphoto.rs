@@ -1,10 +1,75 @@
 //! Composition of the terrain base photograph. The imagery and road providers run on
 //! the requesting thread; a canopy copy follows edits to the ground's RGB.
 use numpy::{
-    ndarray::{s, Array3},
+    ndarray::{s, Array3, ArrayView3},
     IntoPyArray, PyArray3, PyArrayMethods, PyReadonlyArray3, PyUntypedArrayMethods,
 };
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
+
+/// The canopy copy of a photo while its ground is painted (fork experiment BNGE_COVER_LEAN, fastk::COVER): the photo
+/// before, and the canopy's texels where the two differ, not two whole photos and a third for the result.
+struct Held {
+    before: Vec<u8>,
+    differs: Vec<u64>,
+    texels: Vec<u8>,
+}
+
+impl Held {
+    fn new(rgb: ArrayView3<u8>, canopy: ArrayView3<u8>) -> Self {
+        let before: Vec<u8> = rgb.iter().copied().collect();
+        let canopy = canopy.as_standard_layout();
+        let mut differs = vec![0u64; (before.len() / 3).div_ceil(64)];
+        let mut texels = Vec::new();
+        for (i, (a, c)) in before.chunks_exact(3).zip(canopy.as_slice().unwrap().chunks_exact(3)).enumerate() {
+            if a != c {
+                differs[i / 64] |= 1 << (i % 64);
+                texels.extend_from_slice(c);
+            }
+        }
+        texels.shrink_to_fit();
+        Held { before, differs, texels }
+    }
+
+    /// photo_keep_painted(before, after, canopy): the painted texels, the canopy's elsewhere.
+    fn painted(self, after: ArrayView3<u8>) -> Vec<u8> {
+        let after = after.as_standard_layout();
+        let mut out = self.before;
+        let mut texels = self.texels.chunks_exact(3);
+        for (i, (o, new)) in out.chunks_exact_mut(3).zip(after.as_slice().unwrap().chunks_exact(3)).enumerate() {
+            let crown = if self.differs[i / 64] >> (i % 64) & 1 != 0 { texels.next() } else { None };
+            match crown {
+                Some(c) if *o == *new => o.copy_from_slice(c),
+                _ => o.copy_from_slice(new),
+            }
+        }
+        out
+    }
+}
+
+fn paint_held<'py>(
+    py: Python<'py>,
+    rgb: Bound<'py, PyArray3<u8>>,
+    canopy: Bound<'py, PyArray3<u8>>,
+    painter: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyArray3<u8>>, Option<Bound<'py, PyArray3<u8>>>)> {
+    let held = {
+        let (a, c) = (rgb.readonly(), canopy.readonly());
+        let (a, c) = (a.as_array(), c.as_array());
+        py.detach(|| Held::new(a, c))
+    };
+    drop(canopy);
+    let shape = [rgb.shape()[0], rgb.shape()[1], 3];
+    let rgb = painter.call1((rgb,))?.cast_into::<PyArray3<u8>>()?;
+    if rgb.shape() != shape {
+        return Err(PyValueError::new_err("block_base_photo: expected a painted photo of the same shape"));
+    }
+    let out = {
+        let a = rgb.readonly();
+        let a = a.as_array();
+        py.detach(|| Array3::from_shape_vec(shape, held.painted(a)).expect("a whole photo"))
+    };
+    Ok((rgb, Some(out.into_pyarray(py))))
+}
 
 fn paint<'py>(
     py: Python<'py>,
@@ -12,6 +77,12 @@ fn paint<'py>(
     canopy: Option<Bound<'py, PyArray3<u8>>>,
     painter: &Bound<'py, PyAny>,
 ) -> PyResult<(Bound<'py, PyArray3<u8>>, Option<Bound<'py, PyArray3<u8>>>)> {
+    let canopy = match canopy {
+        Some(c) if crate::fastk::on(crate::fastk::COVER) && c.shape() == rgb.shape() && c.shape()[2] == 3 => {
+            return paint_held(py, rgb, c, painter);
+        }
+        c => c,
+    };
     let before = canopy.as_ref().map(|_| {
         let rgb = rgb.readonly();
         let view = rgb.as_array();

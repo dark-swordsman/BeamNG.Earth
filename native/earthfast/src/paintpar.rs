@@ -60,10 +60,72 @@ pub struct Tone<'a> {
     pub green: f32,
 }
 
+/// One kind's coverage of an h x w photo. Rows (fork experiment BNGE_COVER_LEAN, fastk::COVER): only the stretches of SKIP
+/// pixels something covers, row by row; as a whole plane it is 16.8 MB at 2048², of which roads cover a part.
+pub enum Plane {
+    Whole(Vec<f32>),
+    Rows(Vec<CoverRow>),
+}
+
+/// A row of coverage: per stretch of SKIP pixels 0 (none covered) or one more than its place in `data`.
+#[derive(Default)]
+pub struct CoverRow {
+    at: Vec<u16>,
+    data: Vec<f32>,
+}
+
+impl CoverRow {
+    fn pack(row: &[f32]) -> Self {
+        let mut at = Vec::with_capacity(row.len().div_ceil(SKIP));
+        let mut n = 0usize;
+        for s in row.chunks(SKIP) {
+            let some = !none(s);
+            n += some as usize;
+            at.push(if some { n as u16 } else { 0 });
+        }
+        let mut data = Vec::with_capacity(n * SKIP);
+        for (s, _) in row.chunks(SKIP).zip(&at).filter(|(_, &k)| k > 0) {
+            data.extend_from_slice(s);
+        }
+        CoverRow { at, data }
+    }
+}
+
+impl From<Vec<f32>> for Plane {
+    fn from(v: Vec<f32>) -> Self {
+        Plane::Whole(v)
+    }
+}
+
+impl Plane {
+    /// The coverage of pixel i of row j, w pixels a row.
+    #[inline(always)]
+    fn at(&self, w: usize, j: usize, i: usize) -> f32 {
+        match self {
+            Plane::Whole(v) => v[j * w + i],
+            Plane::Rows(r) => {
+                let r = &r[j];
+                match r.at[i / SKIP] {
+                    0 => 0.0,
+                    k => r.data[(k as usize - 1) * SKIP + i % SKIP],
+                }
+            }
+        }
+    }
+    /// Whether nothing covers pixels i0..i1 of row j: one stretch (i0 a multiple of SKIP, at most SKIP pixels).
+    #[inline(always)]
+    fn clear(&self, w: usize, j: usize, i0: usize, i1: usize) -> bool {
+        match self {
+            Plane::Whole(v) => none(&v[j * w + i0..j * w + i1]),
+            Plane::Rows(r) => r[j].at[i0 / SKIP] == 0,
+        }
+    }
+}
+
 /// Coverage planes per kind (None: all zero) of an h x w photo, and the rows [r0, r1) outside which every plane is
 /// zero.
 pub struct Cover {
-    pub planes: Vec<Option<Vec<f32>>>,
+    pub planes: Vec<Option<Plane>>,
     pub rows: (usize, usize),
 }
 
@@ -120,7 +182,7 @@ const BAND: usize = 32;     // rows per bucket of segments (line_cover_sparse)
 pub fn line_cover_sparse(h: usize, w: usize, k: usize, segs: &[[f64; 4]], hw: &[f64], kind: &[u8],
                          pavement: &[(usize, ArrayView2<'_, u8>)]) -> Cover {
     let segs = live_segs(h, w, segs, hw, kind);
-    let mut planes: Vec<Option<Vec<f32>>> = (0..k).map(|_| None).collect();
+    let mut planes: Vec<Option<Plane>> = (0..k).map(|_| None).collect();
     let mut buckets: Vec<Vec<Vec<u32>>> = (0..k).map(|_| Vec::new()).collect();
     let (mut r0, mut r1) = (h, 0usize);
     for (i, s) in segs.iter().enumerate() {
@@ -141,23 +203,44 @@ pub fn line_cover_sparse(h: usize, w: usize, k: usize, segs: &[[f64; 4]], hw: &[
         if buckets[q].is_empty() && mask.is_empty() {
             continue;
         }
-        let mut plane = vec![0f32; h * w];
-        if !buckets[q].is_empty() {
-            let bk = &buckets[q];
-            let threads = crate::par::threads_for(h * w, 1 << 18);
-            crate::par::rows(&mut plane, w, threads, |j, row| {
-                let py = j as f64 + 0.5;
-                for &i in &bk[j / BAND] {
-                    let s = &segs[i as usize];
-                    if j < s.r0 || j >= s.r1 {
-                        continue;
-                    }
-                    for (x, v) in row[s.c0..s.c1].iter_mut().enumerate() {
-                        let c = seg_cover(s, (s.c0 + x) as f64 + 0.5, py);
-                        if c > *v { *v = c; }
+        let bk = &buckets[q];
+        let threads = crate::par::threads_for(h * w, 1 << 18);
+        let lines = |j: usize, row: &mut [f32]| {
+            let py = j as f64 + 0.5;
+            for &i in &bk[j / BAND] {
+                let s = &segs[i as usize];
+                if j < s.r0 || j >= s.r1 {
+                    continue;
+                }
+                for (x, v) in row[s.c0..s.c1].iter_mut().enumerate() {
+                    let c = seg_cover(s, (s.c0 + x) as f64 + 0.5, py);
+                    if c > *v { *v = c; }
+                }
+            }
+        };
+        if crate::fastk::on(crate::fastk::COVER) && w.div_ceil(SKIP) < u16::MAX as usize {
+            let mut packed: Vec<CoverRow> = (0..h).map(|_| CoverRow::default()).collect();
+            crate::par::rows(&mut packed, 1, threads, |j, out| {
+                let mut row = vec![0f32; w];
+                if !bk.is_empty() {
+                    lines(j, &mut row);
+                }
+                for (_, m) in &mask {
+                    for (p, &value) in row.iter_mut().zip(m.row(j)) {
+                        *p = p.max(value as f32 / 255.0);
                     }
                 }
+                out[0] = CoverRow::pack(&row);
             });
+            if !mask.is_empty() {
+                (r0, r1) = (0, h);
+            }
+            planes[q] = Some(Plane::Rows(packed));
+            continue;
+        }
+        let mut plane = vec![0f32; h * w];
+        if !bk.is_empty() {
+            crate::par::rows(&mut plane, w, threads, lines);
         }
         for (_, m) in mask {
             for (p, &value) in plane.iter_mut().zip(m.iter()) {
@@ -165,7 +248,7 @@ pub fn line_cover_sparse(h: usize, w: usize, k: usize, segs: &[[f64; 4]], hw: &[
             }
             (r0, r1) = (0, h);
         }
-        planes[q] = Some(plane);
+        planes[q] = Some(Plane::Whole(plane));
     }
     Cover { planes, rows: (r0.min(r1), r1) }
 }
@@ -177,6 +260,29 @@ const SKIP: usize = 16;
 #[inline]
 fn none(v: &[f32]) -> bool {
     !v.iter().fold(false, |a, &c| a | (c != 0.0))
+}
+
+/// The samples a row of tone cells took (pixel, kind). Thin (fastk::COVER): both in one u32, the pixel counted from the
+/// row's first.
+#[derive(Default)]
+struct Samples {
+    wide: Vec<(u32, u32)>,
+    thin: Vec<u32>,
+}
+
+impl Samples {
+    #[inline]
+    fn push(&mut self, thin: bool, first: usize, p: usize, top: usize) {
+        if thin {
+            self.thin.push(((p - first) as u32) << 8 | top as u32);
+        } else {
+            self.wide.push((p as u32, top as u32));
+        }
+    }
+    fn each(self, first: usize) -> impl Iterator<Item = (usize, usize)> {
+        self.wide.into_iter().map(|(p, top)| (p as usize, top as usize))
+            .chain(self.thin.into_iter().map(move |v| (first + (v >> 8) as usize, (v & 255) as usize)))
+    }
 }
 
 // --- the tone paint ----------------------------------------------------------------------------------------------
@@ -214,8 +320,9 @@ pub fn tone_paint_sparse(img: &mut ArrayViewMut3<'_, u8>, cover: &Cover, st: &To
     let tones = {
         let src = img.as_slice().expect("a contiguous photo");
         // (quick: the samples the first pass takes are listed, the second pass goes over the list)
-        let listed: Vec<std::sync::Mutex<Vec<(u32, u32)>>> = if quick {
-            (g0..g1).map(|_| std::sync::Mutex::new(Vec::new())).collect()
+        let thin = crate::fastk::on(crate::fastk::COVER) && f * w < 1 << 24 && k <= 256;
+        let listed: Vec<std::sync::Mutex<Samples>> = if quick {
+            (g0..g1).map(|_| std::sync::Mutex::new(Samples::default())).collect()
         } else {
             Vec::new()
         };
@@ -227,8 +334,7 @@ pub fn tone_paint_sparse(img: &mut ArrayViewMut3<'_, u8>, cover: &Cover, st: &To
                 let gy = g0 + gi;
                 if let (true, Some(first)) = (quick, first) {
                     let list = std::mem::take(&mut *listed[gi].lock().unwrap_or_else(|e| e.into_inner()));
-                    for (p, top) in list {
-                        let (p, top) = (p as usize, top as usize);
+                    for (p, top) in list.each(gy * f * w) {
                         let (r, g, b) = (src[p * 3] as f32, src[p * 3 + 1] as f32, src[p * 3 + 2] as f32);
                         let cx = (p % w) / f;
                         if let Some(t) = &first[top] {
@@ -249,26 +355,26 @@ pub fn tone_paint_sparse(img: &mut ArrayViewMut3<'_, u8>, cover: &Cover, st: &To
                     }
                     return;
                 }
-                let mut list = Vec::new();
+                let mut list = Samples::default();
                 for j in (gy * f).max(row0)..((gy + 1) * f).min(row1) {
                     let mut i0 = 0;
                     while i0 < w {
                     let i1 = if quick { (i0 + SKIP).min(w) } else { w };
                     let here = i0..i1;
                     i0 = i1;
-                    if quick && used.iter().all(|&q| none(&planes[q].as_ref().unwrap()[j * w + here.start..j * w + here.end])) {
+                    if quick && used.iter().all(|&q| planes[q].as_ref().unwrap().clear(w, j, here.start, here.end)) {
                         continue;
                     }
                     for i in here {
                         let p = j * w + i;
                         let mut top = usize::MAX;
                         for &q in used.iter().rev() {
-                            if planes[q].as_ref().unwrap()[p] > 0.0 {
+                            if planes[q].as_ref().unwrap().at(w, j, i) > 0.0 {
                                 top = q;
                                 break;
                             }
                         }
-                        if top == usize::MAX || planes[top].as_ref().unwrap()[p] < 1.0 || !sampled[top] {
+                        if top == usize::MAX || planes[top].as_ref().unwrap().at(w, j, i) < 1.0 || !sampled[top] {
                             continue;
                         }
                         let (r, g, b) = (src[p * 3] as f32, src[p * 3 + 1] as f32, src[p * 3 + 2] as f32);
@@ -281,7 +387,7 @@ pub fn tone_paint_sparse(img: &mut ArrayViewMut3<'_, u8>, cover: &Cover, st: &To
                         }
                         let cx = i / f;
                         if quick {
-                            list.push((p as u32, top as u32));
+                            list.push(thin, gy * f * w, p, top);
                         }
                         if let Some(first) = first {
                             if let Some(t) = &first[top] {
@@ -303,6 +409,7 @@ pub fn tone_paint_sparse(img: &mut ArrayViewMut3<'_, u8>, cover: &Cover, st: &To
                     }
                 }
                 if quick {
+                    list.thin.shrink_to_fit();
                     *listed[gi].lock().unwrap_or_else(|e| e.into_inner()) = list;
                 }
             });
@@ -405,14 +512,14 @@ pub fn tone_paint_sparse(img: &mut ArrayViewMut3<'_, u8>, cover: &Cover, st: &To
             let (lmin, lmax, smax, share) = (tn[[q, 0]], tn[[q, 1]], tn[[q, 2]], tn[[q, 3]]);
             let mut i = 0;
             while i < w {
-                if quick && i % SKIP == 0 && none(&pl[j * w + i..j * w + (i + SKIP).min(w)]) {
+                if quick && i % SKIP == 0 && pl.clear(w, j, i, (i + SKIP).min(w)) {
                     i += SKIP;
                     continue;
                 }
                 let at = i;
                 i += 1;
                 let i = at;
-                let a = pl[j * w + i] * alpha;
+                let a = pl.at(w, j, i) * alpha;
                 if a <= 0.0 { continue; }
                 let mut c = flat;
                 if let Some(tq) = &tones[q] {

@@ -159,6 +159,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_RESULT_FREE",        # (revisit: a job's result let go after its last use; the same results (test_revisit))
     "BNGE_PHOTO_LEAN",         # (photolean: finished photos held small, the same pixels (test_photolean))
     "BNGE_VEG_LEAN",         # (vegetation: large grids let go after their last use, the same trees (test_photolean))
+    "BNGE_COVER_LEAN",         # (paintpar.rs: the ground photo painted with smaller working grids, the same photo (test_paintpar, test_photolean))
     "BNGE_SPEED_ROWS",         # (speedrows: a cell's speed sign rows held in a few arrays, the same rows (test_layerkept))
     "BNGE_SHARE_TEXTS",        # (sharetext: one string for equal texts, the same values (test_layerkept))
     "BNGE_RAIL_KEPT",          # (railprofile: how many railway heights stay in memory, made again the same)

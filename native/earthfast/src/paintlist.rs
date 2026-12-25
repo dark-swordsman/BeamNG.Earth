@@ -742,7 +742,7 @@ fn step_pads(img: &mut ArrayViewMut3<'_, u8>, sq: &Sq, polys: &PaintPolys, st: &
     let tn = st.tone.slice(numpy::ndarray::s![pk..pk + 1, ..]);
     let (luma, sat, green) = st.tone_args();
     // (652, paintpar.rs: roadtone::tone_paint's numbers on several threads, over the pads' rows alone)
-    let cover = crate::paintpar::Cover { planes: vec![Some(cov)], rows: (r0, r0 + nr) };
+    let cover = crate::paintpar::Cover { planes: vec![Some(cov.into())], rows: (r0, r0 + nr) };
     crate::paintpar::tone_paint_sparse(img, &cover, &crate::paintpar::Tone {
         colors: col, tone: tn, radius: st.radius(w, sq.size), luma, sat, green });
 }

@@ -411,7 +411,7 @@ mod tests {
         let t = Array2::from_shape_vec((1, n), row).unwrap();
         let out = tone_paint(img.view(), &cov, 1, col.view(), t.view(), 6, (40.0, 185.0), 0.30, 10.0);
         let mut d = img.clone();
-        let cover = crate::paintpar::Cover { planes: vec![Some(cov.clone())], rows: (0, 24) };
+        let cover = crate::paintpar::Cover { planes: vec![Some(cov.clone().into())], rows: (0, 24) };
         crate::paintpar::tone_paint_sparse(&mut d.view_mut(), &cover, &crate::paintpar::Tone {
             colors: col.view(), tone: t.view(), radius: 6, luma: (40.0, 185.0), sat: 0.30, green: 10.0 });
         assert_eq!(out, d, "paintpar == roadtone: {px:?}");
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(a, c);
         // paintpar's threaded kernel: the same bytes
         let mut d = img.clone();
-        let cover = crate::paintpar::Cover { planes: vec![Some(cov.clone())], rows: (0, 24) };
+        let cover = crate::paintpar::Cover { planes: vec![Some(cov.clone().into())], rows: (0, 24) };
         crate::paintpar::tone_paint_sparse(&mut d.view_mut(), &cover, &crate::paintpar::Tone {
             colors: col.view(), tone: t10.view(), radius: 6, luma: (40.0, 185.0), sat: 0.30, green: 10.0 });
         assert_eq!(a, d);
