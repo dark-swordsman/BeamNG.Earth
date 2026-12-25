@@ -2743,6 +2743,8 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
 GEO_SKIN_MARGIN_M = 3.0     # m past a geotile's box its content keeps the skin's pieces (roads.build_tile skin_margin)
 GEO_FRAMES_KEPT = 64        # geotile frames' grading views kept per process (_frame_grader)
 GEO_INPUTS_KEPT = 96        # geotiles' skin inputs kept in memory per process (_skin_inputs)
+if (os.environ.get("BNGE_GEO_INPUTS_KEPT") or "0").isdigit() and int(os.environ.get("BNGE_GEO_INPUTS_KEPT") or 0) > 0:
+    GEO_INPUTS_KEPT = int(os.environ["BNGE_GEO_INPUTS_KEPT"])       # (fork experiment: fewer, the others read again)
 EXACT_TOL_COL_M = 0.03      # m a colliding part placed rigidly may be off before it gets its exact variant ...
 EXACT_TOL_M = 0.10          # ... and a render-only part
 GEO_COLLIDING = ("bldcol", "deck", "tunnel", "railcol", "railcol2", "railcol3", "rail", "rail2", "rail3", "barrier", "buscol")    # parts the car hits ("bld*" too without a bldcol)

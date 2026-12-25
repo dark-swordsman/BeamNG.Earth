@@ -159,5 +159,87 @@ class EmptyColumnsTest(unittest.TestCase):
             self.assertEqual(g.attrs["osm_gauge"].tolist(), [None, "1435", None])
 
 
+
+class SmallIndexesTest(unittest.TestCase):
+    """BNGE_RULE_ROWS, BNGE_TAG_GROUPS: the same answers from smaller indexes."""
+
+    def test_the_rows_of_a_rule_table(self):
+        import pickle
+        rng = np.random.default_rng(3)
+        for f in (np.zeros(0, np.int32), np.array([4], np.int32), np.sort(rng.integers(0, 40, 200)).astype(np.int32),
+                  rng.integers(0, 40, 200).astype(np.int32)):     # (none, one, in order, not in order)
+            def table():
+                n = len(f)
+                return mapgeom.RuleTable(f, np.zeros(n), np.zeros(n, np.float32), np.ones(n, np.float32))
+            with mock.patch.object(mapgeom, "RULE_ROWS", False):
+                old = table()
+                want = [old.rows(i) for i in range(-2, 45)]
+            with mock.patch.object(mapgeom, "RULE_ROWS", True):
+                new = table()
+                got = [new.rows(i) for i in range(-2, 45)]
+                again = [pickle.loads(pickle.dumps(new)).rows(np.int64(i)) for i in range(-2, 45)]
+            self.assertIsInstance(new._rows, mapgeom._RowsOf)
+            for a, b, c in zip(want, got, again):
+                self.assertEqual((a.dtype, a.tolist()), (b.dtype, b.tolist()))
+                self.assertEqual(a.tolist(), c.tolist())
+
+    def test_a_tag_files_row_groups(self):
+        import leangroups
+        import osmtags
+        import picnicsource
+        rng = np.random.default_rng(5)
+        groups, first = {}, 0
+        for rg in rng.permutation(60).tolist():
+            x, y = rng.uniform(-10, 10, 2).tolist()
+            groups[rg] = {"first": first, "n": 7 + rg, "cols": {"highway": [(first, first + 9)], "id": [(1, 2), (3, 4)]},
+                          "bbox": {"xmin": (str(x), str(x)), "xmax": (str(x + 1), str(x + 1)), "ymin": (y, y), "ymax": (y, y + 1)}}
+            first += 7 + rg
+        groups[3]["bbox"] = {}                              # (no statistics: it may be anywhere)
+        groups[4]["bbox"]["xmin"] = (None, None)
+        lean = leangroups.Groups(groups)
+        self.assertEqual(dict(lean), groups)
+        self.assertEqual((list(lean), len(lean), 99 in lean, 5 in lean), (list(groups), 60, False, True))
+        for of in (osmtags.OsmTags._candidates, picnicsource._candidates):
+            for _ in range(50):
+                x, y, w = rng.uniform(-11, 11), rng.uniform(-11, 11), rng.uniform(0, 3)
+                self.assertEqual(of(lean, (x, y, x + w, y + w)), of(groups, (x, y, x + w, y + w)))
+
+
+    def test_shared_texts(self):
+        import sharetext
+        a, b = "".join(["pav", "ed road"]), "".join(["paved", " road"])
+        with mock.patch.object(sharetext, "ON", True):
+            self.assertIs(sharetext.one(a), sharetext.one(b))
+            odd = [np.str_("x"), None, 3, 2.5, a]
+            self.assertEqual([(type(v), v) for v in sharetext.row(odd)], [(type(v), v) for v in odd])
+            self.assertEqual(sharetext.tags({a: b, "k": "v"}), {a: b, "k": "v"})
+        with mock.patch.object(sharetext, "ON", False):
+            self.assertIs(sharetext.one(a), a)
+            self.assertIs(sharetext.row(odd), odd)
+
+    def test_a_station_row_kept_slim(self):
+        import busstations
+        if not hasattr(busstations._native, "bus_item_cell_lean"):
+            self.skipTest("the kernel has no bus_item_cell_lean")
+        f = layer()
+        lat, lon = f.lonlat[:, 1].mean(), f.lonlat[:, 0].mean()
+        frame = geodesy.EnuFrame(lat, lon, 0.0)
+        box = (lon - 1, lat - 1, lon + 1, lat + 1)
+
+        def rows(lean, times=2):
+            memo = {}
+            for _ in range(times):                          # (the second time from the remembered rows)
+                out = []
+                (busstations._native.bus_item_cell_lean if lean else busstations._native.bus_item_cell)(
+                    f, frame, "roads", memo, (0.0, 0.0), 1e7, box, set(), out)
+            return memo, [{k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in it.items()} for it in out], \
+                [list(it) for it in out]
+        old, want, order = rows(False)
+        new, got, order2 = rows(True)
+        self.assertTrue(want)
+        self.assertEqual((got, order2), (want, order))
+        self.assertTrue(all(len(v) == 3 for k, v in new.items() if k != "names" and v is not None))
+
+
 if __name__ == "__main__":
     unittest.main()

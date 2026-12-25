@@ -57,6 +57,7 @@ import roadsys
 import staging
 import structures
 import textcodes
+import sharetext
 
 log = logging.getLogger("earthd.roads")
 
@@ -378,7 +379,7 @@ def _home_cells(feats):
         import mapcells
         a = np.asarray(feats.coord_off)[np.asarray(feats.ring_off)[np.asarray(feats.part_off)[:n]]]
         ll = np.asarray(feats.lonlat, np.float64)[a] if n else np.zeros((0, 2))
-        every = [str(k) for k in mapcells.cells_of(ll[:, 1], ll[:, 0])]
+        every = sharetext.row([str(k) for k in mapcells.cells_of(ll[:, 1], ll[:, 0])])
     except (IndexError, ValueError):
         every = [_home_cell(feats, i) for i in range(n)]    # (one by one: the error, if any, of the feature asked)
     feats.__dict__["_home_cells_all"] = every
@@ -2840,6 +2841,7 @@ def _regional_rows(feats):
     ids, cl, idx, un, keys = _surface_rules().regional_rows(
         feats.ids, classes, feats.attrs.get("name"), vals, REGIONAL_CLASSES)
     lens = _lengths_all(feats)[idx] if len(idx) else np.zeros(0)
+    ids, cl, keys = sharetext.row(ids), sharetext.row(cl), sharetext.row(keys)
     got = feats.__dict__["_regional_rows"] = (ids, cl, np.nan_to_num(np.asarray(lens, np.float64)), un, keys)
     return got
 
@@ -4664,6 +4666,7 @@ def _map_surface_values(feats):
     import fast
     fast.require(380, "map_surface_values")
     out = fast._ef.map_surface_values(len(feats), osm_surface_column(feats), feats.rules.get("surface"))
+    out = sharetext.row(out)
     feats.__dict__["_map_surface_values"] = out
     return out
 
@@ -9309,8 +9312,9 @@ class BridgeProfiles:
                             rings = unplaced_ground(feats, i)
                         lines += mapgeom.enu_rings(feats, self.frame, rings)
                         roads_.append(((fid, "g"), lines))
-                        self.__dict__.setdefault("_gcls", {})[(fid, "g")] = rs[i].cls     # (LEVEL_SPACING)
-                        self.__dict__.setdefault("_ghw", {})[(fid, "g")] = rs[i].width / 2  # (roadshape's skew)
+                        gk = (sharetext.one(fid), "g")
+                        self.__dict__.setdefault("_gcls", {})[gk] = rs[i].cls     # (LEVEL_SPACING)
+                        self.__dict__.setdefault("_ghw", {})[gk] = rs[i].width / 2  # (roadshape's skew)
                     elif _rail_drawn(feats, i):
                         # a railway on the ground: the decks over it keep their headroom too (GitHub #324: a road bridge
                         # lay on the tracks; only roads under a deck were counted)
@@ -11907,8 +11911,9 @@ class TunnelProfiles(BridgeProfiles):
                 rs = road_specs(feats)
                 for i in range(len(feats)):
                     if rs[i] is not None:
-                        hw[(str(feats.ids[i]), "g")] = rs[i].width / 2
-                        cls[(str(feats.ids[i]), "g")] = rs[i].cls
+                        gk = (sharetext.one(str(feats.ids[i])), "g")
+                        hw[gk] = rs[i].width / 2
+                        cls[gk] = rs[i].cls
         self._hw.update(hw)             # (this solve uses them either way)
         self._gcls.update(cls)
         if read.complete:

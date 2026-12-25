@@ -17,6 +17,7 @@ Everything here is a pure function of its input: no dict-order, set-order or flo
 order dependence (features come sorted by id from the reader).
 """
 import math
+import os
 import struct
 from dataclasses import dataclass, field, replace
 
@@ -32,6 +33,38 @@ POINT, LINE, POLYGON = 1, 2, 3
 
 
 _NO_ROWS = np.zeros(0, np.int64)
+# BNGE_RULE_ROWS (fork experiment, off): RuleTable.rows from the rows' offsets by feature, not from a dictionary with a small
+# array for each feature (~170 bytes a feature with a rule, ~10 tables a layer): the same rows.
+RULE_ROWS = os.environ.get("BNGE_RULE_ROWS", "0") == "1"
+
+
+class _RowsOf:
+    """rule_row_index as two arrays: get(i) is its get(i)."""
+
+    def __init__(self, feature):
+        f = np.asarray(feature, np.int64)
+        up = not len(f) or bool((f[1:] >= f[:-1]).all())        # (as the tables are made: the rows of i lie together)
+        order = None if up else np.argsort(f, kind="stable")
+        n = int(f.max()) + 1 if len(f) else 0
+        off = np.searchsorted(f if up else f[order], np.arange(n + 1))
+        self.order = order if order is None or len(f) > 2 ** 31 else order.astype(np.int32)
+        self.off = memoryview(off.astype(np.int32 if len(f) < 2 ** 31 else np.int64))
+        self.n = n
+
+    def __getstate__(self):
+        return self.order, np.asarray(self.off), self.n
+
+    def __setstate__(self, got):
+        self.order, off, self.n = got
+        self.off = memoryview(off)
+
+    def get(self, i, none=None):
+        if not 0 <= i < self.n:
+            return none
+        a, b = self.off[i], self.off[i + 1]
+        if a == b:
+            return none
+        return np.arange(a, b) if self.order is None else self.order[a:b].astype(np.int64)
 
 
 @dataclass
@@ -50,6 +83,8 @@ class RuleTable:
     def rows(self, i):
         """Row indices of feature i, ascending (built once: a scan of the whole table per feature made
         the road tile builds quadratic in a cell's features, 2026-10-13 profile)."""
+        if self._rows is None and RULE_ROWS and (not len(self.feature) or self.feature.min() >= 0):
+            self._rows = _RowsOf(self.feature)
         if self._rows is None:
             import fast
             fast.require(664, "rule_row_index")
@@ -147,6 +182,7 @@ class Features:
             if len(memo) >= 2:                  # an anchor or two at a time
                 memo.pop(next(iter(memo)))
             memo[key] = got
+        layerkept.at(self, "_xy_in")
         return got
 
     def outer_centres(self, frame):

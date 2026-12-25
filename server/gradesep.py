@@ -22,6 +22,7 @@ import numpy as np
 import fast
 import dnp
 import jobtrace
+import layerkept
 import layerstats
 import mapcells
 import racedig
@@ -250,6 +251,11 @@ def _kind_half(feats, i):
     return None if kinds[i] < 0 else (int(kinds[i]), float(halves[i]))
 
 
+# BNGE_GRADESEP_IDS (fork experiment, off): the layer's own ids beside its rows, not a list of them as Python strings (60
+# to 80 bytes a road; nothing in the server reads it)
+IDS_ONCE = os.environ.get("BNGE_GRADESEP_IDS", "0") == "1"
+
+
 def _layer_rows(f):
     """Every feature's crossing line of a layer as arrays, once per decoded layer: (kind (-1: no crossing line; 0 a
     drawn road: its class's style, built; 1 a drawn railway), half width, piece offsets, piece kinds (-1: a deck), from,
@@ -273,8 +279,9 @@ def _layer_rows(f):
             kinds, halves = np.full(n, -1, np.int64), np.zeros(n)
             poff, pk, pa, pb = np.zeros(n + 1, np.int64), np.zeros(0, np.int64), np.zeros(0), np.zeros(0)
         ids = f.ids
-        names = ids.tolist() if type(ids) is np.ndarray and ids.ndim == 1 and ids.dtype.kind == "U" else list(map(str, ids))
+        names = ids if IDS_ONCE else ids.tolist() if type(ids) is np.ndarray and ids.ndim == 1 and ids.dtype.kind == "U" else list(map(str, ids))
         got = f.__dict__["_gs_layer"] = (kinds, halves, poff, pk, pa, pb, names)
+    layerkept.at(f, "_gs_layer")
     return got
 
 
@@ -294,6 +301,7 @@ def _to_frame(f, frame, r):
         if len(memo) >= 4:
             memo.clear()
         memo[key] = got
+    layerkept.at(f, "_gs_frame_pab")
     return got
 
 

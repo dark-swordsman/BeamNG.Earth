@@ -16,6 +16,7 @@ import time
 
 import numpy as np
 
+import leangroups
 import mapgeom
 import overture
 import rangeread
@@ -329,6 +330,8 @@ def _rows_save(remote, key, rows):
 
 
 def _candidates(groups, bounds):
+    if isinstance(groups, leangroups.Groups):
+        return groups.near(bounds)
     lon0, lat0, lon1, lat1 = bounds
 
     def stat(g, leaf, i, default):

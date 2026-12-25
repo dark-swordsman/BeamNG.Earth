@@ -23,6 +23,7 @@ import nativemaths
 import navgraph
 import roads
 import signroads
+import sharetext
 
 KERNEL = 98                     # earthfast VERSION with speed_sign_place / speed_sign_mesh
 GENERAL_KERNEL = 171            # ... with speed_sign_general and speed_sign_place's kind, limit before and rank
@@ -163,12 +164,12 @@ def _cell_rows_made(feats, frame, urban, widths, left_hand, mph, face):
         for (i, sp, bridge), line in zip(picked, lines):
             pts = xy[k:k + len(line)]
             k += len(line)
-            cons = [(float(con.start[r]), str(con.value[r])) for r in con.rows(i)] if con is not None else []
+            cons = [(float(con.start[r]), sharetext.one(str(con.value[r]))) for r in con.rows(i)] if con is not None else []
             skips = [(0.0, 1.0)] if bridge else [(a, b) for a, b, _ in roads.level_ranges(feats, i)]
             meta = (sp.width / 2, (int(sp.dir) or 1) if sp.oneway else 0, RANK.get(sp.cls, 0),
                     1.0 if sp.urban else 0.0, 1.0 if getattr(sp, "link", False) else 0.0)
             z = zone_kmh.get(zone[i]) if zone is not None and isinstance(zone[i], str) else None
-            got[str(feats.ids[i])] = (line, pts, meta, cons, _limits(feats, i, sp, mph, face), skips,
+            got[sharetext.one(str(feats.ids[i]))] = (line, pts, meta, cons, _limits(feats, i, sp, mph, face), skips,
                                       (z or 0, str(sp.cls).removesuffix("_link")))
     return got
 

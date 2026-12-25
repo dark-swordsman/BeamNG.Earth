@@ -23,6 +23,7 @@ build is in every key made of them (MapData.versions() "osmtags"). This file is 
 made of it). Unreachable: no tags, the roads use their width guesses (roads.carriageway), as before.
 """
 import json
+import leangroups
 import logging
 import os
 import zipfile
@@ -228,6 +229,8 @@ class OsmTags:
 
     @staticmethod
     def _candidates(groups, bounds):
+        if isinstance(groups, leangroups.Groups):
+            return groups.near(bounds)
         lon0, lat0, lon1, lat1 = bounds
 
         def stat(g, leaf, i, default):

@@ -22,6 +22,7 @@ import dnp
 import mapcells
 import mapgeom
 import tagrows
+import sharetext
 
 log = logging.getLogger("earthd.shelters")
 
@@ -88,7 +89,7 @@ def _tags(feats, i):
         values = None
     got = {str(k).strip().lower(): str(v).strip().lower() for k, v in values.items()} \
         if isinstance(values, dict) else {}
-    memo[i] = got
+    memo[i] = got = sharetext.tags(got)
     return got
 
 

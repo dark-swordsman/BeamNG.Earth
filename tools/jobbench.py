@@ -276,17 +276,44 @@ def pick(cap, want, proc):
 
 
 def memory(reset=False):
-    """{MB now resident, of it anonymous, the highest since the last reset} (Linux; {} elsewhere)."""
+    """{MB now resident, of it anonymous, the highest since the last reset, malloc's in use and free} (Linux; {} elsewhere)."""
     try:
         with open("/proc/self/status") as f:
             v = dict(l.split(":", 1) for l in f)
         got = {n: int(v[k].split()[0]) >> 10 for n, k in (("rss", "VmRSS"), ("anon", "RssAnon"), ("high", "VmHWM"))}
+        try:                        # (glibc's own count: what malloc has handed out, and holds free)
+            import ctypes
+            m = type("M", (ctypes.Structure,), {"_fields_": [(k, ctypes.c_size_t) for k in "abcdefghij"]})
+            fn = ctypes.CDLL(None).mallinfo2
+            fn.restype = m
+            r = fn()
+            got["used"], got["free"] = (r.e + r.h) >> 20, r.i >> 20
+        except (AttributeError, OSError):
+            pass
         if reset:
             with open("/proc/self/clear_refs", "w") as f:
                 f.write("5")
         return got
     except (OSError, KeyError):
         return {}
+
+
+def python_memory():
+    """MB of Python's own small objects in use (sys._debugmallocstats, which writes to stderr alone)."""
+    import re
+    with tempfile.TemporaryFile() as t:
+        sys.stderr.flush()
+        old = os.dup(2)
+        try:
+            os.dup2(t.fileno(), 2)
+            sys._debugmallocstats()
+            sys.stderr.flush()
+        finally:
+            os.dup2(old, 2)
+            os.close(old)
+        t.seek(0)
+        m = re.search(rb"# bytes in allocated blocks\s*=\s*([\d,]+)", t.read())
+    return int(m.group(1).replace(b",", b"")) >> 20 if m else 0
 
 
 def child(a):
@@ -347,6 +374,7 @@ def child(a):
         print(f"grabbed {spec}: {c}")
     import resource
     peak = max([resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024, *(m.get("high", 0) for m in mem)])
+    mem[-1]["python"] = python_memory()
     if a.held:
         sys.path.append(os.path.dirname(os.path.abspath(__file__)))
         import heldscan

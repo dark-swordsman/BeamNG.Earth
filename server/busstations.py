@@ -32,7 +32,7 @@ def items_from_layers(frame, layers, hub_xy=(0.0, 0.0), radius=260.0):
     for name, cells in layers.items():
         for feats in cells:
             if feats is not None and len(feats):
-                _native.bus_item_cell(feats, frame, name, _item_memo(feats), (hx, hy), radius, bounds, seen, out)
+                _item_cell(feats, frame, name, _item_memo(feats), (hx, hy), radius, bounds, seen, out)
     return out
 
 
@@ -44,6 +44,15 @@ except ValueError:
     ITEMS_KEPT = 0
 _kept_rows = OrderedDict()          # id(layer) -> weakref to it, least recently read first
 _kept_lock = threading.Lock()
+
+
+# BNGE_BUS_ITEMS_LEAN (fork experiment, off): a remembered row as its values, the names of them shared by all rows with the
+# same ones, not a dictionary each; its texts shared (sharetext). A reader gets the dictionary, as before.
+ITEMS_LEAN = os.environ.get("BNGE_BUS_ITEMS_LEAN", "0") == "1"
+
+
+def _item_cell(*a):
+    return (_native.bus_item_cell_lean if ITEMS_LEAN and hasattr(_native, "bus_item_cell_lean") else _native.bus_item_cell)(*a)
 
 
 def _keep_rows(feats):

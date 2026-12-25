@@ -233,6 +233,7 @@ fn take(
     radius: f64,
     seen: &Bound<'_, PySet>,
     out: &Bound<'_, PyList>,
+    lean: bool,
 ) -> PyResult<()> {
     if cand.is_empty() {
         return Ok(());
@@ -269,14 +270,65 @@ fn take(
             continue;
         }
         seen.add((name, fid))?;
-        let it = row.get_item(1)?.cast_into::<PyDict>()?.copy()?;
+        let it = if lean {
+            let it = PyDict::new(py);
+            for (k, v) in row.get_item(1)?.try_iter()?.zip(row.get_item(2)?.try_iter()?) {
+                it.set_item(k?, v?)?;
+            }
+            it
+        } else {
+            row.get_item(1)?.cast_into::<PyDict>()?.copy()?
+        };
         it.set_item("xy", rows(py, range.map(|j| [x[j], y[j]]).collect()))?;
         out.append(it)?;
     }
     Ok(())
 }
 
+/// s's own text, or the same text shared with its other holders (an exact str alone).
+fn shared<'p>(v: Bound<'p, PyAny>) -> Bound<'p, PyAny> {
+    if !v.is_exact_instance_of::<PyString>() {
+        return v;
+    }
+    let py = v.py();
+    let mut p = v.into_ptr();
+    unsafe {
+        pyo3::ffi::PyUnicode_InternInPlace(&mut p);
+        Bound::from_owned_ptr(py, p)
+    }
+}
+
+/// base's (ring, {name: value}) as (ring, names, values): the names one tuple for all rows with the same ones, kept in
+/// memo under "names" (its other keys are feature numbers).
+fn slim<'p>(row: &Bound<'p, PyAny>, memo: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyAny>> {
+    let py = row.py();
+    let it = row.get_item(1)?.cast_into::<PyDict>()?;
+    let (mut names, mut values) = (Vec::with_capacity(it.len()), Vec::with_capacity(it.len()));
+    for (k, v) in it.iter() {
+        names.push(k);
+        values.push(shared(v));
+    }
+    let all = match memo.get_item("names")? {
+        Some(d) => d.cast_into::<PyDict>()?,
+        None => {
+            let d = PyDict::new(py);
+            memo.set_item("names", &d)?;
+            d
+        }
+    };
+    let names = PyTuple::new(py, names)?;
+    let names = match all.get_item(&names)? {
+        Some(t) => t,
+        None => {
+            all.set_item(&names, &names)?;
+            names.into_any()
+        }
+    };
+    Ok(PyTuple::new(py, [row.get_item(0)?, names, PyTuple::new(py, values)?.into_any()])?.into_any())
+}
+
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 fn bus_item_cell(
     feats: &Bound<'_, PyAny>,
     frame: &Bound<'_, PyAny>,
@@ -287,6 +339,39 @@ fn bus_item_cell(
     bounds: (f64, f64, f64, f64),
     seen: &Bound<'_, PySet>,
     out: &Bound<'_, PyList>,
+) -> PyResult<()> {
+    item_cell(feats, frame, name, memo, hub, radius, bounds, seen, out, false)
+}
+
+/// bus_item_cell, its remembered rows in slim's form.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn bus_item_cell_lean(
+    feats: &Bound<'_, PyAny>,
+    frame: &Bound<'_, PyAny>,
+    name: &str,
+    memo: &Bound<'_, PyDict>,
+    hub: (f64, f64),
+    radius: f64,
+    bounds: (f64, f64, f64, f64),
+    seen: &Bound<'_, PySet>,
+    out: &Bound<'_, PyList>,
+) -> PyResult<()> {
+    item_cell(feats, frame, name, memo, hub, radius, bounds, seen, out, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn item_cell(
+    feats: &Bound<'_, PyAny>,
+    frame: &Bound<'_, PyAny>,
+    name: &str,
+    memo: &Bound<'_, PyDict>,
+    hub: (f64, f64),
+    radius: f64,
+    bounds: (f64, f64, f64, f64),
+    seen: &Bound<'_, PySet>,
+    out: &Bound<'_, PyList>,
+    lean: bool,
 ) -> PyResult<()> {
     let n = feats.len()?;
     let cols = Columns::new(feats)?;
@@ -335,6 +420,7 @@ fn bus_item_cell(
             Some(row) => row,
             None => {
                 let v = base(feats, &cols, name, i, &fid)?;
+                let v = if lean && !v.is_none() { slim(&v, memo)? } else { v };
                 memo.set_item(i, &v)?;
                 v
             }
@@ -344,11 +430,11 @@ fn bus_item_cell(
         }
         cand.push((fid, row));
         if !batch {
-            take(frame, name, &cand, hub, radius, seen, out)?;
+            take(frame, name, &cand, hub, radius, seen, out, lean)?;
             cand.clear();
         }
     }
-    take(frame, name, &cand, hub, radius, seen, out)
+    take(frame, name, &cand, hub, radius, seen, out, lean)
 }
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bus_search_bounds, m)?)?;
@@ -356,6 +442,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bus_seed_groups, m)?)?;
     m.add_function(wrap_pyfunction!(bus_near_tile, m)?)?;
     m.add_function(wrap_pyfunction!(bus_tags, m)?)?;
+    m.add_function(wrap_pyfunction!(bus_item_cell_lean, m)?)?;
     m.add_function(wrap_pyfunction!(bus_item_cell, m)?)
 }
 

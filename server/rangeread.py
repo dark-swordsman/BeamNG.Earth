@@ -67,6 +67,10 @@ def _quiet_call(quiet, fn, *a):
         netfetch._quiet.on = prev
 BLOCK_WAIT_S = 60.0         # a block another process is fetching is waited for this long (xproc.once)
 MEM_BYTES = 64 * 1024 * 1024    # in-memory block LRU shared by every RemoteFile of the process
+# BNGE_RANGE_MEM_MB=n (fork experiment, 0: as it is): at most n MB of them. A block is a small file in the cache folder, in
+# the system's file cache as long as there is room: what this LRU saves is the reading of that file.
+if (os.environ.get("BNGE_RANGE_MEM_MB") or "0").isdigit() and int(os.environ.get("BNGE_RANGE_MEM_MB") or 0) > 0:
+    MEM_BYTES = int(os.environ["BNGE_RANGE_MEM_MB"]) * 1024 * 1024
 CONTENT_RANGE = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)")
 # Errors after which the next mirror is asked (the same bytes from another host); NotFound is not
 # one of them: a release file that is missing on one mirror is missing.

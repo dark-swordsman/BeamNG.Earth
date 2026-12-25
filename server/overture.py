@@ -30,6 +30,7 @@ cell edge is listed in every cell it touches, `own` marks the one cell that owns
 import hashlib
 import jobtrace
 import json
+import leangroups
 import logging
 import os
 import re
@@ -1427,7 +1428,7 @@ def parquet_row_groups(con, uri, remote, kind):
                                 "bbox": {k: tuple(v) for k, v in g["bbox"].items()},
                                 "cols": {k: [tuple(r) for r in v] for k, v in g["cols"].items()}}
                       for rg, g in json.load(f).items()}
-        return groups
+        return leangroups.lean(groups)
     except (OSError, ValueError, KeyError, TypeError):
         pass
     tail = remote.read(max(0, remote.size - FOOTER_GUESS), remote.size, kind)
@@ -1458,4 +1459,4 @@ def parquet_row_groups(con, uri, remote, kind):
         os.replace(tmp, saved)
     except (OSError, TypeError, ValueError) as e:
         log.debug("parquet row groups not saved: %s", e)
-    return groups
+    return leangroups.lean(groups)
