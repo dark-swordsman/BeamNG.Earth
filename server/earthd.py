@@ -15079,7 +15079,7 @@ def main():
     os.environ.setdefault("BNGE_ROADZ_SESSION", f"{os.getpid()}.{int(time.time())}")
     home = os.path.expanduser("~")
     ap = earthargs.build_parser(parser_spec(), home)     # (the option table the supervisors parse with too)
-    args = ap.parse_args()
+    args = earthargs.players(ap.parse_args())
     start_cores(args)       # (before the first thread: the log listener next, the packaged launcher's parent watch)
     START_GUARD()
     serverlog.configure(logging.DEBUG if args.verbose else logging.INFO)

@@ -768,6 +768,8 @@
   "settings.item.expNewSidewalks.name": "Neue Gehwege",
   "settings.item.expNlRoadSigns.desc": "Experimentell. Eine erste Auswahl niederländischer Verkehrsschilder. Erfordert die Option Verkehrsschilder weiter oben.",
   "settings.item.expNlRoadSigns.name": "Niederländische Verkehrsschilder",
+  "settings.item.expNoBuildings.desc": "Experimentell. Lässt alle Gebäude weg, nah und fern. Die Welt entsteht mit weniger Aufwand, vor allem in Städten.",
+  "settings.item.expNoBuildings.name": "Keine Gebäude",
   "settings.item.expNoRailways.desc": "Experimentell. Lässt Gleise, Bahnhöfe und Bahnübergänge weg und formt das Gelände nicht für sie. Die Welt entsteht mit weniger Aufwand, vor allem in Städten mit vielen Gleisen.",
   "settings.item.expNoRailways.name": "Keine Eisenbahnen",
   "settings.item.expPriorityStops.desc": "Experimentell. Ohne Ampeln oder kartierte Schilder hat die größere Straße Vorrang. Nebenstraßen erhalten Stoppschilder und Haltelinien, und KI-Fahrzeuge halten dort. Ergänzt viele Kreuzungen, auch auf dem Land.",

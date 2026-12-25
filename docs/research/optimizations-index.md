@@ -25,7 +25,9 @@ other):
 |---|---|---|
 | The setup above + shared work and shared store | 6.8 GB | 907 core-s |
 | + ground, photos, far tiles, railways | 7.1 GB | 827 |
-| + roads, signs, traffic graph, chains | 7.3 GB | 726 |
+| + roads, signs, traffic graph, chains | 7.3, 7.2 GB | 726, 723 (the same run twice) |
+| the same, without railways | 6.7 GB | 668 (-8 %) |
+| the same, without buildings | 7.2 GB | 631 (-13 %) |
 
 Same scenery and same picture as the original once loaded; standing fps unchanged ([game-smooth-03](game-smooth-03-memory-setup-in-game.md)).
 
@@ -127,6 +129,19 @@ Test inputs and what is not covered: the table in [cpu-02](server-cpu-02-ground.
 | One process builds a tree cell | `BNGE_VEG_ONCE` | gain not measured | built | [cpu-02](server-cpu-02-ground.md) |
 | Foreign photo services not asked far inside another country | `BNGE_PHOTO_ABROAD_SKIP` | Chicago: 120 s of timed-out waiting avoided (estimate); can change photos near borders | built | [cpu-02](server-cpu-02-ground.md) |
 
+## Server: main process
+
+The main process uses ~109 CPU-s of the replayed drive, not the ~233 its profile seemed to show (waiting was counted too). Together
+the five lines save an estimated 13-14 of them.
+
+| Optimisation | Switch | Gain | State | More |
+|---|---|---|---|---|
+| Photo tiles fetched ahead stored, not unpacked | `BNGE_PHOTO_FETCH_RAW` | 714 far textures: 1.5-1.9 -> 0.3 CPU-s | isolated | [cpu-04](server-cpu-04-main-process.md) |
+| Snow map's ground made and stored with less work (one part needs rebuilt kernels) | `BNGE_SNOW_GROUND` | first visit: 945 cells 1.8 -> 0.75 CPU-s; later 0.6 -> 0.03 | isolated | [cpu-04](server-cpu-04-main-process.md) |
+| Street name from the streets near the car | `BNGE_STREET_BOXES` | ~100 -> 0.6 ms a question | isolated | [cpu-04](server-cpu-04-main-process.md) |
+| Photo shadows use the grid already made | `BNGE_SHADE_GRID` | ~0.4 s less for each photo made while the map loads | isolated | [cpu-04](server-cpu-04-main-process.md) |
+| Road widths for tree cells kept per layer | `BNGE_VEG_HALVES` | 6 cells 2.2 -> 1.95 CPU-s | isolated | [cpu-04](server-cpu-04-main-process.md) |
+
 ## In the game (mod)
 
 | Optimisation | Switch | Gain | State | More |
@@ -154,21 +169,22 @@ setup), so rough. Switches: the server's options (`server/earthargs.py`) and the
 
 | Feature | CPU | Own switch today | What is lost |
 |---|---|---|---|
-| Traffic road graph | 160 s | `--traffic` | Where AI cars can drive |
+| Traffic road graph | was 160 s; now ~2.5 % of a drive with our switches, so no toggle | `--traffic` | AI traffic, GPS, the mini-map's roads |
 | Signs (all kinds together) | 86 s | in the game's settings: highway, direction, town and road signs | Signs |
 | Trees | at least 18 s | `--trees` (server); amount and distance in the menu | Trees |
-| Railways | downtown Chicago, recorded jobs, 1 run each: road tiles 65.3 → 55.1 s (17 jobs), ground plans 25.5 → 21.6 s (4 jobs) | **new:** `BNE_RAILWAYS=off`, in the menu as Experimental > No railways (needs a server restart) | Tracks, stations, crossings, and the ground shaped for them |
+| Railways | 8 % of a drive and ~0.5 GB (725 -> 668 core-s, 7.2 -> 6.7 GB, 1 run) | **new:** `BNE_RAILWAYS=off`, in the menu as Experimental > No railways (needs a server restart) | Tracks, stations, crossings, and the ground shaped for them |
 | Distant scenery | about 210 s | `--far-radius` (distance) | View distance |
-| Buildings | inside the road tiles' 302 s, not split out | `--buildings` | Buildings |
+| Buildings | 13 % of a drive (725 -> 631 core-s, 1 run) | `BNE_BUILDINGS=off`, in the menu as Experimental > No buildings (needs a server restart) | All buildings |
 
 Other options that exist: `--roads`, `--sidewalks`, `--airports`, `--sea`, `--gas-stations`, `--grading`, `--surface`.
 
-**Plan (design, not built):**
+**Plan (points 1 and 2 are built for railways and buildings; 4 is not):**
 
 1. Make a feature cheaper first; that helps everyone. A toggle is for what still costs a lot after that.
 2. Off means the work is not done, not only hidden. Railways also shape the ground and bridges, so the setting must be in the cache keys:
    saved ground is kept apart for on and off.
-3. Presets (Full, Balanced, Light) with the single toggles under them. Defaults stay as they are.
+3. No presets of our own: the game's settings page has five quality presets already (Low to Extreme). Whether Low should also leave out
+   railways is for the project to decide. Defaults stay as they are.
 4. The measured cost shown beside each toggle.
 
 To measure: each feature off against on, CPU, RAM and frame time, first visit and return visit.

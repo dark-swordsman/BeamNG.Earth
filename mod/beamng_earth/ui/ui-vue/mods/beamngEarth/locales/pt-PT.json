@@ -771,6 +771,8 @@
   "settings.item.expNewSidewalks.name": "Novos passeios",
   "settings.item.expNlRoadSigns.desc": "Experimental. Primeiro conjunto de sinais dos Países Baixos. Requer a opção Sinais de trânsito acima.",
   "settings.item.expNlRoadSigns.name": "Sinalização rodoviária dos Países Baixos",
+  "settings.item.expNoBuildings.desc": "Experimental. Omite todos os edifícios, próximos e distantes. O mundo é gerado com menos trabalho, sobretudo nas cidades.",
+  "settings.item.expNoBuildings.name": "Sem edifícios",
   "settings.item.expNoRailways.desc": "Experimental. Omite vias férreas, estações e passagens de nível e não molda o terreno para elas. O mundo é gerado com menos trabalho, sobretudo em cidades com muitas vias.",
   "settings.item.expNoRailways.name": "Sem caminhos de ferro",
   "settings.item.expPriorityStops.desc": "Experimental. Em cruzamentos sem semáforos ou sinais cartografados, a estrada principal tem prioridade. As secundárias recebem sinais de STOP e linhas de paragem, respeitados pelo trânsito de IA. Aplica-se a muitos cruzamentos, incluindo rurais.",

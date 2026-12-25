@@ -768,6 +768,8 @@
   "settings.item.expNewSidewalks.name": "New sidewalks",
   "settings.item.expNlRoadSigns.desc": "Experimental. A first set of the Netherlands' own road signs, drawn by the Road signs above. Needs Road signs.",
   "settings.item.expNlRoadSigns.name": "Dutch road signs",
+  "settings.item.expNoBuildings.desc": "Experimental. Leaves out all buildings, near and far. The world builds with less work, most of all in cities.",
+  "settings.item.expNoBuildings.name": "No buildings",
   "settings.item.expNoRailways.desc": "Experimental. Leaves out railway tracks, stations and level crossings, and does not shape the ground for them. The world builds with less work, most of all in cities with many tracks.",
   "settings.item.expNoRailways.name": "No railways",
   "settings.item.expPriorityStops.desc": "Experimental. At junctions without traffic lights or mapped signs, the bigger road goes through and the smaller roads get stop signs, stop lines and AI traffic that stops. Puts stops at many more junctions, in the country too.",

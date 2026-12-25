@@ -765,6 +765,8 @@
   "settings.item.expNewSidewalks.name": "新式人行道",
   "settings.item.expNlRoadSigns.desc": "实验功能。荷兰本地道路标志的首批样式。需要开启上方的道路标志选项。",
   "settings.item.expNlRoadSigns.name": "荷兰道路标志",
+  "settings.item.expNoBuildings.desc": "实验功能。不生成远近所有建筑。世界生成负担更小，在城市中尤为明显。",
+  "settings.item.expNoBuildings.name": "无建筑",
   "settings.item.expNoRailways.desc": "实验功能。不生成铁轨、车站和平交道口，也不为其调整地形。世界生成负担更小，在铁轨密集的城市尤为明显。",
   "settings.item.expNoRailways.name": "无铁路",
   "settings.item.expPriorityStops.desc": "实验功能。没有红绿灯或地图标志的路口由主路优先通行，支路增设停车标志和停止线，AI 车流也会停车。适用于更多路口，包括乡村路口。",
