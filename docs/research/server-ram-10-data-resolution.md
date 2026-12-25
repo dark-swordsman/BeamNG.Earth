@@ -39,6 +39,7 @@ Cold Chicago replay without the game, 300 s, i7-7700K, 8 GB limit, all our switc
 | Full | 622 core-s | 6.86 GB | 4.01 GB |
 | 2 m ground grid (existing setting) | 606 (-3 %) | 6.81 GB | 4.00 GB |
 | 2 m grid + elevation at zoom 15 | 604 (-3 %) | 6.79 GB | 3.94 GB |
+| Elevation at zoom 14 (quarter), 1 m grid | 624 (same) | 6.91 GB | 3.89 GB |
 
 - An older version of our code, before many of the speed-ups, gained 6-7 % from the same settings: the work they save has since become cheap.
 - `BNE_DEM_ZOOM=15` does not lower everything: with it, 370 of 922 finest tiles were still read by other parts.
