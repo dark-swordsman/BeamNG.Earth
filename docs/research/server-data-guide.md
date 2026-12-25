@@ -130,6 +130,7 @@ Measured on the recorded Chicago jobs, one road process and one block process, e
 | + finished photos and tree grids small (2 runs) | 4,923 / 5,226 | 3,810 / 3,932 | 641 / 646 |
 | + ground photo with small working grids (2 runs) | 5,153 / 5,088 | 3,796 / 3,875 | 642 / 630 |
 | + ground photo positions in strips (2 runs) | 5,217 / 5,165 | 3,930 / 3,875 | 641 / 640 |
+| + season colours by rows, everything on (1 run) | 4,907 | 3,739 | 632 |
 
 Two runs with the same switches differ by up to 300 MB at the peak and 120 MB in the mean, so neighbouring rows are often too close to tell apart. The last four steps
 together took about 100 MB off the mean, no more than that noise; at the peak they show nothing.
@@ -150,7 +151,8 @@ small Python objects, the interpreter and its libraries, once per process. So th
 
 The 68 older switches at 8 GB: 74-79 s. At 6 GB and less the server runs one block process, not two, so the world is ready ~12 s later. The extra ~110 core-s
 came from a rule that replaces each road process after 40 jobs: each new one reads its map cells again. It was written when those processes
-grew to 1.6 GB; ours stay near 0.8 in these 5-minute runs. **Not checked:** a drive of an hour with the rule off.
+grew to 1.6 GB; ours stay near 0.8 in these 5-minute runs. **Over several cities they do grow**, to 1.2-1.4 GB each
+([recordings](recordings-2026-12-25.md)); why is being measured.
 
 **What the first scan missed.** It counted Python objects and arrays. Memory held inside our native code didn't show, and was part of the 2,000 MB "other".
 A profile of the memory allocator (jemalloc's, by function) names it: text buffers with spare room, and road pieces in
