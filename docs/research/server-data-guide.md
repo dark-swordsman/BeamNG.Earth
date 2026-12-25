@@ -129,9 +129,10 @@ Measured on the recorded Chicago jobs, one road process and one block process, e
 | + speed sign rows, plans at 24 MB, results let go (2 runs) | 5,270 / 5,186 | 3,971 / 3,912 | 636 / 644 |
 | + finished photos and tree grids small (2 runs) | 4,923 / 5,226 | 3,810 / 3,932 | 641 / 646 |
 | + ground photo with small working grids (2 runs) | 5,153 / 5,088 | 3,796 / 3,875 | 642 / 630 |
+| + ground photo positions in strips (2 runs) | 5,217 / 5,165 | 3,930 / 3,875 | 641 / 640 |
 
-Two runs with the same switches differ by up to 300 MB at the peak and 120 MB in the mean, so neighbouring rows are often too close to tell apart. The last three steps
-together took about 200 MB off the mean; at the peak they are inside that noise.
+Two runs with the same switches differ by up to 300 MB at the peak and 120 MB in the mean, so neighbouring rows are often too close to tell apart. The last four steps
+together took about 100 MB off the mean, no more than that noise; at the peak they show nothing.
 
 **What is left at the peak** (one run of the "speed sign rows" step, 5,261 MB): main process 1,266 MB, two block processes 909 and 1,002, two road processes
 820 and 758, far tiles 504. 790 MB of the total is files mapped from disk. A recording of the large memory blocks, two steps later, shows no large leftover data in any
