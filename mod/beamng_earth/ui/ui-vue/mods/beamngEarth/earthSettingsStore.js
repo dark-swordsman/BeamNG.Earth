@@ -225,6 +225,8 @@ export const settingsSchema = [
         note: RESTART_NOTE },
       { id: "expNoRailways", type: "bool", default: false, name: "settings.item.expNoRailways.name", desc: "settings.item.expNoRailways.desc",
         note: RESTART_NOTE },
+      { id: "expNoBuildings", type: "bool", default: false, name: "settings.item.expNoBuildings.name", desc: "settings.item.expNoBuildings.desc",
+        note: RESTART_NOTE },
       { id: "expWatertight", type: "bool", default: false, name: "settings.item.expWatertight.name", desc: "settings.item.expWatertight.desc",
         note: RESTART_NOTE },
       { id: "expCanadaLidar", type: "bool", default: false, name: "settings.item.expCanadaLidar.name", desc: "settings.item.expCanadaLidar.desc",

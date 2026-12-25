@@ -275,6 +275,7 @@ M.SCHEMA = {
   expRailTunnels = { kind = 'bool', default = false, label = 'Railway tunnels' },
   expRailCurves = { kind = 'bool', default = false, label = 'Rounded railway curves' },
   expNoRailways = { kind = 'bool', default = false, label = 'No railways' },
+  expNoBuildings = { kind = 'bool', default = false, label = 'No buildings' },
   expWatertight = { kind = 'bool', default = false, label = 'Closed 3D models' },
   expRoadRevamp = { kind = 'bool', default = false, label = 'Revamped roads' },
   expSurfaceOverlay = { kind = 'bool', default = false, label = 'Road surface overlay' },
@@ -372,7 +373,7 @@ M.ORDER = { 'quality', 'naturalCliffs', 'cliffRoadCuts', 'cliffDetail', 'cliffTe
   -- (the Experimental page's: server/experimental.py FEATURES, in its order; roadSigns is above)
   'expNlRoadSigns', 'expRoadRevamp', 'expSurfaceOverlay', 'expNewSidewalks', 'expEuScenery', 'expDropRails', 'expEntranceFlares', 'expPriorityStops', 'expRoadBumps', 'expRoughDirt',
   'expWearStrips', 'expGradeGuard', 'expTerrainBumps', 'expRoadFollow', 'expCliffWalls', 'expTunnelLids', 'expSubseaTunnels',
-  'expAiTunnels', 'expRailCollide', 'expCatenary', 'expRailCrossings', 'expRailTunnels', 'expRailCurves', 'expNoRailways', 'expWatertight',
+  'expAiTunnels', 'expRailCollide', 'expCatenary', 'expRailCrossings', 'expRailTunnels', 'expRailCurves', 'expNoRailways', 'expNoBuildings', 'expWatertight',
   'expCanadaLidar', 'expStaleRevisit', 'expWinter', 'expWetRoads', 'expPuddlesV2',
   'expLeafCycle', 'expLocalSnow', 'expLocalRoadState' }
 
@@ -483,7 +484,7 @@ M.RESTART_KEYS = { 'groundGrid', 'groundSource', 'serverCores', 'serverCoreClass
   'expRoadRevamp', 'expSurfaceOverlay', 'expNewSidewalks', 'expEuScenery', 'expDropRails', 'expEntranceFlares',
   'expPriorityStops', 'expRoadBumps', 'expRoughDirt', 'expWearStrips', 'expGradeGuard', 'expTerrainBumps',
   'expRoadFollow', 'expCliffWalls', 'expTunnelLids', 'expSubseaTunnels', 'expAiTunnels', 'expRailCollide',
-  'expCatenary', 'expRailCrossings', 'expRailTunnels', 'expRailCurves', 'expNoRailways', 'expWatertight', 'expCanadaLidar',
+  'expCatenary', 'expRailCrossings', 'expRailTunnels', 'expRailCurves', 'expNoRailways', 'expNoBuildings', 'expWatertight', 'expCanadaLidar',
   'expStaleRevisit', 'expWinter', 'expWetRoads', 'expPuddlesV2', 'expLeafCycle', 'expLocalSnow', 'expLocalRoadState' }
 M.SAVE_FAILED = 'the settings file could not be written: the change is not kept'
 M._persisted = {}       -- (the RESTART_KEYS values the file holds: as loaded, then as last saved; M.commit)

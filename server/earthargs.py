@@ -12,6 +12,18 @@ import sys
 from types import SimpleNamespace
 
 
+# The player's "No buildings" (experimental.py: BNE_BUILDINGS=off): over --buildings on, which every launcher passes. Not a
+# key of its own (revisit.NOT_SWITCHES): the road tiles' keys hold whether they have buildings.
+NO_BUILDINGS = os.environ.get("BNE_BUILDINGS", "on").strip().lower() in ("off", "0", "false")
+
+
+def players(args):
+    """args with what the player switched off in the settings; returns args."""
+    if NO_BUILDINGS:
+        args.buildings = "off"
+    return args
+
+
 def parse_tex_px(text):
     """--tex-near / --tex-far: a power of two from 16 to 2048 (render() maps the texture in
     MESH_CELLS equal cells, and the DXT1 mip chain halves it down to 1 x 1)."""

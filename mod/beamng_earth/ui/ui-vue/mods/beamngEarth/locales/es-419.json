@@ -771,6 +771,8 @@
   "settings.item.expNewSidewalks.name": "Banquetas nuevas",
   "settings.item.expNlRoadSigns.desc": "Experimental. Primer conjunto de señales propias de los Países Bajos. Requiere la opción Señales de tránsito de arriba.",
   "settings.item.expNlRoadSigns.name": "Señales de tránsito neerlandesas",
+  "settings.item.expNoBuildings.desc": "Experimental. Omite todos los edificios, cercanos y lejanos. El mundo se genera con menos trabajo, sobre todo en las ciudades.",
+  "settings.item.expNoBuildings.name": "Sin edificios",
   "settings.item.expNoRailways.desc": "Experimental. Omite vías, estaciones y pasos a nivel, y no adapta el terreno para ellos. El mundo se genera con menos trabajo, sobre todo en ciudades con muchas vías.",
   "settings.item.expNoRailways.name": "Sin ferrocarriles",
   "settings.item.expPriorityStops.desc": "Experimental. En cruces sin semáforos ni señales registradas, la vía principal tiene prioridad. Las secundarias reciben señales y líneas de alto, y el tráfico de IA se detiene. Se aplica a muchos cruces, también rurales.",

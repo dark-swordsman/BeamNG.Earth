@@ -154,12 +154,12 @@ setup), so rough. Switches: the server's options (`server/earthargs.py`) and the
 
 | Feature | CPU | Own switch today | What is lost |
 |---|---|---|---|
-| Traffic road graph | 160 s | `--traffic` | Where AI cars can drive |
+| Traffic road graph | was 160 s; now ~2.5 % of a drive with our switches, so no toggle | `--traffic` | AI traffic, GPS, the mini-map's roads |
 | Signs (all kinds together) | 86 s | in the game's settings: highway, direction, town and road signs | Signs |
 | Trees | at least 18 s | `--trees` (server); amount and distance in the menu | Trees |
 | Railways | downtown Chicago, recorded jobs, 1 run each: road tiles 65.3 → 55.1 s (17 jobs), ground plans 25.5 → 21.6 s (4 jobs) | **new:** `BNE_RAILWAYS=off`, in the menu as Experimental > No railways (needs a server restart) | Tracks, stations, crossings, and the ground shaped for them |
 | Distant scenery | about 210 s | `--far-radius` (distance) | View distance |
-| Buildings | inside the road tiles' 302 s, not split out | `--buildings` | Buildings |
+| Buildings | being measured | `BNE_BUILDINGS=off`, in the menu as Experimental > No buildings (needs a server restart) | All buildings |
 
 Other options that exist: `--roads`, `--sidewalks`, `--airports`, `--sea`, `--gas-stations`, `--grading`, `--surface`.
 
