@@ -676,7 +676,7 @@ class RunFileTest(unittest.TestCase):
         with mock.patch.object(airports.Store, "load", lambda s, **kw: db):
             got, run = airports.load_for_run(self.tmp.name, None)
         self.assertIs(got, db)
-        path, sha = run
+        path, sha = run[:2]     # (more with the shared tables on)
         with open(path, "rb") as f:
             self.assertEqual(hashlib.sha256(f.read()).hexdigest(), sha)
         self.assertEqual([r.id for r in airports.read_run(path, sha).runways], [r.id for r in db.runways])
@@ -1937,6 +1937,7 @@ AIRPORT_POLICY = {
     "rssq": ("none", "roadsys profile squares on roadsys.GROUND = plan_elev (DEM + lids, _ground_state in the key)"),
     "cellfacts": ("none", "per-cell road specs and level ranges from map data + lidar answers; no heights"),
     "paint": ("none", "2D photo paint parts from the cells' map data (roads, lots, urban, widths); no heights"),
+    "farsq": ("none", "far tiles' shared ground squares (BNGE_FAR_SQ_ONCE): 2D ground paint, rendered without a dem; no heights"),
     "sunfit": ("none", "shade fit: its key digests the raw DEM nodes it reads (dem.sample), not the airport ground"),
 }
 
@@ -1981,6 +1982,7 @@ STORE_SITES = {
     ('blockworker.py', 'far_global_geometry', 'revisit.store', 'fargeo'),
     ('blockworker.py', 'far_restore_find', 'farrestore.key', 'farfin'),
     ('blockworker.py', 'far_restore_find', 'revisit.key', 'fargeo'),
+    ('blockworker.py', 'far_square_store.key', 'revisit.key', 'farsq'),
     ('blockworker.py', 'far_tile', 'revisit.store', 'far'),
     ('blockworker.py', 'signs_tile', 'revisit.key', 'signs'),
     ('blockworker.py', 'skyline_tile', 'revisit.key', 'bldsky'),

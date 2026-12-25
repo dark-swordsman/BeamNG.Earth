@@ -24,6 +24,7 @@ from collections import OrderedDict
 import numpy as np
 
 import busstations as bs
+import dnp
 
 ON = os.environ.get("BNGE_STATION_REACH", "").strip().lower() in ("1", "on", "true", "yes")
 KEPT = 512              # groups' reaches kept (some 200 bytes each)
@@ -69,12 +70,12 @@ def _near_limit(d, limit):
 def _tied(centres, limit):
     """Does a pair of centres lie within TIE_M of the distance that links them?"""
     c = np.asarray(centres, np.float64).reshape(-1, 2)
-    return any(_near_limit(np.hypot(c[i + 1:, 0] - c[i, 0], c[i + 1:, 1] - c[i, 1]), limit) for i in range(len(c) - 1))
+    return any(_near_limit(dnp.hypot(c[i + 1:, 0] - c[i, 0], c[i + 1:, 1] - c[i, 1]), limit) for i in range(len(c) - 1))
 
 
 def _edge_tied(items, centre, radius):
     """Is a seed's nearest vertex within TIE_M of the search radius (read in one frame, not in another)?"""
-    return any(_near_limit(np.hypot(it["xy"][:, 0] - centre[0], it["xy"][:, 1] - centre[1]).min(), radius)
+    return any(_near_limit(dnp.hypot(it["xy"][:, 0] - centre[0], it["xy"][:, 1] - centre[1]).min(), radius)
                for it in items)
 
 
@@ -110,7 +111,7 @@ def rail_reach(frame, items, centre, radius):
     la, lo, _ = frame.enu_to_geodetic(h[:, 0], h[:, 1], np.zeros(len(h)))
     return _made(frame, [tuple(_id(it) for it in g) for g in groups], np.column_stack([la, lo]),
                  [[_box([h], RAIL_SYNTH_M + ROOM_M)] + [b for c, b in plats
-                                                       if not np.hypot(*(c - h)) > RAIL_PLATFORM_M + ROOM_M] for h in hubs])
+                                                       if not dnp.hypot(*(c - h)) > RAIL_PLATFORM_M + ROOM_M] for h in hubs])
 
 
 def bus_reach(frame, items, centre, radius):
@@ -129,11 +130,11 @@ def bus_reach(frame, items, centre, radius):
     while left:
         got = [left.pop(0)]
         for i in got:
-            near = [j for j in left if np.hypot(*(c[i] - c[j])) <= BUS_LINK_M]
+            near = [j for j in left if dnp.hypot(*(c[i] - c[j])) <= BUS_LINK_M]
             got += near
             left = [j for j in left if j not in near]
         clusters.append(got + [len(seeds) + k for k in range(len(places))
-                               if any(np.hypot(*(c[len(seeds) + k] - c[i])) <= BUS_LINK_M for i in got)])
+                               if any(dnp.hypot(*(c[len(seeds) + k] - c[i])) <= BUS_LINK_M for i in got)])
     all_ = seeds + places
     body = [(bs.item_centroid(it), it["xy"]) for it in items if it["layer"] in ("buildings", "infrastructure")]
     ids, fids, boxes = [], [], []
@@ -225,7 +226,7 @@ def rail_found(reach, stations, frame):
     e, n, _ = frame.geodetic_to_enu(reach.hub[:, 0], reach.hub[:, 1], np.zeros(len(reach.hub)))
     out = []
     for st in stations:
-        d = np.hypot(np.asarray(e) - st.hub[0], np.asarray(n) - st.hub[1])
+        d = dnp.hypot(np.asarray(e) - st.hub[0], np.asarray(n) - st.hub[1])
         at = np.flatnonzero(d < TIE_M)
         if len(at) != 1:            # (not one of the hubs known: another clustering in this frame)
             raise OldWay

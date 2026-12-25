@@ -774,6 +774,7 @@ class LaneContext(unittest.TestCase):
         md = mapdata.MapData.__new__(mapdata.MapData)
         md._lock = threading.Lock()
         md.lane_tags = lt or StubLaneTags()
+        md._dec_stamp = lambda layer, cell: None  # (no stamped file: BNGE_LANE_JOINTS shares nothing)
         md.osm_tags_build = lambda: "osm1"
         md._osm_join = lambda owner, other, kind, osm: (other, osm_ok, False)
         made = []

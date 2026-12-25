@@ -2298,11 +2298,7 @@ class MapData:
             t0 = time.perf_counter()
             read_faults, read_lidar = revisit.thread_faults(), revisit.thread_lidar_faults()
             st0 = self.layer_stamp(key, layer) if layer in STAMPED_LAYERS else None
-            if LANE_JOINTS and layer == "roads":
-                lt = getattr(self, "lane_tags", None)
-                jb = lt.version() if lt is not None else None
-                jo = self.osm_tags_build()
-                jk = self._joints_key(_key(key), layer, jb, jo)
+            js = self._dec_stamp(layer, str(_key(key))) if LANE_JOINTS and layer == "roads" else None   # (its file's, unread)
             arrays, hit = self.layer_arrays(key, layer, kind)
             t1 = time.perf_counter()
             if ms is not None:
@@ -2318,6 +2314,11 @@ class MapData:
                 # (the roads as they were left here before, by this or another process: roadlayercache.py)
                 # (not for a stand-in: its parquet arrays are never stamped with, or stored under, the tiles' file)
                 dec, vers = self._dec_key(key, layer, arrays) if layer == "roads" and not fallback else (None, {})
+                if js is not None and dec is not None and "lane_tags" in vers and "osm_tags" in vers:
+                    # (the builds its own key names: none asked for here, a build's failed ask is a fault of the decode)
+                    jb, jo = vers["lane_tags"], vers["osm_tags"]
+                    if self._dec_stamp(layer, str(_key(key))) == js:
+                        jk = self._joints_key(_key(key), layer, jb, jo)
                 if ms is not None:
                     ms.mark("key")
                 f = self._dec_load(key, layer, dec) if dec is not None else None

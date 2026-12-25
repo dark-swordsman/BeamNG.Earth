@@ -201,7 +201,18 @@ To measure: each feature off against on, CPU, RAM and frame time, first visit an
 - `BNGE_FAST_PNG`: `test_surface` compares file bytes; the pixels are the same.
 - `BNGE_VEG_ONCE`: three tests of `test_vegetation` start a second reader within 60 s of a failed download; it now takes the first one's
   unfinished tree cell for the rest of those 60 s, as one process always did for itself.
-- `BNGE_LANE_JOINTS` (`test_map_release`) and `BNGE_SEA_ONCE` (`test_seacarve`): the test's stand-in lacks a field, or counts map reads.
+- `BNGE_SEA_ONCE`: `test_seacarve` counts map reads.
+- `BNGE_LIDAR_PLAN_WAIT`: `test_latework` and two tests of `test_lidarz` expect planning not to wait for the lidar; waiting is the switch.
+- `BNGE_L0_OWN_CELLS`: `test_lidar_plan_wait` expects the lidar to be asked for a stand-in block; it no longer is.
+- `BNGE_SHARED_LAYERS`: `test_cache_pruning_attack` (h13), `test_mapped_free` and `test_roadlayercache` look for the old file, or the old limit
+  on mapped layers. Damaged shared files are covered by `test_shared_layers`.
+- `BNGE_MAP_RELEASE`: one test of `test_mapdata` keeps a plain number where a layer belongs.
+- `BNGE_TRIM_JOB_S`, `BNGE_ROADS_AHEAD`, `BNGE_RUNWAY_DTD_BAND`, `BNGE_FAST_PNG`: `test_cache_caps`, `test_smallorder`,
+  `test_runwaygeom_memory` and `test_terrain_files` each check the old path with the switch off, or stub it.
+
+Full server suite, 726 modules, 2026-12-24: off, 3 not OK; on, 21. Two of the 3 were slips of this fork (`np.hypot` in `stationreach.py`, the
+shared far squares missing from the airport register), fixed; the third needs the `fontTools` package, not installed here. The others are the
+ones above, or stand-ins since fixed. The touched modules were run again, not the whole suite.
 
 ## Not covered by any test yet
 

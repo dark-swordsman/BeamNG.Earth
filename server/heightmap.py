@@ -146,7 +146,7 @@ def grid_u(frame, elev_fn, cx=0.0, cy=0.0, size=SIZE, keep=None):
 
 
 CHUNK_BYTES = CHUNK * CHUNK * 8
-CHUNKS_LEAST = 5 * (SIZE // CHUNK) ** 2     # (memcaps' cap never takes a frame under this many: 5 blocks')
+CHUNKS_LEAST = 5 * (SIZE // CHUNK) * (SIZE // CHUNK)     # (memcaps' cap never takes a frame under this many: 5 blocks')
 _CACHES = weakref.WeakSet()
 
 

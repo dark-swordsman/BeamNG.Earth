@@ -102,6 +102,7 @@ def make_md(script):
     md = mapdata.MapData.__new__(mapdata.MapData)
     md._lock = threading.Lock()
     md.lane_tags = LaneTags(script)
+    md._dec_stamp = lambda layer, cell: None  # (no stamped file: BNGE_LANE_JOINTS shares nothing)
     md.osm_tags_build = lambda: "osm1"
 
     def osm_join(owner, other, kind, osm):
