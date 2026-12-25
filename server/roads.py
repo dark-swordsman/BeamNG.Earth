@@ -923,6 +923,8 @@ def _layer_memo(feats, name, make):
     """feats' memo name: make() (which reads every input of it itself) made once, kept when its making is clean;
     a short one is kept on the short side, handed to the next reader with its fault (_short_get)."""
     st = feats.__dict__
+    if name in layerkept.AT:        # (BNGE_LAYER_KEPT_AT, off)
+        layerkept.at(feats, name)
     got = st.get(name)
     if got is not None:
         return got

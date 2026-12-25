@@ -64,6 +64,8 @@ CHUNK = int(128 / SQUARE)           # samples: ChunkCache's chunk, 128 m (the bl
 CHUNK_CACHE = 512                   # chunks kept per frame (128 KB each: 64 MB, 8 blocks)
 CHUNK_GEO_CACHE = 128               # ... and their lat / lon this many (256 KB each: 32 MB, 2 blocks; PR #786: a moved
                                     # block's own chunks are all it reads them for, and all 512 were +128 MB a process)
+if (os.environ.get("BNGE_CHUNK_GEO_KEPT") or "x").isdigit():
+    CHUNK_GEO_CACHE = int(os.environ["BNGE_CHUNK_GEO_KEPT"])    # (fork experiment: fewer, the others worked out again)
 # Height quanta (m), finest first: 65536 Q = 64 ... 4096 m of range per block. On the 1 m ground the rounding is a
 # curvature of ~Q per m² the tyres feel: a quarter car's roughness (IRI) of Phoenix's roads (bumpscan, 2026-11-12) was
 # 3.2 m/km at 1/128, 1.8 at 1/256, 1.25 at 1/512, 0.99 at 1/1024 (0.82 unrounded): a flat place's blocks take 1/1024

@@ -46,6 +46,11 @@ NODE_MEMO_POINTS = 3_000_000        # points kept in the nodes (~16 bytes a poin
                                     # bed. 48 nodes were fewer than one tile asks (a whole viaduct's nodes): Berlin-Mitte,
                                     # 25 tiles: 290 nodes made 3579 times, ~3 of a tile's ~5 s. Only a node made on a
                                     # complete read is kept (_node: a short DEM's node would outlive its build's rebuild)
+# BNGE_RAIL_KEPT=n (fork experiment, 0: as it is): at most n thousand points kept in the nodes, and n * 8 KB of joins' answers
+# (JOIN_MEMO_BYTES): made again when asked for, the same heights.
+_KEPT_K = os.environ.get("BNGE_RAIL_KEPT") or "0"
+if _KEPT_K.isdigit() and int(_KEPT_K) > 0:
+    NODE_MEMO_POINTS = int(_KEPT_K) * 1000
 _NODES = OrderedDict()              # (anchor key, ix, iy) -> ({(fid, kind): group}, earthfast.RailNode | None)
 _NODES_LOCK = threading.Lock()      # (road tiles are built on several threads)
 _NODES_PTS = [0]
@@ -58,6 +63,8 @@ _EMPTY = ({}, None)                 # (a node with no lines)
 # every join computed (the same bytes).
 JOIN_MEMO_ON = os.environ.get("BNGE_RAIL_JOIN_MEMO", "on") not in ("off", "0", "false")
 JOIN_MEMO_BYTES = 32 << 20          # bytes of kept answers (8 a point), least recently used let go
+if _KEPT_K.isdigit() and int(_KEPT_K) > 0:
+    JOIN_MEMO_BYTES = int(_KEPT_K) << 13
 _JOINS = OrderedDict()              # blake2b-256 of the arguments -> the answer (read-only float64 array)
 _JOINS_LOCK = threading.Lock()
 _JOINS_BYTES = [0]

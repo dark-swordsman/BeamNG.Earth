@@ -147,6 +147,8 @@ _ENV_IGNORED = frozenset({
     "BNGE_TAG_GROUPS",         # (leangroups: a tag file's row groups packed, the same values (test_layerkept))
     "BNGE_BUS_ITEMS_LEAN",     # (busstations: a remembered row's form, the same rows given (test_layerkept))
     "BNGE_SHARE_TEXTS",        # (sharetext: one string for equal texts, the same values (test_layerkept))
+    "BNGE_RAIL_KEPT",          # (railprofile: how many railway heights stay in memory, made again the same)
+    "BNGE_CHUNK_GEO_KEPT",     # (heightmap: how many chunks' coordinates stay in memory, worked out again the same)
     "BNGE_LAYER_KEPT_AT",     # (layerkept: the same, a number for each of the bigger tables)
     "BNGE_LAYER_ADOPT",       # (roadlayercache: a layer just written reads its arrays from the file, the same bytes)
     "BNGE_EMPTY_COLUMNS",     # (textcodes: a column of None alone as one value, the same column)

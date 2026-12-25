@@ -5,7 +5,8 @@ process keeps a hundred and more. The table is the same whenever it is asked for
 BNGE_LAYER_KEPT=n: the last n layers keep each of these: the points' Earth-centred positions (mapgeom.xy_in) and the road
 ids as UCS-4 rows (roads._lane_flow_ids). 0 (off): every layer keeps them.
 BNGE_LAYER_KEPT_AT=table:n,...: the same with a number of its own for the bigger tables a job reads on many layers:
-_xy_in (the points in metres, mapgeom.xy_in), _gs_layer and _gs_frame_pab (a crossing's lines, gradesep). Tables not
+_xy_in (the points in metres, mapgeom.xy_in), _gs_layer and _gs_frame_pab (a crossing's lines, gradesep), and any
+table of roads._layer_memo (_level_layer, _lane_flow_rows, _spec_inputs: ~0.1-0.25 MB a layer each). Tables not
 named stay on every layer."""
 import os
 import threading
