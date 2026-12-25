@@ -127,6 +127,19 @@ Test inputs and what is not covered: the table in [cpu-02](server-cpu-02-ground.
 | One process builds a tree cell | `BNGE_VEG_ONCE` | gain not measured | built | [cpu-02](server-cpu-02-ground.md) |
 | Foreign photo services not asked far inside another country | `BNGE_PHOTO_ABROAD_SKIP` | Chicago: 120 s of timed-out waiting avoided (estimate); can change photos near borders | built | [cpu-02](server-cpu-02-ground.md) |
 
+## Server: main process
+
+The main process uses ~109 CPU-s of the replayed drive, not the ~233 its profile seemed to show (waiting was counted too). Together
+the five lines save an estimated 13-14 of them.
+
+| Optimisation | Switch | Gain | State | More |
+|---|---|---|---|---|
+| Photo tiles fetched ahead stored, not unpacked | `BNGE_PHOTO_FETCH_RAW` | 714 far textures: 1.5-1.9 -> 0.3 CPU-s | isolated | [cpu-04](server-cpu-04-main-process.md) |
+| Snow map's ground made and stored with less work (one part needs rebuilt kernels) | `BNGE_SNOW_GROUND` | first visit: 945 cells 1.8 -> 0.75 CPU-s; later 0.6 -> 0.03 | isolated | [cpu-04](server-cpu-04-main-process.md) |
+| Street name from the streets near the car | `BNGE_STREET_BOXES` | ~100 -> 0.6 ms a question | isolated | [cpu-04](server-cpu-04-main-process.md) |
+| Photo shadows use the grid already made | `BNGE_SHADE_GRID` | ~0.4 s less for each photo made while the map loads | isolated | [cpu-04](server-cpu-04-main-process.md) |
+| Road widths for tree cells kept per layer | `BNGE_VEG_HALVES` | 6 cells 2.2 -> 1.95 CPU-s | isolated | [cpu-04](server-cpu-04-main-process.md) |
+
 ## In the game (mod)
 
 | Optimisation | Switch | Gain | State | More |

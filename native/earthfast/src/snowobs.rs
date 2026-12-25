@@ -85,6 +85,45 @@ pub fn ims_pixel(lat: f64, lon: f64) -> Option<(usize, usize)> {
     Some((r as usize, c as usize))
 }
 
+/// The IMS pixels of a regular lat / lon grid's samples (row i at north - (i + 0.5) res, column j at west +
+/// (j + 0.5) res), bit for bit what ims_pixel gives for each: its radius depends on the latitude alone and its angle on
+/// the longitude alone, so both are worked out once a row and once a column.
+pub struct ImsGrid {
+    rho: Vec<Option<f64>>,
+    turn: Vec<(f64, f64)>,
+}
+
+impl ImsGrid {
+    pub fn new(north: f64, west: f64, res: f64, nrows: usize, ncols: usize) -> ImsGrid {
+        let e = (WGS_F * (2.0 - WGS_F)).sqrt();
+        let pc = IMS_LAT_TS.to_radians();
+        let sc = pc.dsin();
+        let mc = pc.dcos() / (1.0 - e * e * sc * sc).sqrt();
+        let tc = ps_t(pc, e);
+        let rho = (0..nrows).map(|i| {
+            let lat = north - (i as f64 + 0.5) * res;
+            if !lat.is_finite() || lat <= 0.0 || lat > 90.0 {
+                return None;
+            }
+            Some(WGS_A * mc * ps_t(lat.to_radians(), e) / tc)
+        }).collect();
+        let turn = (0..ncols).map(|j| (west + (j as f64 + 0.5) * res - IMS_LON0).to_radians().dsin_cos()).collect();
+        ImsGrid { rho, turn }
+    }
+
+    pub fn pixel(&self, i: usize, j: usize) -> Option<(usize, usize)> {
+        let rho = self.rho[i]?;
+        let (sl, cl) = self.turn[j];
+        let (x, y) = (rho * sl, -rho * cl);
+        let c = ((x + IMS_ORIGIN_M) / IMS_PX_M).floor();
+        let r = ((IMS_ORIGIN_M - y) / IMS_PX_M).floor();
+        if !(c >= 0.0 && r >= 0.0 && c < IMS_N as f64 && r < IMS_N as f64) {
+            return None;
+        }
+        Some((r as usize, c as usize))
+    }
+}
+
 /// A window of the IMS grid: rows r0..=r1, columns c0..=c1 (row-major), the classes as stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImsWindow {
@@ -383,6 +422,14 @@ pub fn aspect_class(gx: f64, gy: f64, lat: f64) -> i8 {
 /// order, f64: deterministic.
 pub fn pixel_ground<F: Fn(f64, f64) -> Option<usize>>(dem: &[f32], nrows: usize, ncols: usize, north: f64, west: f64,
                                                       res: f64, npix: usize, pixel_of: F) -> Vec<PixGround> {
+    pixel_ground_at(dem, nrows, ncols, north, west, res, npix, |_, _, la, lo| pixel_of(la, lo))
+}
+
+/// pixel_ground with the sample's row and column given to `pixel_of` too: (row, column, lat, lon).
+#[allow(clippy::too_many_arguments)]
+pub fn pixel_ground_at<F: Fn(usize, usize, f64, f64) -> Option<usize>>(
+    dem: &[f32], nrows: usize, ncols: usize, north: f64, west: f64, res: f64, npix: usize, pixel_of: F)
+    -> Vec<PixGround> {
     let mut sz = vec![0f64; npix];
     let mut sgx = vec![0f64; npix];
     let mut sgy = vec![0f64; npix];
@@ -399,7 +446,7 @@ pub fn pixel_ground<F: Fn(f64, f64) -> Option<usize>>(dem: &[f32], nrows: usize,
                 continue;
             }
             let lon = west + (j as f64 + 0.5) * res;
-            let Some(p) = pixel_of(lat, lon) else { continue };
+            let Some(p) = pixel_of(i, j, lat, lon) else { continue };
             if p >= npix {
                 continue;
             }
@@ -615,6 +662,28 @@ pub mod py {
         Ok(ground_out(py, g))
     }
 
+    /// snowobs_ground_ims with the projection worked out once a row and once a column (ImsGrid): the same values.
+    #[pyfunction]
+    #[allow(clippy::too_many_arguments)]
+    pub fn snowobs_ground_ims_grid<'py>(py: Python<'py>, dem: PyReadonlyArray2<'py, f32>, north: f64, west: f64,
+                                        res: f64, r0: usize, c0: usize, rows: usize, cols: usize)
+                                        -> PyResult<Ground<'py>> {
+        let a = dem.as_array();
+        let (nr, nc) = a.dim();
+        let d: Vec<f32> = a.iter().copied().collect();
+        let g = py.detach(|| {
+            let at = ImsGrid::new(north, west, res, nr, nc);
+            pixel_ground_at(&d, nr, nc, north, west, res, rows * cols, |i, j, _, _| {
+                let (r, c) = at.pixel(i, j)?;
+                if r < r0 || c < c0 || r >= r0 + rows || c >= c0 + cols {
+                    return None;
+                }
+                Some((r - r0) * cols + (c - c0))
+            })
+        });
+        Ok(ground_out(py, g))
+    }
+
     /// The ground under a regular lat / lon grid's pixels (a GIBS window: row 0 at g_north, column 0 at g_west, g_res
     /// degrees, rows x cols) from a DEM grid: as snowobs_ground_ims.
     #[pyfunction]
@@ -675,6 +744,7 @@ pub mod py {
         m.add_function(wrap_pyfunction!(snowobs_gibs_values, m)?)?;
         m.add_function(wrap_pyfunction!(snowobs_classes, m)?)?;
         m.add_function(wrap_pyfunction!(snowobs_ground_ims, m)?)?;
+        m.add_function(wrap_pyfunction!(snowobs_ground_ims_grid, m)?)?;
         m.add_function(wrap_pyfunction!(snowobs_ground_grid, m)?)?;
         m.add_function(wrap_pyfunction!(snowobs_cell_counts, m)?)?;
         m.add_function(wrap_pyfunction!(snowobs_snowline, m)?)?;
@@ -685,6 +755,21 @@ pub mod py {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_pixels_are_ims_pixels() {
+        // (across the date line, the equator, the pole and past the grid's edge; a NaN corner)
+        for (north, west, res) in [(42.0, -88.0, 0.003), (47.2, 179.9, 0.01), (0.4, 10.0, 0.02), (90.3, -80.0, 0.05),
+                                   (12.0, 100.0, 0.25), (f64::NAN, 0.0, 0.1)] {
+            let g = ImsGrid::new(north, west, res, 60, 70);
+            for i in 0..60 {
+                for j in 0..70 {
+                    let (lat, lon) = (north - (i as f64 + 0.5) * res, west + (j as f64 + 0.5) * res);
+                    assert_eq!(g.pixel(i, j), ims_pixel(lat, lon), "{lat} {lon}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn projection_matches_known_pixels() {

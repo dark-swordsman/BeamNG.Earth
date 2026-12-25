@@ -25,6 +25,7 @@ from pathlib import Path
 import math
 import dmath
 import dnp
+import os
 import re
 import threading
 import time
@@ -874,6 +875,34 @@ def road_route(routes_txt):
     return route_label(*best) if best else ""
 
 
+# BNGE_STREET_BOXES=1 (fork experiment, off): the status bar's street looks only at the roads whose box comes within its
+# reach (every road of the cell, 2,000-4,000 downtown, was measured in Python, ~40 ms with the GIL held at every ask)
+STREET_BOXES = os.environ.get("BNGE_STREET_BOXES", "").strip().lower() in ("1", "on", "true", "yes")
+
+
+def _streets_near(f, lat, lon, mx, max_m):
+    """The indices of roads f's features that may come within max_m of (lat, lon), in order: their first part's box
+    (kept on f) grown by max_m and a metre. The others are farther than max_m whatever nearest_street measures."""
+    import numpy as np
+    got = f.__dict__.get("_street_boxes")
+    if got is None:
+        a, b = (np.asarray(f.coord_off)[np.asarray(f.ring_off)[np.asarray(f.part_off)[s]]]
+                for s in (slice(None, -1), slice(1, None)))
+        ix = np.flatnonzero(b - a >= 2)
+        # (reduceat over start, end pairs: the odd ones, between two features, dropped; an end past the last point off)
+        cut = np.stack([a[ix], b[ix]], axis=1).ravel()
+        if len(cut) and cut[-1] == len(f.lonlat):
+            cut = cut[:-1]
+        ll = np.asarray(f.lonlat, np.float64)[:, :2]
+        box = [fn.reduceat(ll, cut, axis=0)[::2] for fn in (np.minimum, np.maximum)] if len(ix) else \
+            [np.zeros((0, 2)), np.zeros((0, 2))]
+        got = f.__dict__["_street_boxes"] = (ix, *box)
+    ix, lo_, hi_ = got
+    ex, ey = (max_m + 1.0) / mx, (max_m + 1.0) / 110540.0
+    keep = ~((lo_[:, 0] > lon + ex) | (hi_[:, 0] < lon - ex) | (lo_[:, 1] > lat + ey) | (hi_[:, 1] < lat - ey))
+    return ix[keep].tolist()
+
+
 def nearest_street(roads_layers, lat, lon, max_m=STREET_M, routes=None):
     """The label of the nearest named or numbered road (mapgeom "roads" Features) within max_m of (lat, lon), or ''.
     routes: {segment id: routes_txt} (Surface.road_routes): a motorway or trunk road with a number is called by it
@@ -892,7 +921,7 @@ def nearest_street(roads_layers, lat, lon, max_m=STREET_M, routes=None):
         ids = getattr(f, "ids", None) if routes else None
         if names is None and ids is None:
             continue
-        for i in range(len(f.kind)):
+        for i in (_streets_near(f, lat, lon, mx, max_m) if STREET_BOXES else range(len(f.kind))):
             nm = names[i] if names is not None else None
             nm = "" if nm is None or str(nm) in ("", "None", "nan") else str(nm)
             num = road_route(routes.get(str(ids[i]))) if ids is not None else ""

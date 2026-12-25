@@ -29,9 +29,11 @@ import datetime
 import logging
 import math
 import os
+import struct
 import threading
 import time
 import urllib.parse
+import zlib
 
 import numpy as np
 
@@ -85,6 +87,39 @@ CLEAR_NDSI = 35                 # NDSI x 100 from which a clear pixel is snow (s
 GIBS_DEG = 2.25
 GIBS_PX = 512
 GIBS_KEEP_DAYS = 5              # tile days kept on disk
+# BNGE_SNOW_GROUND (fork experiment, off by default): a cell's ground made and kept with less work, the same values. The
+# IMS projection worked out once a row and once a column (earthfast snowobs_ground_ims_grid; without it the kernel as
+# before), a near cell's elevations sampled once for its IMS and its GIBS pixels, and the result kept as plain bytes
+# (GROUND_EXT) in place of a zip of nine arrays. An .npz already there is still read.
+SNOW_GROUND = os.environ.get("BNGE_SNOW_GROUND", "").strip().lower() in ("1", "on", "true", "yes")
+GROUND_EXT = ".bin"
+_GROUND_HEAD = struct.Struct("<8siiiI")     # magic, pixels, zmin, zmax, crc32 of the arrays
+_GROUND_MAGIC = b"BNGESG1\n"
+_GROUND_TYPES = ("<i4", "i1", "<i4", "<i4", "<u4", "<i8", "<i8")      # z, aspect, lat, lon, n, row, column
+
+
+def _ground_bytes(g, zmin, zmax):
+    """The file of a cell's seven ground arrays."""
+    body = b"".join(np.ascontiguousarray(a, t).tobytes() for a, t in zip(g, _GROUND_TYPES))
+    return _GROUND_HEAD.pack(_GROUND_MAGIC, len(g[0]), int(zmin), int(zmax), zlib.crc32(body)) + body
+
+
+def _read_ground(path):
+    """(z, aspect, lat, lon, n, r, c, zmin, zmax) of _ground_bytes' file, or None (none there, or not whole)."""
+    try:
+        with open(path, "rb") as f:
+            b = f.read()
+        magic, n, zmin, zmax, crc = _GROUND_HEAD.unpack_from(b)
+    except (OSError, struct.error):
+        return None
+    at, sizes = _GROUND_HEAD.size, [np.dtype(t).itemsize for t in _GROUND_TYPES]
+    if magic != _GROUND_MAGIC or n < 0 or len(b) != at + n * sum(sizes) or zlib.crc32(b[at:]) != crc:
+        return None
+    out = []
+    for t, size in zip(_GROUND_TYPES, sizes):
+        out.append(np.frombuffer(b, t, n, at).astype(np.dtype(t).newbyteorder("=")))       # (its own, aligned)
+        at += n * size
+    return tuple(out) + (zmin, zmax)
 
 
 def cell_of(lat, lon):
@@ -192,6 +227,7 @@ class SnowField:
         self.weight_day = (None, 0.0)
         self.ims = {}               # day -> (r0, c0, window uint8) round the last box
         self.changes = 0
+        self._window = None         # (key, elevations) of the last near cell sampled (_dem_window)
 
     # -- the request budget
     def _spend(self, w):
@@ -262,6 +298,18 @@ class SnowField:
         return out
 
     # -- ground
+    def _dem_window(self, cell, la, lo, zoom):
+        """The elevations of a cell's window. BNGE_SNOW_GROUND: the last window is kept, for the satellite pixels of
+        the same cell right after its IMS pixels (_make's order): the same samples of the same zoom."""
+        key = (cell.key, zoom, la.size, lo.size)
+        kept = self._window if SNOW_GROUND else None
+        if kept is not None and kept[0] == key:
+            return kept[1]
+        z = np.asarray(self.dem.sample(la[:, None], lo[None, :], zoom), np.float32)
+        if SNOW_GROUND and not cell.far:
+            self._window = (key, z)
+        return z
+
     def _ground(self, cell):
         """The cell's IMS pixels' ground and its relief, kept on disk (static: the DEM and the grid)."""
         if cell.ground is not None:
@@ -269,6 +317,11 @@ class SnowField:
         ci, cj = cell.key
         zoom, res = (FAR_GROUND_ZOOM, FAR_GROUND_RES) if cell.far else (GROUND_ZOOM, GROUND_RES)
         path = os.path.join(self.dir, "ground", f"v{GROUND_VERSION}_{NATIVE}_z{zoom}", f"{ci}_{cj}.npz")
+        if SNOW_GROUND:
+            got = _read_ground(path[:-4] + GROUND_EXT)
+            if got is not None:
+                cell.ground = got
+                return cell.ground
         if os.path.exists(path):
             with np.load(path) as g:
                 cell.ground = tuple(g[k] for k in ("z", "aspect", "lat", "lon", "n", "r", "c")) + \
@@ -279,7 +332,7 @@ class SnowField:
         rows, cols = int(round((n - s + 2 * m) / res)), int(round((e - w + 2 * m) / res))
         la = (n + m) - (np.arange(rows) + 0.5) * res
         lo = (w - m) + (np.arange(cols) + 0.5) * res
-        z = np.asarray(self.dem.sample(la[:, None], lo[None, :], zoom), np.float32)
+        z = self._dem_window(cell, la, lo, zoom)
         inner = z[2:-2, 2:-2]
         land = inner[np.isfinite(inner) & (inner > 0.5)]
         if land.size == 0:
@@ -292,7 +345,10 @@ class SnowField:
             gz = tuple(np.zeros(0, t) for t in (np.int32, np.int8, np.int32, np.int32, np.uint32, np.int64, np.int64))
         else:
             r0, r1, c0, c1 = int(pr.min()) - 2, int(pr.max()) + 2, int(pc.min()) - 2, int(pc.max()) + 2
-            gz_, ga, gla, glo, gn = ef.snowobs_ground_ims(z, n + m, w - m, res, r0, c0, r1 - r0 + 1, c1 - c0 + 1)
+            of = ef.snowobs_ground_ims
+            if SNOW_GROUND and hasattr(ef, "snowobs_ground_ims_grid"):
+                of = ef.snowobs_ground_ims_grid
+            gz_, ga, gla, glo, gn = of(z, n + m, w - m, res, r0, c0, r1 - r0 + 1, c1 - c0 + 1)
             ix = np.arange(gz_.size)
             box = (int(round(s * 1e5)), int(round(w * 1e5)), int(round(n * 1e5)), int(round(e * 1e5)))
             keep = (gn > 0) & (gla >= box[0]) & (gla < box[2]) & (glo >= box[1]) & (glo < box[3])
@@ -300,6 +356,9 @@ class SnowField:
             gz = (gz_[keep], ga[keep], gla[keep], glo[keep], gn[keep], r0 + ix // (c1 - c0 + 1),
                   c0 + ix % (c1 - c0 + 1))
         cell.ground = gz + (zmin, zmax)
+        if SNOW_GROUND:
+            self._keep(path[:-4] + GROUND_EXT, _ground_bytes(gz, zmin, zmax))
+            return cell.ground
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = f"{path}.{os.getpid()}.tmp.npz"
         np.savez(tmp, z=gz[0], aspect=gz[1], lat=gz[2], lon=gz[3], n=gz[4], r=gz[5], c=gz[6], zmin=zmin, zmax=zmax)
@@ -389,6 +448,12 @@ class SnowField:
             return cell.gground
         ci, cj = cell.key
         path = os.path.join(self.dir, "ground", f"v{GROUND_VERSION}_{NATIVE}_gibs_z{GROUND_ZOOM}", f"{ci}_{cj}.npz")
+        if SNOW_GROUND:
+            got = _read_ground(path[:-4] + GROUND_EXT)
+            if got is not None:
+                self._window = None
+                cell.gground = got[:7]
+                return cell.gground
         if os.path.exists(path):
             with np.load(path) as g:
                 cell.gground = tuple(g[k] for k in ("z", "aspect", "lat", "lon", "n", "r", "c"))
@@ -398,7 +463,7 @@ class SnowField:
         rows, cols = int(round((n - s + 2 * m) / res)), int(round((e - w + 2 * m) / res))
         la = (n + m) - (np.arange(rows) + 0.5) * res
         lo = (w - m) + (np.arange(cols) + 0.5) * res
-        z = np.asarray(self.dem.sample(la[:, None], lo[None, :], GROUND_ZOOM), np.float32)
+        z = self._dem_window(cell, la, lo, GROUND_ZOOM)
         px = GIBS_DEG / GIBS_PX
         r0, r1 = int(math.floor((90.0 - (n + m)) / px)), int(math.floor((90.0 - (s - m)) / px))
         c0, c1 = int(math.floor((w - m + 180.0) / px)), int(math.floor((e + m + 180.0) / px))
@@ -410,6 +475,10 @@ class SnowField:
         cell.gground = (gz[keep], ga[keep], gla[keep], glo[keep], gn[keep], r0 + ix // (c1 - c0 + 1),
                         c0 + ix % (c1 - c0 + 1))
         g = cell.gground
+        if SNOW_GROUND:
+            self._window = None
+            self._keep(path[:-4] + GROUND_EXT, _ground_bytes(g, 0, 0))
+            return cell.gground
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = f"{path}.{os.getpid()}.tmp.npz"
         np.savez(tmp, z=g[0], aspect=g[1], lat=g[2], lon=g[3], n=g[4], r=g[5], c=g[6])

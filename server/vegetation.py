@@ -25,6 +25,7 @@ import json
 import logging
 import math
 import os
+import operator
 import threading
 import time
 from collections import OrderedDict
@@ -175,6 +176,9 @@ WC = {"tree": 10, "shrub": 20, "grass": 30, "crop": 40, "built": 50, "bare": 60,
 
 # (fork experiment BNGE_VEG_ONCE: Vegetation._load)
 ONCE = bool(os.environ.get("BNGE_VEG_ONCE"))
+# BNGE_VEG_HALVES=1 (fork experiment, off): a road layer's half widths (class, drawn, with its sidewalks) worked out once
+# and kept on it: a tree cell masks its nine layers' roads three times each, and a layer serves nine tree cells
+HALVES = os.environ.get("BNGE_VEG_HALVES", "").strip().lower() in ("1", "on", "true", "yes")
 ONCE_WAIT_S = 30.0           # s a process waits for the one building a cell, then builds it itself
 
 
@@ -2283,8 +2287,12 @@ def _road_segs(f, shape, chm, clear=ROAD_CLEAR_M, specs=None, walks=False, margi
     if f is None:
         return None
     n_r, n_c = shape
+    if HALVES:
+        got = _halves(f, clear, specs, walks, margins)
+        if got is None:
+            return None
+        return _grid_segs(f, *got, chm, n_r, n_c)
     cls = f.attrs.get("class", np.full(len(f.kind), "", object))
-    fast.require(63, "road_segments")
     sel = [i for i in np.flatnonzero(f.kind == 2) if str(cls[i]) not in PATH_CLASSES]
     if not sel:
         return None
@@ -2302,9 +2310,56 @@ def _road_segs(f, shape, chm, clear=ROAD_CLEAR_M, specs=None, walks=False, margi
         return max(m, racedig.PROP_CLEAR_M) if racedig.ON and c == "raceway" else m
     hw_m = np.array([max(ROAD_HALF_WIDTH_M.get(str(cls[i]), ROAD_HALF_DEFAULT_M), drawn(sp[i]))
                      + margin(str(cls[i])) for i in sel], np.float64)
+    return _grid_segs(f, sel, hw_m, chm, n_r, n_c)
+
+
+def _halves(f, clear, specs, walks, margins):
+    """(HALVES) (the lines' indices, their half width + margin, m) as _road_segs', the parts that do not depend on the
+    tree cell kept on f with the specs they are of; None when f has no carriageway."""
+    import racedig
+    import roads as roadsmod
+    n = len(f.kind)
+    sp = specs(f) if specs is not None else None
+    kept = f.__dict__.get("_veg_halves")
+    if kept is None or kept[0] != n:
+        cls = f.attrs.get("class")
+        names = np.asarray([str(c) for c in cls] if cls is not None else [""] * n, object)
+        line = np.asarray(f.kind) == 2
+        sel = np.array([i for i in np.flatnonzero(line) if names[i] not in PATH_CLASSES], np.int64)
+        uniq = sorted(set(names[sel].tolist()))
+        at = {c: k for k, c in enumerate(uniq)}
+        codes = np.array([at[c] for c in names[sel]], np.int64)
+        kept = f.__dict__["_veg_halves"] = (n, sel, uniq, codes, {})
+    _n, sel, uniq, codes, bases = kept
+    if not len(sel):
+        return None
+    k = (specs is not None, bool(walks))
+    b = bases.get(k)
+    # (made for these very specs: a layer whose specs were made short has them made again, other objects)
+    if b is None or (sp is not None and not (len(b[0]) == len(sp) and all(map(operator.is_, b[0], sp)))):
+        half = np.array([ROAD_HALF_WIDTH_M.get(c, ROAD_HALF_DEFAULT_M) for c in uniq], np.float64)[codes]
+        if sp is not None:
+            drawn = np.zeros(len(sel))
+            for j, i in enumerate(sel.tolist()):
+                s = sp[i]
+                if s is not None:
+                    drawn[j] = s.width / 2 + (s.walk if walks and getattr(s, "walk", 0) and roadsmod.has_sidewalks(s)
+                                              else 0.0)
+            half = np.where(drawn > half, drawn, half)
+        b = bases[k] = (sp, half)
+    add = []
+    for c in uniq:
+        m = clear if margins is None else margins.get(c, clear)
+        add.append(max(m, racedig.PROP_CLEAR_M) if racedig.ON and c == "raceway" else m)
+    return sel, b[1] + np.array(add, np.float64)[codes]
+
+
+def _grid_segs(f, sel, hw_m, chm, n_r, n_c):
+    """_road_segs' (segs, hws) of f's lines sel with half widths hw_m (m)."""
     # every ring's segments on the CHM grid, its half width in grid pixels (a 3857 metre is 1 / cos(lat) of a ground
     # metre), rings off the grid left out (earthfast road_segments, 2026-10-23: the per-ring Python loop it
     # replaced gave the same segments); then the distances and the nearest road's push, without the GIL
+    fast.require(63, "road_segments")
     segs, hws = fast._ef.road_segments(np.ascontiguousarray(f.lonlat, np.float64),
                                        np.ascontiguousarray(f.coord_off, np.int64),
                                        np.ascontiguousarray(f.ring_off, np.int64),

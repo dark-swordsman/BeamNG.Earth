@@ -1117,6 +1117,13 @@ def _occluders(frame, x0, y0, size, px, md, missing, inner=None, seen=None):
     return np.ascontiguousarray(np.maximum(occ, ch))
 
 
+# (fork experiment BNGE_SHADE_GRID, off by default: shade() takes the texels' Web-Mercator metres from inputs(), which
+# made them for the same square a moment before. The kept fields above serve it only once the square's land cover is
+# whole: a first visit's photo, made while that is still coming, worked all six fields out twice)
+SHADE_GRID = os.environ.get("BNGE_SHADE_GRID", "").strip().lower() in ("1", "on", "true", "yes")
+_grid_tl = threading.local()        # .got: (inputs()' frame, x0, y0, size, px, mx, my) for its generate()
+
+
 def shade_margin(t):
     """Texels of occluders round the square for gg_relight: the sweep's reach and sideways spread, the zone's 6 m."""
     return int(np.ceil((1.45 * SHADE_REACH_M + 8.0) / t))
@@ -1494,8 +1501,12 @@ def shade(rgb, frame, x0, y0, size, px, kind, region, canopy, md, dem, imagery, 
           surface=None):
     """The square's photo (rgb, (px, px, 3) uint8: a relit copy) with the capture sun's shadows taken out, and the
     region with LOST on the texels it could not recover (gg_relight). The sun of each texel's data cell (cell_sun)."""
-    fields, _complete = texel_fields(frame, x0, y0, size, px, surface)
-    mx, my = fields["mx"], fields["my"]
+    got = getattr(_grid_tl, "got", None) if SHADE_GRID else None
+    if got is not None and got[0] is frame and got[1:5] == (x0, y0, size, px):
+        mx, my = got[5:]
+    else:
+        fields, _complete = texel_fields(frame, x0, y0, size, px, surface)
+        mx, my = fields["mx"], fields["my"]
     nz = 1 << mapcells.ZOOM
     span = 2 * np.pi * R_MERC
     got = fast._ef.gg_cells(mx, my, np.pi * R_MERC, span, nz) if fast.FAST_GROUND else None
@@ -1590,6 +1601,8 @@ def inputs(frame, x0, y0, size, px, md, surface, widths=None, veg=None):
     fast.require(NEED, "generated ground")
     fields, complete = texel_fields(frame, x0, y0, size, px, surface)
     lat, lon, mx, my, base = fields["lat"], fields["lon"], fields["mx"], fields["my"], fields["base"]
+    if SHADE_GRID:
+        _grid_tl.got = (frame, x0, y0, size, px, mx, my)
     feats, canopies, missing = [], [], []
     by_layer = {"roads": [], "water": [], "infrastructure": []}
     keys = _cells(lat, lon)
@@ -1673,11 +1686,14 @@ def generate(rgb, frame, x0, y0, size, px, md, surface, widths=None, veg=None, d
     t = size / px
     # (the global texel grid of the anchor frame: the blocks' texels lie on it, so their lattices agree)
     gc, gr = int(np.floor(x0 / t + 0.5)), int(np.floor(-(y0 + size) / t + 0.5))
-    if imagery is not None and relight:  # (stage 5) the capture sun's shadows out of the photo (shade())
+    if imagery is None or not relight:
+        _grid_tl.got = None
+    else:                           # (stage 5) the capture sun's shadows out of the photo (shade())
         miss = []
         t0 = time.perf_counter()
         rgb, region = shade(rgb, frame, x0, y0, size, px, kind, region, canopy, md, dem, imagery, pending, miss, gr,
                             gc, surface)
+        _grid_tl.got = None
         _timed("shade", t0)
         complete = complete and not miss
     args = (rgb, kind, region, canopy, poly, dirs, phases, float(x0 + t / 2), float(y0 + size - t / 2), float(t), gr,

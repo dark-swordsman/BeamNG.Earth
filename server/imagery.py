@@ -570,6 +570,17 @@ def as_tile(rgb):
     return Tile(rgb, is_uniform(rgb))
 
 
+# BNGE_PHOTO_FETCH_RAW=1 (fork experiment, off): the look-ahead (Imagery.prefetch) only brings a source tile to the disk
+# and does not decode it. The far textures and photos are rendered in the worker processes, which read the file
+# themselves; the server's own memory holds ~33 decoded tiles under a memory cap, so nearly every tile decoded ahead
+# was dropped unread, and decoded again for the next texture beside it. A file of at most RAW_BLANK_BYTES may be a blank
+# (one-colour) tile, which the next source of the chain fills: that one is decoded, as before.
+FETCH_RAW = os.environ.get("BNGE_PHOTO_FETCH_RAW", "").strip().lower() in ("1", "on", "true", "yes")
+RAW_BLANK_BYTES = 4096      # (256 px WebP / JPEG blanks are under 700 bytes)
+RAW_KEPT = 50000            # tiles remembered as on disk
+_RAW = object()             # a look-ahead's result: on disk, not decoded
+
+
 QUICK_OVERZOOM = 4          # levels up a quick render looks for the same source's tile on disk (Imagery._quick_ancestor)
 
 
@@ -718,6 +729,9 @@ class Imagery:
         self._far_warm = {}                 # far_warm(): tag -> (priority, frame, x0, y0, size, px, done callback)
         self._far_keys = {}                 # ... tag -> (its item, its lazy keys, [any fetched]) (the warm thread's)
         self._inflight = {}
+        self._raw = set()                   # (FETCH_RAW) the tiles brought to the disk and not decoded
+        # (not for a subclass with its own _load, whose tiles need not come from _download: _load_kind)
+        self._fetch_raw = FETCH_RAW and type(self)._load is Imagery._load
         self._lock = threading.RLock()     # RLock: a done future's callback runs at once
         _ALL.add(self)
         memcaps.track("photo", self.held_memory)
@@ -1255,7 +1269,29 @@ class Imagery:
                 return "outside"
         return "covered"
 
-    def _future(self, key, kind="demand", stale=None):
+    def _load_raw(self, key, kind, why=None):
+        """(FETCH_RAW, a pool thread) key's file brought to the disk: _RAW, or its Tile / None where it may be blank or
+        there is none."""
+        src, z, x, y = key
+        path = self._paths(src, z, x, y)[0]
+        try:
+            n = os.path.getsize(path)
+        except OSError:
+            n = 0
+        if n > RAW_BLANK_BYTES:
+            self.disk.used(path, n)
+            self._count(src.name + ":disk")
+            return _RAW
+        self._local.kind = kind
+        try:
+            data = self._download(src, z, x, y)
+        finally:
+            self._local.kind = "demand"
+        if data is not None and len(data) > RAW_BLANK_BYTES:
+            return _RAW
+        return None if data is None else self._load_kind(key, kind, why)
+
+    def _future(self, key, kind="demand", stale=None, raw=False):
         """The fetch of key (started if needed, or when the one in flight is `stale`, a finished
         fetch whose done callback has not run yet). Caller holds the lock. An urgent one does not wait for a
         fetch queued as another kind: it fetches on the urgent threads."""
@@ -1265,7 +1301,7 @@ class Imagery:
             if isinstance(pool, HostPools):
                 pool = pool.of(netfetch.host_of(key[0].url))
             why = (f"{kind}:" + netfetch._caller(2)) if netfetch.NETLOG_STACK else None
-            fut = self._inflight[key] = pool.submit(self._load_kind, key, kind, why)
+            fut = self._inflight[key] = pool.submit(self._load_raw if raw else self._load_kind, key, kind, why)
             fut.urgent = kind == "urgent"
             fut.add_done_callback(lambda f: self._finish(key, f))
         return fut
@@ -1285,11 +1321,13 @@ class Imagery:
         shared by every caller that met the same dropped one)."""
         while True:                         # (a demand fetch is never dropped: this ends)
             try:
-                return fut.result()
+                got = fut.result()
+                if got is not _RAW:
+                    return got
             except ImageryError as e:
                 if not e.deferred or kind not in ("demand", "urgent"):
                     raise
-            with self._lock:
+            with self._lock:                # (_RAW: only its file was fetched: decoded now)
                 fut = self._future(key, stale=fut)
 
     def tiles(self, keys, kind="demand"):
@@ -1409,6 +1447,10 @@ class Imagery:
     def _missing(self, k, key):
         """Is key's tile known to be missing (404, or uniform where a later source can fill it)? None: not known."""
         if key not in self._lru:
+            if key in self._raw:            # (FETCH_RAW: on the disk, no blank)
+                if self._on_disk(key):
+                    return False
+                self._raw.discard(key)      # (evicted since)
             return None
         a = self._lru[key]
         return a is None or (k < len(self.chain) - 1 and a.uniform)
@@ -1451,7 +1493,7 @@ class Imagery:
                         missing &= m
                         continue
                     missing = False
-                    self._future(key, kind)
+                    self._future(key, kind, raw=self._fetch_raw)
             if not missing:
                 return
 
@@ -1952,6 +1994,11 @@ class Imagery:
             if self._inflight.get(key) is fut:
                 del self._inflight[key]
             if not fut.cancelled() and fut.exception() is None:
+                if fut.result() is _RAW:
+                    if len(self._raw) >= RAW_KEPT:
+                        self._raw.clear()
+                    self._raw.add(key)
+                    return
                 self._lru[key] = fut.result()
                 while len(self._lru) > self._kept(self.mem_tiles, 0.4):
                     self._lru.popitem(last=False)
