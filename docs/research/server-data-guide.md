@@ -125,8 +125,22 @@ Measured on the recorded Chicago jobs, one road process and one block process, e
 | + the other limits (1 run) | 6,020 | 4,548 | 640 |
 | + slim station rows, id and range rows (2 runs, with a memory probe on, which adds to peak and CPU) | 6,228 / 6,395 | 4,331 / 4,405 | 663 / 665 |
 | + graphics driver's small blocks, longer table limits (2 runs) | 5,416 / 5,263 | 4,134 / 4,019 | 627 / 637 |
+| + chain ends sorted, photo painted in place, rows in lists, leaf table and runways mapped, snow ground dropped (2 runs) | 5,220 / 5,176 | 4,033 / 3,974 | 643 / 627 |
 
 Two runs with the same switches differ by up to 300 MB at the peak and 120 MB in the mean, so the third and fourth rows are too close to tell apart.
+
+**The same at lower limits** (all of the above on, one run each). 5 GB ends up using the same memory as 6: that is what this set of processes needs.
+
+| Limit | Peak MB | Mean MB | CPU core-s | 10th ground photo ready after |
+|---|---|---|---|---|
+| 8 GB (row "graphics driver's small blocks") | 5,416 / 5,263 | 4,134 / 4,019 | 627 / 637 | 70-71 s |
+| 6 GB, `BNGE_WORK_MB=main:1000,block:750,road:600,far:350` | 4,547 | 3,332 | 731 | 83 s |
+| 5 GB, `BNGE_WORK_MB=main:900,block:700,road:550,far:330` | 4,535 | 3,404 | 750 | 86 s |
+| 6 GB as above, with `BNGE_TASKS_PER_CHILD=0` and the newest four switches | 4,724 | 3,562 | 621 | 83 s |
+
+The 68 older switches at 8 GB: 74-79 s. At 6 GB and less the server runs one block process, not two, so the world is ready ~12 s later. The extra ~110 core-s
+came from a rule that replaces each road process after 40 jobs: each new one reads its map cells again. It was written when those processes
+grew to 1.6 GB; ours stay near 0.8 in these 5-minute runs. **Not checked:** a drive of an hour with the rule off.
 
 **What the first scan missed.** It counted Python objects and arrays. Memory held inside our native code didn't show, and was part of the 2,000 MB "other".
 A profile of the memory allocator (jemalloc's, by function) names it: text buffers with spare room, and road pieces in
