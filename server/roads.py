@@ -3917,10 +3917,41 @@ def _end_key(lon, lat):
     return (int(round(float(lon) * 1e6)), int(round(float(lat) * 1e6)))
 
 
+# (BNGE_ROAD_ENDS=1, a fork experiment: the ends' tables as numbers, roadends.rs, the same answers)
+ROAD_ENDS = os.environ.get("BNGE_ROAD_ENDS", "0") == "1" and hasattr(fast._ef, "RoadEnds")
+
+
+def _ends_table(feats, exact):
+    """earthfast.RoadEnds of the layer's rows, or None where a coordinate is outside its range (the dicts then)."""
+    if not len(feats):
+        return None
+    c = np.asarray(feats.coord_off, np.int64)[np.asarray(feats.ring_off)[np.asarray(feats.part_off)]]
+    try:
+        return fast._ef.RoadEnds(c[:-1], c[1:], np.ascontiguousarray(feats.lonlat, np.float64).reshape(-1, 2), exact)
+    except ValueError:
+        return None
+
+
+class _EndOf:
+    """_end_nodes' second table from RoadEnds."""
+    __slots__ = ("ends",)
+
+    def __init__(self, ends):
+        self.ends = ends
+
+    def get(self, at):
+        k = self.ends[at[0]]
+        return None if k is None else k[at[1]]
+
+
 def _end_index(feats):
     """({end key: [(row, end 0 / 1)]}, [(start key, end key)] per row; None for a row of under 2 points) of the roads'
     lines as _tapers hands them to the taper kernel (keys as its: lon / lat in 1e-6 degrees). Remembered on feats."""
     got = feats.__dict__.get("_end_index")
+    if got is None and ROAD_ENDS:
+        t = _ends_table(feats, False)
+        if t is not None:
+            got = feats.__dict__["_end_index"] = (t, t)
     if got is None:
         n = len(feats)
         index, keys = {}, [None] * n
@@ -15007,6 +15038,11 @@ def _end_nodes(feats):
     got = feats.__dict__.get("_end_nodes")
     if got is not None:
         return got
+    if ROAD_ENDS:
+        t = _ends_table(feats, True)
+        if t is not None:                       # (its points in 1e-6 degrees, not the floats: keys only)
+            got = feats.__dict__["_end_nodes"] = (t, _EndOf(t))
+            return got
     nodes = {}                                  # rounded end point -> [(feature, 0 | 1)]
     for j in range(len(feats)):
         a = feats.coord_off[feats.ring_off[feats.part_off[j]]]

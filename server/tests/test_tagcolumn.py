@@ -48,6 +48,7 @@ import secrossings  # noqa: E402
 import shelters  # noqa: E402
 import streetfront  # noqa: E402
 import tagcolumn  # noqa: E402
+import textcodes  # noqa: E402
 import travelboards  # noqa: E402
 import worldprops  # noqa: E402
 
@@ -399,7 +400,8 @@ class Stores(unittest.TestCase):
         sizes = []
         for on in (False, True):
             r = cip.Reader(self.tmp.name, None, "r", base="http://x", build="b")
-            with mock.patch.object(tagcolumn, "ON", on), mock.patch.object(r, "_cell_bytes", lambda k, kind: cell):
+            with mock.patch.object(tagcolumn, "ON", on), mock.patch.object(textcodes, "ON", False), \
+                    mock.patch.object(r, "_cell_bytes", lambda k, kind: cell):
                 got = r.one(KEY, "m:infrastructure")
                 self.same(got, self.f)
                 self.assertIs(r.one(KEY, "m:infrastructure"), got)

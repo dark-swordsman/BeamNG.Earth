@@ -64,6 +64,7 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Freed memory given back after a job | `BNGE_TRIM_JOB_S=2` | part of 17.1 -> 12.9 GB | drive (3, together) | [06](server-ram-06-bounds.md) |
 | Map text without padding | `BNGE_LAZY_TAGS` | map loads -55 %, trees ~26 s instead of ~80-240 s | drive (3) | [07](server-ram-07-sharing-road-layers.md) |
 | All map text once, with a small number a row (covers `BNGE_LAZY_TAGS`; needs our kernel) | `BNGE_TEXT_CODES` | recorded Chicago jobs: 76-92 MB less in each process, CPU even, every output identical; whole run still to do | isolated | [guide](server-data-guide.md) |
+| Road ends as one sorted number table instead of two dictionaries per layer (needs our kernel) | `BNGE_ROAD_ENDS` | recorded Chicago jobs: 63 MB less at the peak of a road tile process, 16 MB in a block process, CPU even, every output identical; whole run still to do | isolated | [guide](server-data-guide.md) |
 | Elevation tiles shared by all workers | `BNGE_SHARED_DEM` | ~50-150 MB (estimate) | isolated | [09](server-ram-09-shared-store.md) |
 | Finished road layers shared by all workers | `BNGE_SHARED_LAYERS` | ~200-350 MB private memory (estimate) | isolated | [09](server-ram-09-shared-store.md) |
 | Remembered answers counted in the map cache's limit | `BNGE_MAP_COUNT_MEMOS` | none, +6 % CPU | no gain | [01](server-ram-01-what-fills-it.md) |

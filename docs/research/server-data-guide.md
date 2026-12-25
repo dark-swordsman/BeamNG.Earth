@@ -90,7 +90,7 @@ Savings are **estimated** from the scan and section 4, for the whole server. The
 | # | Change | Saves | Effort | Risk |
 |---|---|---|---|---|
 | A | **Compact text for every text column**, roads' shared file included (**built 2026-12-25**, `BNGE_TEXT_CODES`, `server/textcodes.py`, `native/earthfast/src/textrows.rs`) | ~300 MB | small: widen `tagcolumn.py` | code that wants the real array makes a big copy; those places must be found |
-| B | **One table for road ends** | ~125 MB | small: 7 places use them | low |
+| B | **One table for road ends** (**built 2026-12-25**, `BNGE_ROAD_ENDS`, `native/earthfast/src/roadends.rs`) | ~125 MB | small: 7 places use them | low |
 | C | Climate grid shared, not once per process | ~30 MB | tiny | low |
 | D | Ground grids dropped when idle, positions worked out again | 50-100 MB | small | some CPU |
 | E | Fewer copies of coordinates | ~100 MB | small | ~0.8 ms a cell to redo |
