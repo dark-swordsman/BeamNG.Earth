@@ -13,13 +13,16 @@ pub const GROUND: u32 = 1;
 pub const TREES: u32 = 2;
 /// The photo's other per-texel kernels.
 pub const PHOTO: u32 = 4;
+/// bldclear.rs: a footprint's samples measured once against the roads that can matter (its own switch,
+/// BNGE_QUICK_CLEAR, so past the eight bits BNGE_FAST_KERNELS=1 sets).
+pub const CLEAR: u32 = 256;
 
 #[inline]
 pub fn on(bit: u32) -> bool {
     BITS.load(Ordering::Relaxed) & bit != 0
 }
 
-/// Set the faster forms in use (bits: GROUND 1, TREES 2, PHOTO 4), returning the bits before.
+/// Set the faster forms in use (bits: GROUND 1, TREES 2, PHOTO 4, CLEAR 256), returning the bits before.
 #[pyfunction]
 pub fn set_fast_kernels(bits: u32) -> u32 {
     BITS.swap(bits, Ordering::Relaxed)

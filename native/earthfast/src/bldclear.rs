@@ -143,6 +143,30 @@ impl Segs {
         }
         best
     }
+
+    /// depth where it is over `floor`, else (floor, usize::MAX): the same bits, without the distance to a segment whose
+    /// box is already too far off to give a deeper one (QUICK_CLEAR).
+    fn depth_over(&self, p: Pt, ks: &[usize], floor: f64) -> (f64, usize) {
+        let mut best = (floor, usize::MAX);
+        for &k in ks {
+            let (a, b) = (self.a[k], self.b[k]);
+            // (the 1e-6 m: far over the rounding of a distance between coordinates of one planet's size)
+            let reach = self.half[k] - best.0 + 1e-6;
+            if a[0].min(b[0]) - p[0] > reach || p[0] - a[0].max(b[0]) > reach
+                || a[1].min(b[1]) - p[1] > reach || p[1] - a[1].max(b[1]) > reach {
+                continue;
+            }
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l2 = d[0] * d[0] + d[1] * d[1];
+            let t = if l2 > 1e-12 { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            let dist = (p[0] - a[0] - t * d[0]).dhypot(p[1] - a[1] - t * d[1]);
+            let v = self.half[k] - dist;
+            if v > best.0 {
+                best = (v, k);
+            }
+        }
+        best
+    }
 }
 
 fn area2(p: &[Pt]) -> f64 {
@@ -219,6 +243,34 @@ fn outline(p: &[Pt], step: f64) -> Vec<Pt> {
 
 /// (depth, deepest point, its segment, overlap m2) of ring p against the segments ks.
 fn measure(p: &[Pt], s: &Segs, ks: &[usize], step: f64) -> (f64, Pt, usize, f64) {
+    if crate::fastk::on(crate::fastk::CLEAR) { measure_once(p, s, ks, step) } else { measure_twice(p, s, ks, step) }
+}
+
+/// measure with each sample's depth taken once, and only as far as it can matter (the same bits).
+fn measure_once(p: &[Pt], s: &Segs, ks: &[usize], step: f64) -> (f64, Pt, usize, f64) {
+    let mut best = (f64::NEG_INFINITY, [0.0, 0.0], usize::MAX);
+    let (g, cell) = grid(p, step);
+    for q in outline(p, step) {
+        let (d, k) = s.depth_over(q, ks, best.0);
+        if d > best.0 {
+            best = (d, q, k);
+        }
+    }
+    let mut over = 0.0;
+    for q in &g {
+        // (a sample counts when it is deeper than the deepest so far, or on a carriageway at all)
+        let (d, k) = s.depth_over(*q, ks, best.0.min(0.0));
+        if d > best.0 {
+            best = (d, *q, k);
+        }
+        if d > 0.0 {
+            over += cell;
+        }
+    }
+    (best.0, best.1, best.2, over)
+}
+
+fn measure_twice(p: &[Pt], s: &Segs, ks: &[usize], step: f64) -> (f64, Pt, usize, f64) {
     let mut best = (f64::NEG_INFINITY, [0.0, 0.0], usize::MAX);
     let (g, cell) = grid(p, step);
     let mut over = 0.0;
@@ -666,6 +718,32 @@ mod tests {
         assert!((over - 20.0).abs() < 1.0, "{over}");
         assert!(ring.iter().all(|p| p[1] >= 4.25 - 1e-9));
         assert!((share - 0.225).abs() < 0.01, "{share}");
+    }
+
+    #[test]
+    fn measured_once_is_measured_twice() {
+        // a small generator, so that the cases are many and the same everywhere
+        let mut z = 12345u64;
+        let mut r = |lo: f64, hi: f64| {
+            z = z.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            lo + (hi - lo) * ((z >> 33) as f64 / (1u64 << 31) as f64)
+        };
+        for case in 0..400 {
+            let n = 1 + case % 9;
+            // (whole metres in every other case: equal depths, a segment twice, samples on an edge)
+            let q = |v: f64| if case % 2 == 0 { v.round() } else { v };
+            let mut v: Vec<[f64; 4]> = (0..n).map(|_| [q(r(-40.0, 40.0)), q(r(-40.0, 40.0)), q(r(-40.0, 40.0)),
+                                                       q(r(-40.0, 40.0))]).collect();
+            v.push(v[0]);
+            let h: Vec<f64> = v.iter().map(|_| q(r(1.0, 8.0)).max(0.5)).collect();
+            let s = segs(&v, &h);
+            let p = rect(q(r(-30.0, 30.0)), q(r(-30.0, 30.0)), q(r(1.0, 25.0)), q(r(1.0, 25.0)));
+            let (lo, hi) = bbox(&p);
+            for ks in [s.near(lo, hi), (0..v.len()).collect::<Vec<_>>(), Vec::new()] {
+                let (a, b) = (measure_once(&p, &s, &ks, 0.5), measure_twice(&p, &s, &ks, 0.5));
+                assert_eq!((a.0.to_bits(), a.1, a.2, a.3.to_bits()), (b.0.to_bits(), b.1, b.2, b.3.to_bits()), "{case}");
+            }
+        }
     }
 
     #[test]

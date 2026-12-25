@@ -22,6 +22,10 @@ AVAILABLE = _ef is not None
 FAST_KERNELS = os.environ.get("BNGE_FAST_KERNELS", "0").strip() or "0"
 if FAST_KERNELS.isdigit() and int(FAST_KERNELS) and hasattr(_ef, "set_fast_kernels"):
     _ef.set_fast_kernels(0xFF if int(FAST_KERNELS) == 1 else int(FAST_KERNELS) & 0xFF)
+# (fork experiment BNGE_QUICK_CLEAR: a footprint's samples measured once against the roads, bldclear.rs, the same bytes)
+QUICK_CLEAR = os.environ.get("BNGE_QUICK_CLEAR", "0") == "1" and hasattr(_ef, "set_fast_kernels")
+if QUICK_CLEAR:
+    _ef.set_fast_kernels(_ef.set_fast_kernels(0) | 256)
 # (... and the generated ground's lookups in one kernel each instead of numpy passes: gg_canopy, gg_cells)
 FAST_PHOTO = FAST_KERNELS.isdigit() and (int(FAST_KERNELS) == 1 or int(FAST_KERNELS) & 4 == 4)     # (bc7.dds's fade)
 FAST_GROUND = FAST_KERNELS.isdigit() and (int(FAST_KERNELS) == 1 or int(FAST_KERNELS) & 1 == 1) \

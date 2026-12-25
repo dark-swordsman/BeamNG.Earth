@@ -210,6 +210,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_CHAIN_SHARE",    # (chainshare: a chain solved by one process of the run read by the others, the same chain)
     "BNGE_LEAN_SETS",    # (grading: merged plan sets held small and read near the asked points only, the same heights)
     "BNGE_HALVES_KEPT",    # (groundlines: a tunnel chain's ground road widths gathered once per chain, the same floors)
+    "BNGE_QUICK_CLEAR",    # (bldclear.rs: a footprint's samples measured once against the roads, the same outlines)
     "BNGE_POINT_CELLS",    # (pointcells: the map cells, planning region and decks many points lie near found in one Rust pass, the same answers)
     "BNGE_DECK_SHARE",    # (deckshare: a cell's corrected decks made by one process of the run read by the others, the same decks)
     "BNGE_ROADS_AHEAD",     # (earthd: when the AI road graph and the signs start, never what they make)
