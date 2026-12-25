@@ -163,6 +163,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_COVER_LEAN",         # (paintpar.rs: the ground photo painted with smaller working grids, the same photo (test_paintpar, test_photolean))
     "BNGE_KERNEL_LEAN",        # (fartex.rs, gradebins.rs: smaller working arrays, the same bytes (test_kernel_lean))
     "BNGE_SPEED_ROWS",         # (speedrows: a cell's speed sign rows held in a few arrays, the same rows (test_layerkept))
+    "BNGE_FRESH_MB",           # (memwatch: idle large workers replaced by fresh ones after a teleport (test_memwatch))
     "BNGE_PLAN_PATIENT",       # (earthd: road plans the main process needs are waited for longer in a worker, the same plans (test_plan_patient))
     "BNGE_LEFT_REGIONS",       # (leftregions: what a place left behind held goes, made again the same (test_leftregions))
     "BNGE_SHARE_TEXTS",        # (sharetext: one string for equal texts, the same values (test_layerkept))

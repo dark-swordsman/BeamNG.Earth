@@ -12030,6 +12030,7 @@ class Connection:
                 log.info("teleport: anchors %s: %d queued far geotile and trees jobs dropped", drop, n)
         if guarded:
             return
+        memwatchmod.place_left()
         got = self.s.__dict__.pop("v2_cancelled", None)
         if got is not None:             # (BNE_V2_HOST: its scheduler jobs, set_abandoned)
             log.info("teleport: anchor %d's queued work dropped (scheduler: %d queued jobs dropped, %d running "

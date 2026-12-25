@@ -443,6 +443,40 @@ class WatchTest(unittest.TestCase):
                 memwatch._state.clear()
                 memwatch._state.update(saved)
 
+    def test_fresh_workers_after_a_teleport(self):
+        class Sampled(_Pool):
+            def sample(self):
+                return self._pool, list(self._pool._processes)
+
+        a, b = Sampled([11]), Sampled([12])
+        for p in (a, b):
+            p.jobs, p.submit = [], (lambda f, p=p: p.jobs.append(f))
+        mbs = {1: 500, 11: 1200, 12: 1000}
+        with mock.patch.object(memwatch, "FRESH_MB", 800.0), mock.patch.object(memwatch, "_left", [0, 0.0]):
+            def steps(n):
+                for _ in range(n):
+                    self.t[0] += 5.0
+                    self.assertEqual(self.w.step(mbs, 2700, 8000, [a, b]), "ok")
+            steps(20)
+            self.assertEqual((len(a.rotated), len(b.rotated)), (0, 0), "no teleport yet")
+            memwatch.place_left(self.t[0])
+            steps(5)
+            self.assertEqual((len(a.rotated), len(b.rotated)), (0, 0), "the new place loads")
+            a.inflight = 1
+            steps(5)
+            self.assertEqual((len(a.rotated), len(b.rotated)), (0, 1), "a pool at work is left alone")
+            a.inflight = 0
+            steps(20)
+            self.assertEqual((len(a.rotated), len(b.rotated)), (1, 1), "once a teleport")
+            self.assertEqual((len(a.jobs), len(b.jobs)), (1, 1), "started at once")
+            memwatch.place_left(self.t[0])
+            mbs.update({11: 700})
+            steps(20)
+            self.assertEqual((len(a.rotated), len(b.rotated)), (1, 2), "a small one stays")
+        with mock.patch.object(memwatch, "FRESH_MB", 0.0), mock.patch.object(memwatch, "_left", [5, 0.0]):
+            steps(20)
+            self.assertEqual((len(a.rotated), len(b.rotated)), (1, 2), "off")
+
     def test_status_and_live_setting(self):
         with mock.patch.dict(os.environ, {budget.SETTING_ENV: ""}), \
                 mock.patch.object(budget, "total_gb", return_value=64.0), \

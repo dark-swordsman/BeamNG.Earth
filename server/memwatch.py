@@ -47,6 +47,15 @@ SHED_SHARE = 1.25
 ON = os.environ.get("BNGE_MEMWATCH", "on").lower() not in ("off", "0", "false", "no")
 # (fork experiment) The late pool's processes may be replaced as the others' are; without it they are only counted and shed
 WATCH_LATE = os.environ.get("BNGE_WATCH_LATE", "") == "1"
+# (fork experiment, 0: off) After a teleport, an idle pool whose largest process holds more than this many MB gets a
+# fresh one: a worker of eight cities held ~900 MB with its caches dropped and half of its objects gone, in pieces
+# Python and the allocator cannot give back while it lives. Once a teleport for each pool, FRESH_AFTER_S after it at the
+# soonest, one pool a check; nothing waits for it (no job in flight) and what a job makes does not depend on it.
+try:
+    FRESH_MB = max(0.0, float(os.environ.get("BNGE_FRESH_MB", "") or 0.0))
+except ValueError:
+    FRESH_MB = 0.0
+FRESH_AFTER_S = 30.0
 # The watchdog never holds the server below this (MB), whatever the setting, Auto or the system's own shortage
 # (ram_effective_mb's floor): the lean layout's server process alone holds ~1-1.8 GB and a fresh road process ~0.5 GB, so
 # below it every check found the server over its limit and the caches went every minute for nothing (an 8 GB PC's Auto is
@@ -88,6 +97,7 @@ class _Gate:
         return self.on, bool(self.on and now - self.since >= GATE_RELAX_S)
 
 _lock = threading.Lock()
+_left = [0, 0.0]            # teleports so far, when the last one was (FRESH_MB)
 _pools = []                 # callables -> [RespawningPool]: the pools the watchdog may rotate
 _state = {"limit": 0.0, "setting": 0.0, "startSetting": 0.0, "total": None, "eff": 0.0, "sheds": 0, "rotations": 0,
           "processes": 0, "peak": 0.0, "avail": None, "action": "ok", "tooLow": False}
@@ -120,6 +130,18 @@ def register(*pools):
         for p in pools:
             if p is not None and all(p is not q for q in _pools):
                 _pools.append(p)
+
+
+def place_left(now=None):
+    """A teleport left a place (FRESH_MB)."""
+    with _lock:
+        _left[0] += 1
+        _left[1] = time.monotonic() if now is None else now
+
+
+def _awake():
+    """A fresh process' first job: it is there when the next one comes."""
+    return os.getpid()
 
 
 def process_mb(pid):
@@ -384,6 +406,7 @@ class _Watch:
         self.last_log = clock()
         self.too_low_said = False
         self.gate = _Gate()
+        self.fresh = {}             # id(pool) -> (the pool, the teleports when it last got fresh processes)
         self.execs = {}             # id(pool) -> (the pool, its executor at the last sample, [(pid, birth)] of it)
 
     def step(self, mbs, total, avail, pools, bursts=()):
@@ -483,6 +506,8 @@ class _Watch:
                 if id(p) in self.execs:     # (now, not at the next sample: asked once)
                     budget.shed_retired(self.execs[id(p)][2])
                     self.execs[id(p)] = (p, None, [])
+        if FRESH_MB and action == "ok":
+            self.renew(pools, cands, cells, now)
         with _lock:
             _state.update(total=total, eff=eff, processes=len(mbs), avail=avail, action=action,
                           peak=max(_state["peak"], total), tooLow=self.too_low_said)
@@ -497,6 +522,30 @@ class _Watch:
                      f"{avail:.0f} MB" if avail >= 0 else "unknown", _state["sheds"], _state["rotations"],
                      by_pool(mbs, pools, bursts))
         return action
+
+
+    def renew(self, pools, cands, cells, now):
+        """(FRESH_MB) One idle pool with a process over it, not renewed since the last teleport, gets fresh ones."""
+        with _lock:
+            n, at = _left
+        if not n or now - at < FRESH_AFTER_S:
+            return False
+        for p, (big, _busy), cell in sorted(zip(pools, cands, cells), key=lambda r: -r[1][0]):
+            if big <= FRESH_MB:
+                break
+            had = self.fresh.get(id(p))
+            if cell is None or p.inflight or (had is not None and had[0] is p and had[1] == n):
+                continue
+            if p.rotate(f"idle after a teleport, a process at {big:.0f} MB", now, cell=cell,
+                        no_backlog=True) is False:
+                continue
+            self.fresh[id(p)] = (p, n)
+            try:
+                p.submit(_awake)
+            except Exception as e:      # (it starts with its next job, then)
+                log.debug("memwatch: %s: %s", type(e).__name__, e)
+            return True
+        return False
 
 
 def _loop():
