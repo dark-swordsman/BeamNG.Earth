@@ -182,12 +182,16 @@ def _grid_rect(frame, x0, top, t, rows, cols):
 # frame, texel size, Surface, map-data versions and, for every cell both squares read, the very same land-cover Raster
 # object (held by the cache, so its identity cannot be reused; Codex review of f25f5d5f..5cff9200).
 FIELD_NAMES = ("lat", "lon", "mx", "my", "classes", "base")
+# BNGE_GRID_AGAIN=1 (a fork experiment): of the last block only the land cover is kept (two bytes a texel, their warped
+# reads what costs); the four positions (32 bytes a texel, 42 MB of a block at 1,152) are made anew for each square, the
+# same bits (the centres are).
+GRID_AGAIN = os.environ.get("BNGE_GRID_AGAIN", "0") == "1"
 _FIELDS_LOCK = threading.Lock()
 _fields_last = []           # [(key, x0, top, rows, cols, {name: array})]
 
 
-def _fields_rect(frame, x0, top, t, rows, cols, surface):
-    lat, lon, mx, my = _grid_rect(frame, x0, top, t, rows, cols)
+def _fields_rect(frame, x0, top, t, rows, cols, surface, grid=None):
+    lat, lon, mx, my = _grid_rect(frame, x0, top, t, rows, cols) if grid is None else grid
     complete = True
     if surface is not None:
         classes, complete = surface.classes(lat, lon)
@@ -257,6 +261,7 @@ def texel_fields(frame, x0, y0, size, px, surface):
         with _FIELDS_LOCK:
             prev = _fields_last[0] if _fields_last else None
     out, complete = None, True
+    kept = FIELD_NAMES[4:] if GRID_AGAIN else FIELD_NAMES
     if prev is not None and prev[0] == key and _same_sources(prev[6], sources):
         _k, ox0, otop, orows, ocols, old, _src = prev
         dc, dr = x0 - ox0, otop - top               # (new texel (i, j) is the old (i + dr, j + dc))
@@ -265,8 +270,8 @@ def texel_fields(frame, x0, y0, size, px, surface):
             r_lo, r_hi = max(0, -dr), min(px, orows - dr)
             c_lo, c_hi = max(0, -dc), min(px, ocols - dc)
             if r_lo < r_hi and c_lo < c_hi:
-                out = {}
-                for n in FIELD_NAMES:
+                out = dict(zip(FIELD_NAMES, _grid_rect(frame, x0, top, t, px, px))) if GRID_AGAIN else {}
+                for n in kept:
                     a = np.empty((px, px), old[n].dtype)
                     a[r_lo:r_hi, c_lo:c_hi] = old[n][r_lo + dr:r_hi + dr, c_lo + dc:c_hi + dc]
                     out[n] = a
@@ -274,15 +279,17 @@ def texel_fields(frame, x0, y0, size, px, surface):
                 for a0, a1, b0, b1 in strips:
                     if a1 <= a0 or b1 <= b0:
                         continue
-                    got, ok = _fields_rect(frame, x0 + b0 * t, top - a0 * t, t, a1 - a0, b1 - b0, surface)
+                    grid = [np.ascontiguousarray(out[n][a0:a1, b0:b1]) for n in FIELD_NAMES[:4]] if GRID_AGAIN else None
+                    got, ok = _fields_rect(frame, x0 + b0 * t, top - a0 * t, t, a1 - a0, b1 - b0, surface, grid)
                     complete = complete and ok
-                    for n in FIELD_NAMES:
+                    for n in kept:
                         out[n][a0:a1, b0:b1] = got[n]
     if out is None:
         out, complete = _fields_rect(frame, x0, top, t, px, px, surface)
     if exact:
         with _FIELDS_LOCK:
-            _fields_last[:] = [(key, x0, top, px, px, out, sources)] if complete and sources is not None else []
+            _fields_last[:] = ([(key, x0, top, px, px, {n: out[n] for n in kept}, sources)]
+                               if complete and sources is not None else [])
     return out, complete
 
 

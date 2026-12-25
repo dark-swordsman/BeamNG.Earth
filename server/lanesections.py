@@ -56,13 +56,14 @@ def _offset(ll, offsets):
 
 def _cols(f):
     """Layer f's columns as roadnet::lanesplit reads them."""
+    import laneparts
     import roads
     a = f.attrs
     return ([str(x) for x in f.ids.tolist()], np.ascontiguousarray(f.kind, np.uint8),
             np.ascontiguousarray(f.part_off, np.int64), np.ascontiguousarray(f.ring_off, np.int64),
             np.ascontiguousarray(f.coord_off, np.int64), np.ascontiguousarray(f.lonlat, np.float64).reshape(-1, 2),
             a.get("class"), f.rules.get("oneway"), f.rules.get("subclass"), a.get("subclass"), a.get("osm_lanes"),
-            a.get(railtags.lane_attr("lanes")), a.get(railtags.LANE_PARTS),
+            a.get(railtags.lane_attr("lanes")), laneparts.col(a.get(railtags.LANE_PARTS)),
             {str(k): float(v) for k, v in roads.LANE_W.items()}, float(roads.LANE_W_DEFAULT),
             (float(roads.SHOULDER_M), float(roads.SHOULDER_WIDE_M), int(roads.SHOULDER_WIDE_LANES)))
 

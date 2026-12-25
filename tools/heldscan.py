@@ -66,6 +66,9 @@ def _smaps():
 
 
 def scan(path):
+    if os.environ.get("HELD_EXTRA"):
+        exec(compile(open(os.environ["HELD_EXTRA"]).read(), "extra", "exec"), {})
+        return
     import mapgeom
     gc.collect()
     # (what is resident beside it: before and after the freed memory is handed back, and by kind of mapping)
@@ -123,7 +126,8 @@ def scan(path):
                 todo = [(f"_s.{k}", v) for k, v in vars(m._s).items()] + todo
                 import grading
                 pls = [p for p in gc.get_objects() if type(p).__name__ in ("_Planner", "PlanStore", "Grader")]
-                for x in [getattr(m._s, "sea", None), *pls]:
+                mds = [p for p in gc.get_objects() if type(p).__name__ in ("MapData", "Reader")]
+                for x in [getattr(m._s, "sea", None), *pls, *mds]:
                     todo = [(f"{type(x).__name__}.{k}", v) for k, v in getattr(x, "__dict__", {}).items()] + todo
             for k, v in todo:
                 got = _walk(v, seen, stops) if not isinstance(v, stops_own) else (0, 0, 0)

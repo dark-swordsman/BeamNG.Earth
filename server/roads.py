@@ -56,6 +56,7 @@ import roadshape
 import roadsys
 import staging
 import structures
+import textcodes
 
 log = logging.getLogger("earthd.roads")
 
@@ -894,10 +895,15 @@ class _making:
         return False
 
 
+_NO_RANGES = []                     # (the row of a road with no range of its own, one for all: nobody changes a row)
+
+
 def _rows_put(st, snap, part, idx, rows, reason):
     """{i: row} of the rows made for idx by a making that ended with reason: a shared one (_ROWS_OK) goes into snap's
     part while snap is still the layer's snapshot (a row there first is the one handed back); else it is the
     caller's alone. A short one goes to the layer's short rows."""
+    if textcodes.EMPTY:
+        rows = [_NO_RANGES if type(r) is list and not r else r for r in rows]
     if reason in _ROWS_OK:
         with _FACTS_LOCK:
             if st.get("_rows") is snap:
@@ -3562,6 +3568,7 @@ def _lane_flow_rows(f):
 
 def _lane_flow_rows_made(f):
     import fast
+    import laneparts
     import railtags
     import roadlanes
     fast.require(382, "lane_flow_rows")
@@ -3573,7 +3580,7 @@ def _lane_flow_rows_made(f):
         np.ascontiguousarray(roadlanes.links(f), bool), {c: _lane_flow_default(c) for c in LANE_FLOW_CLASSES},
         bool(RAMP_LANE_RULE), lambda: (width_table(f), _osm_widths(f, None, None)),
         [a.get("osm_" + k) for k in _TURN_LANES],
-        a.get(railtags.LANE_PARTS))
+        laneparts.col(a.get(railtags.LANE_PARTS)))
 
 
 def _lane_flow_default(c):
@@ -4510,6 +4517,7 @@ def _lane_evidence(feats):
     if got is not None:
         return got
     import fast
+    import laneparts
     import lanesections
     import railtags
     import roadlanes
@@ -4521,7 +4529,7 @@ def _lane_evidence(feats):
     # (the input contract, roadnet::pyobj::Contract: the columns None, exact lists / tuples or 1-D numpy arrays of
     # numbers, text or objects of None / bool / int / float / str / numpy scalars; the lane parts lists / tuples of
     # such and of exact dicts of str keys; anything else TypeError before a row is read)
-    ev = fast._ef.lane_evidence(len(feats), cols, gen, dirs, a.get(railtags.LANE_PARTS))
+    ev = fast._ef.lane_evidence(len(feats), cols, gen, dirs, laneparts.col(a.get(railtags.LANE_PARTS)))
     feats.__dict__["_lane_evidence"] = ev
     return ev
 

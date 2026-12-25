@@ -388,6 +388,13 @@ class Reader(bnwt.Reader):
         self._heads[ck] = got
         return got
 
+    def drop(self, key, name):
+        """Section name of cell key out of the decoded ones (who asks again decodes it again)."""
+        k = (str(mapcells.check(key)), name)
+        with self._dec_lock:
+            if self._dec.pop(k, None) is not None:
+                self._dec_bytes -= self._dec_sizes.pop(k, 0)
+
     def one(self, key, name, kind="demand"):
         """Section name of cell key alone, decoded (the frame only as far as its end; DECODED_MB of sections kept, one
         decode of each at a time), or None: not in the build."""

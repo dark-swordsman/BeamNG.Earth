@@ -78,6 +78,8 @@ pub fn text_codes<'py>(py: Python<'py>, rows: PyReadonlyArray2<'py, u32>)
         for c in codes.iter_mut() {
             *c = rank[*c as usize];
         }
+        text.shrink_to_fit(); // (held as long as the layer: not the room it grew by)
+        off.shrink_to_fit();
         Some((codes, off, text, words.len()))
     });
     let Some((codes, off, text, k)) = made else { return Ok(None) };
@@ -265,7 +267,7 @@ impl TextRows {
     }
 }
 
-trait Owned<T: numpy::Element> {
+pub trait Owned<T: numpy::Element> {
     fn as_array_ptr_owned(&self) -> Py<PyArray1<T>>;
 }
 

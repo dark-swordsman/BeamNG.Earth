@@ -34,6 +34,7 @@ import zlib
 import numpy as np
 
 import jobtrace
+import laneparts
 import layerstats
 import mapgeom
 import textcodes
@@ -116,7 +117,7 @@ def _shared():
 def key(code, stamp, rails, lanes, switches, osm):
     """The key of a decode: the code, the layer file's stamp, the rail / lane / OSM road tags' builds it joined, the
     switches."""
-    return json.dumps([(f"{FORMAT}raw" if _shared() else FORMAT) if not textcodes.ON else f"{FORMAT}{'raw' if _shared() else ''}-codes", code, stamp, rails, lanes, switches, osm], sort_keys=True)
+    return json.dumps([(f"{FORMAT}raw" if _shared() else FORMAT) if not textcodes.ON else f"{FORMAT}{'raw' if _shared() else ''}-codes", *(("lanes",) if laneparts.ON else ()), code, stamp, rails, lanes, switches, osm], sort_keys=True)
 
 
 def encode(f):
@@ -127,7 +128,7 @@ def encode(f):
                                                                        "_bnge_joinev", "_bnge_ctx"}
     if extra:
         raise Unkept("state " + ",".join(sorted(extra)))
-    arrays, objs = {}, {}
+    arrays, objs, sets = {}, {}, {}
     for name in ("ids", "kind", "part_off", "ring_off", "coord_off", "lonlat", "en", "own", "clipped"):
         v = getattr(f, name)
         if v is not None:
@@ -135,6 +136,10 @@ def encode(f):
                 raise Unkept(name)
             arrays["f." + name] = v
     for k, v in f.attrs.items():
+        if isinstance(v, laneparts.Parts):
+            own, sets["a." + k] = laneparts.parts("a." + k, v)
+            arrays.update(own)
+            continue
         if not isinstance(v, (np.ndarray, textcodes.Text)):
             raise Unkept("attr " + k)
         if v.dtype.hasobject:
@@ -161,7 +166,14 @@ def encode(f):
     arrays, coded = textcodes.parts(arrays)
     if coded:
         meta["text"] = coded
+    if sets:
+        meta["lanes"] = sets
     return arrays, meta
+
+
+def _joined(arrays, meta):
+    """encode's arrays with the columns it took apart whole again."""
+    return laneparts.joined(textcodes.joined(arrays, meta.get("text")), meta.get("lanes"))
 
 
 def decode(arrays, meta, copy=True):
@@ -171,7 +183,7 @@ def decode(arrays, meta, copy=True):
 
     if copy:            # (copies: writable, not the file's mapping)
         arrays = {k: np.array(a) for k, a in arrays.items()}
-    own = textcodes.joined(arrays, meta.get("text")).get
+    own = _joined(arrays, meta).get
     f = mapgeom.Features(meta["layer"], own("f.ids"), own("f.kind"), own("f.part_off"), own("f.ring_off"),
                          own("f.coord_off"), own("f.lonlat"), own("f.en"), own("f.own"), own("f.clipped"))
     for k in meta["attrs"]:
@@ -400,7 +412,7 @@ def _adopt(got, own):
         arrays = _mapped(os.path.join(d, RAW), {"arrays": table, "size": len(raw), "crc": zlib.crc32(raw)})
         if arrays is None:
             return False
-        new = textcodes.joined(arrays, meta.get("text"))
+        new = _joined(arrays, meta)
         for name, v in list(_columns(f)):
             to = new.get(name)
             if to is None or had.get(name) is not v or to.dtype != v.dtype or to.shape != v.shape:

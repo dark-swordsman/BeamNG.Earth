@@ -54,6 +54,7 @@ import itertools
 import jobtrace
 import joinwit
 import json
+import laneparts
 import layerstats
 import logging
 import os
@@ -336,6 +337,10 @@ MAPPED_LAYERS, MAPPED_MB = 64, 256
 # More of them fit then: a cell's roads are ~0.7 MB of mapped arrays, and a 3 x 3 build reads ~97.
 SHARED_LAYERS = os.environ.get("BNGE_SHARED_LAYERS", "0") == "1"
 SHARED_LAYERS_N = 192
+# BNGE_CIP_DROP_ROADS=1 (a fork experiment): a cell's roads as its CIP cell has them leave the reader's cache once they are
+# made into the finished layer (29 MB of the 32 it keeps in a city's road tile process): asked for again only by a neighbour
+# cell's lane sections, whose joints of it are kept.
+CIP_DROP_ROADS = os.environ.get("BNGE_CIP_DROP_ROADS", "0") == "1"
 
 # BNGE_ROADS_SPLIT_KEPT=1 (a fork experiment): a roads layer whose lane sections were split out (any cell with a merged
 # highway: lanesections.split) is kept on disk too (roadlayercache). The split's new layer leaves _osm_built behind
@@ -2385,6 +2390,8 @@ class MapData:
                     f.__dict__["_bnge_ctx"] = tuple(ctx)    # (tq557 D3 S4: the lane-section context read, for the archive)
                     if textcodes.ON:
                         f = textcodes.layer(f)              # (before it is stored: the file holds it so too)
+                    if laneparts.ON:
+                        f = laneparts.layer(f)
                     if v0 is not None and _joins(self.versions()) != _joins(v0):
                         revisit.fault(here=True)    # (another join build in use since its reader's: not stored)
                     if (dec is not None and osm_ok and revisit.thread_faults() == read_faults
@@ -2393,6 +2400,8 @@ class MapData:
                     else:
                         layerstats.unkept("no key" if dec is None else "stand-in" if not osm_ok else
                                           "expires" if rd.until is not None else "fault")
+                    if CIP_DROP_ROADS and getattr(self, "cip", None) is not None:
+                        self.cip.drop(key, f"m:{self.layer_name(layer)}")
                     if ms is not None:
                         ms.mark("store")
                 if layer == "roads":
