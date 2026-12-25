@@ -13,6 +13,8 @@ Not by hand in the game: the same drives recorded twice at 1080p60, and watched 
   fixed clear weather and no traffic, so that what differs is ours.
 - Stacked top (old) and bottom (new), each with its frame time graph. Matched by place on the route, because the mod holds the car while ground
   loads and the two fall out of step; how far apart they are in time is shown on the picture.
+- Under each half, live graphs on the same scales: memory and CPU of the Earth server and of the game apart, and how busy the graphics card is.
+  Sampled once a second; the recorder's own CPU use is not in them.
 - Also standing views with everything loaded, compared picture by picture: these show missing or changed things apart from loading.
 - Recording costs the game something. Performance numbers come from runs without recording.
 
