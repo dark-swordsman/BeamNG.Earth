@@ -158,6 +158,8 @@ road process and from 487 to 281 MB in a block process, all of the steps togethe
 - **A spatial index** (a tree to find roads near a tile). Testing every road's box in the largest cell takes 16 µs for 3,974 roads. An index can't gain anything you would notice.
 - **A database** (SQLite, DuckDB) as the store: mapping a file is quicker than asking a database for each row, and the work is on whole cells.
 - **numpy's own variable text type**: small, but slower to search (41 µs against 1.1) and can't be shared by mapping a file.
+- **Road tag columns as a small code a row** (they are nearly empty, but not wholly): built and tested on the recorded Chicago jobs, 0 MB less in a road process
+  and 4 in a block process. Taken out again.
 - **Compressing tables in memory**: each read would unpack them. Section 4 gets most of the gain without that.
 
 ## 6. If you want to dig
