@@ -20,7 +20,7 @@ Not by hand in the game: the same drives recorded twice at 1080p60, and watched 
 
 ## 0. Before anything is published: dark's own review
 
-Order of the last steps: visual check, then this review, then the issue and the folder. Nothing goes out that dark has not read,
+Order of the last steps: visual check, then this review, then the fresh pass (0b), then the issue and the folder. Nothing goes out that dark has not read,
 understood and tried. To make that doable:
 
 - **Trim first.** A switch with no measured gain, or too little for its code, is dropped from the hand-off (it stays in the branch's history).
@@ -33,6 +33,24 @@ understood and tried. To make that doable:
   - what tests cover it, and what nobody has checked.
 - **A checklist** with three boxes a change: understood, tried, keep or drop. dark ticks them; an unticked change is not in the report.
 - Anything dark can't follow from its page gets a simpler page or simpler code, or is dropped.
+
+## 0b. After the review: a fresh look at the code as it is now
+
+dark, 2026-12-25: before the write-up, start the search for optimisations again from the code in its current state, not from the old list.
+
+1. **Map what is there now.** For each large piece of data: its form, its size, who makes it, who reads it, how often it is made again, what it costs to make.
+   Measured on the new code, with everything on.
+2. **Compare with every change we made.** Which ones now overlap, could be one mechanism, or work around something a later change removed?
+3. **Look for more:** tables that can be combined, other formats and structures, other algorithms, more work moved into Rust.
+4. **Spend the room we made.** The data is smaller, so the same memory holds more of it. Find where keeping more saves work:
+   - the share of requests each cache answers, and what a miss costs in CPU time, at several cache sizes;
+   - which results are thrown away and made again within a drive, and between two starts of the server;
+   - larger finished results worth keeping (whole worked-out cells, not their parts);
+   - compression for data that is kept but rarely read (memory and disk), measured as MB saved against ms to unpack.
+5. **Judge by** CPU, time until the world is ready and frame spikes for a car player, at a fixed memory limit. Try each idea on recorded jobs first.
+
+Known starting points: map cells and plans made again after a small cache drops them (plans are held to 24 MB now), the same tables worked out once in each
+process, and fewer processes with more threads.
 
 ## What was already there, and what is ours
 
