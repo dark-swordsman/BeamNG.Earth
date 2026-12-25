@@ -123,8 +123,10 @@ Measured on the recorded Chicago jobs, one road process and one block process, e
 | + the first 8 of today (2 runs) | 6,707 / 6,398 | 4,929 / 4,806 | 639 / 634 |
 | + the next 7, limits not all in yet (1 run) | 6,135 | 4,607 | 635 |
 | + the other limits (1 run) | 6,020 | 4,548 | 640 |
+| + slim station rows, id and range rows (2 runs, with a memory probe on, which adds to peak and CPU) | 6,228 / 6,395 | 4,331 / 4,405 | 663 / 665 |
+| + graphics driver's small blocks, longer table limits (2 runs) | 5,416 / 5,263 | 4,134 / 4,019 | 627 / 637 |
 
-Two runs with the same switches differ by up to 300 MB at the peak and 120 MB in the mean, so the last two rows are too close to tell apart.
+Two runs with the same switches differ by up to 300 MB at the peak and 120 MB in the mean, so the third and fourth rows are too close to tell apart.
 
 **What the first scan missed.** It counted Python objects and arrays. Memory held inside our native code didn't show, and was part of the 2,000 MB "other".
 A profile of the memory allocator (jemalloc's, by function) names it: text buffers with spare room, and road pieces in
