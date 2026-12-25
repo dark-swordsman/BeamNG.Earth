@@ -115,6 +115,17 @@ Measured on the recorded Chicago jobs, one road process and one block process, e
 
 (Each row was measured against the row before it, in its own session, so the starting numbers differ a little.)
 
+**Whole runs, cold Chicago at an 8 GB limit** (LAN test PC, i7-7700K, fixed 300 s, no errors in any run). Memory is the sum over all server processes.
+
+| Switches | Peak MB | Mean MB | CPU core-s |
+|---|---|---|---|
+| The 68 older ones (2 runs) | 6,943 / 6,861 | 5,346 / 5,279 | 628 / 630 |
+| + the first 8 of today (2 runs) | 6,707 / 6,398 | 4,929 / 4,806 | 639 / 634 |
+| + the next 7, limits not all in yet (1 run) | 6,135 | 4,607 | 635 |
+| + the other limits (1 run) | 6,020 | 4,548 | 640 |
+
+Two runs with the same switches differ by up to 300 MB at the peak and 120 MB in the mean, so the last two rows are too close to tell apart.
+
 **What the first scan missed.** It counted Python objects and arrays. Memory held inside our native code didn't show, and was part of the 2,000 MB "other".
 A profile of the memory allocator (jemalloc's, by function) names it: text buffers with spare room, and road pieces in
 [cip.py](../../server/cip.py) kept after their layer was made. Fixing both was most of the last two rows: native memory in use fell from 680 to 484 MB in a
