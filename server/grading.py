@@ -2678,6 +2678,14 @@ class _Planner:
                 if not self.shared.has(key):
                     deleg(key)
             except Exception as e:
+                if PLAN_LEAVE and type(e).__name__ == "Abandoned":
+                    # (a cell round a place a teleport left, Server.cell_home: not planned here instead; the server's
+                    # threads read it as one whose data could not be fetched: made short, asked again)
+                    import revisit
+                    revisit.fault(here=True)
+                    _note_plans(key, False)
+                    _GAPS.n = getattr(_GAPS, "n", 0) + 1
+                    return []
                 log.debug("grading: cell %s's plans not made elsewhere: %s: %s", key, type(e).__name__, e)
         shared, mine = (self.shared.claim(key) if self.shared is not None else (None, False))
         pt = None                   # (BNGE_JOBTRACE: this cell planned here, its "plan" record)

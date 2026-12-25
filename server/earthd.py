@@ -830,6 +830,7 @@ PLAN_ELSEWHERE = os.environ.get("BNE_PLAN_ELSEWHERE", "on") != "off"
 FIRST_FANOUT = os.environ.get("BNE_FIRST_FANOUT", "on") != "off"   # (Server.plan_first; off: the block's process plans them)
 FIRST_FANOUT_CPUS = 8       # threads the server's processes may run on (server_threads) for plan_first to hand cells out
 WARM_SPLIT = os.environ.get("BNE_WARM_SPLIT", "on") != "off"     # (Server.warm_roads; off: both lanes plan ahead)
+CELL_HOME_M = 100e3         # m from an anchor its road plans reach at most, by far (Server.cell_home)
 PLAN_ELSEWHERE_S = 120.0    # s a cell's plans are waited for from there before they are made here after all
 LANE_REQUEST, LANE_PREFETCH = 0, 1     # Server.block_pools: the blocks the mod asks for / the prefetch
 # A block whose deck seat was built from stand-in inputs (seatComplete False) is built again later (Server._hm_done,
@@ -4630,6 +4631,28 @@ class Server:
                 anchor.grader = grader       # publish only after a pinned bundle passed compatibility checks
             return anchor.grader
 
+    def cell_home(self, key):
+        """(BNGE_PLAN_LEAVE) The anchor map cell key is planned for: the nearest one a connection is on, prepares or
+        pins, within CELL_HOME_M; None when neither such an anchor nor one a teleport left is that near. Raises
+        pools.Abandoned when only an anchor a teleport left is: the cell is of a place nobody is at."""
+        held = set()
+        for c in list(getattr(self, "connections", ())):
+            held.update((getattr(c, "active", None), getattr(c, "preparing_aid", None)), getattr(c, "anchor_pins", ()))
+        la, lo = mapcells.CellKey(int(key[0]), int(key[1]), int(key[2])).center()
+        near, left = None, False
+        for aid, a in sorted(list(self.anchors.items())):
+            dlon = (a.lon - lo + 180.0) % 360.0 - 180.0
+            d = 111320.0 * dmath.hypot(a.lat - la, dlon * dmath.cos(math.radians(la)))
+            if d > CELL_HOME_M:
+                continue
+            if aid in held and not Server.is_abandoned(self, aid):
+                near = (d, aid) if near is None or d < near[0] else near
+            elif Server.is_abandoned(self, aid):    # (still the active one until the new place is ready)
+                left = True
+        if near is None and left:
+            raise poolsmod.Abandoned()
+        return None if near is None else near[1]
+
     def plan_elsewhere(self, key):
         """grading.PlanStore.delegate of this process: cell key's plans made by the prefetch lane's block process
         (blockworker.plan_cell; its own interpreter, the plans read back from the run's plan cache), waited for here.
@@ -4639,8 +4662,12 @@ class Server:
         at = getattr(self, "_plan_anchor", None)
         if at is None or at[0] is None or len(bp) <= LANE_PREFETCH or bp[LANE_PREFETCH][0] is bp[LANE_REQUEST][0]:
             return False
+        home = ()
+        if gradingmod.PLAN_LEAVE:       # (a teleport's first block waits in this lane's queue)
+            home = Server.cell_home(self, key)
+            home = () if home is None else ((self.out_dir, home),)
         fut = bp[LANE_PREFETCH][0].submit(blockworker.plan_cell, at[0], at[1], at[2],
-                                          (int(key[0]), int(key[1]), int(key[2])))
+                                          (int(key[0]), int(key[1]), int(key[2])), *home)
         sched = v2host.active()
         if sched is not None:       # (BNE_V2_HOST: no slot held meanwhile; the plan inherits this job's urgency)
             return bool(sched.wait(fut, PLAN_ELSEWHERE_S))

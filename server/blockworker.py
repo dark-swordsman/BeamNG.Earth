@@ -773,15 +773,35 @@ def _warm_loop():
 
 
 
-def plan_cell(aid, lat, lon, key):
+class _leave_check:
+    """(BNGE_PLAN_LEAVE; off: nothing) While a job for anchor aid runs, its road plans are given up once a teleport
+    leaves aid (grading._leave); its other steps and waits are not (_abandon_check)."""
+
+    def __init__(self, out_dir, aid):
+        self.on = gradingmod.PLAN_LEAVE and bool(out_dir)
+        self.out_dir, self.aid = out_dir, aid
+
+    def __enter__(self):
+        if self.on:
+            xproc.set_leave(lambda: abandoned(self.out_dir, self.aid))
+
+    def __exit__(self, *exc):
+        if self.on:
+            xproc.set_leave(None)
+        return False
+
+
+def plan_cell(aid, lat, lon, key, home=None):
     """Plan map cell key (z, x, y) for the server's own process (grading.PlanStore.delegate; aid, lat, lon: an anchor,
-    for the store's settings): True when its plans are in the run's plan cache after."""
+    for the store's settings): True when its plans are in the run's plan cache after. home (BNGE_PLAN_LEAVE): (the
+    session's folder, the anchor the cell is for): given up once a teleport leaves it."""
     import mapcells
     g, _ = _s.anchor(aid, lat, lon)
     if g is None or getattr(g, "store", None) is None or g.shared is None:
         return False
     k = mapcells.CellKey(int(key[0]), int(key[1]), int(key[2]))
-    g.store.planner_of_cell(k)._cell_plans(k)
+    with _leave_check(*(home or (None, None))):
+        g.store.planner_of_cell(k)._cell_plans(k)
     return g.shared.has(k)
 
 
@@ -1043,17 +1063,13 @@ def veg_geo_many(aid, lat, lon, zoom, tiles, out_dir, vfs_dir, flat=False):
     map cell this process has is ~10 ms; one job each, every one waited behind the road tiles in the pool's queue
     (Server.build_veg_geo)."""
     out = []
-    if gradingmod.PLAN_LEAVE:           # (its roads' plans given up once a teleport leaves aid: grading._leave)
-        xproc.set_leave(lambda: abandoned(out_dir, aid))
-    try:
+    with _leave_check(out_dir, aid):
         for gx, gy in tiles:
             try:
                 out.append(veg_geo(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, flat))
             except Exception as e:
                 import revisit
                 out.append(None if isinstance(e, revisit.StaleMiss) else e)
-    finally:
-        xproc.set_leave(None)
     return out
 
 def _take_pads(fuel_pads):
@@ -1569,6 +1585,12 @@ class _NavBand:
 
 
 def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph, rules):
+    """_navgraph, its road plans given up once a teleport leaves aid (BNGE_PLAN_LEAVE)."""
+    with _leave_check(out_dir, aid):
+        return _navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph, rules)
+
+
+def _navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph, rules):
     """earthd.Server.build_navgraph here (a road-tile process): the AI road graph around (x, y) written to out_dir;
     returns (vfs path, nodes, edges), in a road process (in the server's interpreter it cost 13 s of its CPU in a
     4-minute drive, 2026-10-20). Past NAV_GRADED_M the ground is graded only under cells planned already."""
@@ -5315,7 +5337,8 @@ def far_tile(aid, lat, lon, tile, zoom, q, ref_zoom, with_sink, layout, tex):
         if not quick:
             _keep_fin(k, built, tex, mask_here, got, lat, lon, revisit.taken(built.revisit_faults))
         return built, got
-    with revisit.scope() as f0:         # (this build's faults alone: revisit.scope)
+    # (this build's faults alone: revisit.scope)
+    with revisit.scope() as f0, _leave_check(os.path.dirname(tex["path"]), aid):
         built, got = _far_tile(aid, lat, lon, tile, zoom, q, ref_zoom, with_sink, layout, tex, mask)
     mask_here = getattr(built, "road_mask", None)       # (the render's own mask: _far_tile_, put_road_mask)
     if got is not None and revisit.ON and f0.complete and not quick:
