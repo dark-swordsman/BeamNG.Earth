@@ -3,6 +3,7 @@
 One line each: what it does, its switch, what it gained, its state, where to read more. Everything is **off by default** and has its own
 switch, so versions can be swapped, unless a line says otherwise. Longer list of the numbered changes:
 [flight-perf-changes.md](flight-perf-changes.md). How the results will be handed over: [handoff-plan.md](handoff-plan.md).
+**What data the server keeps and other ways to keep it: [server-data-guide.md](server-data-guide.md).**
 
 **State:** `drive` = measured in whole runs, number of runs in brackets · `isolated` = same output and timing shown for the part alone · `built`
 = unit tests only, no gain measured · `no gain` / `worse` = tried, leave off · `design` = not built.
