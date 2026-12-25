@@ -2428,6 +2428,8 @@ class MapData:
                                          or revisit.thread_lidar_faults() != read_lidar else "expires")
                 if textcodes.ON:
                     f = textcodes.layer(f)
+                if textcodes.EMPTY and layer == "roads":
+                    f = textcodes.thin(f)
                 if wc is not None:      # (the one stand-in mark covers fallback, OSM, lanes, faults and until)
                     f.__dict__["_bnge_wit"] = joinwit.end(wc, "_bnge_fallback" not in f.__dict__)
                     wc = None

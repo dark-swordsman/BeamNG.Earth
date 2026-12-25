@@ -28,6 +28,7 @@ import logging
 import os
 import threading
 import time
+import weakref
 import zlib
 
 import numpy as np
@@ -176,6 +177,9 @@ def decode(arrays, meta, copy=True):
     for k in meta["attrs"]:
         if k in meta["objs"]:
             o = meta["objs"][k]
+            if textcodes.EMPTY and not o["at"]:
+                f.attrs[k] = textcodes.empty(int(o["n"]))
+                continue
             col = np.full(int(o["n"]), None, object)
             fast._ef.road_cache_items(col, o["at"], o["v"], _array_value)
             f.attrs[k] = col
@@ -369,15 +373,62 @@ _busy = [0]
 _thread = []
 
 
+# BNGE_LAYER_ADOPT=1 (a fork experiment, with BNGE_SHARED_LAYERS): the process that made a layer goes over to the file it
+# wrote once it is there, as every process that reads it does: its arrays then are views of the mapping, one copy for all,
+# and its own are let go. Only an array still the one that was written is replaced.
+ADOPT = os.environ.get("BNGE_LAYER_ADOPT", "0") == "1"
+
+
+def _columns(f):
+    """(name in the file, array) of each of f's arrays that encode keeps as arrays."""
+    for name in ("ids", "kind", "part_off", "ring_off", "coord_off", "lonlat", "en", "own", "clipped"):
+        yield "f." + name, getattr(f, name)
+    for k, v in list(f.attrs.items()):
+        yield "a." + k, v
+    for k, r in list(f.rules.items()):
+        for col in ("feature", "value", "start", "end"):
+            yield f"r.{k}.{col}", getattr(r, col)
+
+
+def _adopt(got, own):
+    """The layer _prepare read (own: its weakref, its arrays then) reads the file _write made of it from now on."""
+    d, _want, table, raw, meta = got
+    f, had = own[0](), own[1]
+    if f is None:
+        return False
+    try:
+        arrays = _mapped(os.path.join(d, RAW), {"arrays": table, "size": len(raw), "crc": zlib.crc32(raw)})
+        if arrays is None:
+            return False
+        new = textcodes.joined(arrays, meta.get("text"))
+        for name, v in list(_columns(f)):
+            to = new.get(name)
+            if to is None or had.get(name) is not v or to.dtype != v.dtype or to.shape != v.shape:
+                continue
+            what, _, k = name.partition(".")
+            if what == "f":
+                setattr(f, k, to)
+            elif what == "a":
+                f.attrs[k] = to
+            else:
+                k, _, col = k.rpartition(".")
+                setattr(f.rules[k], col, to)
+        return True
+    except Exception as e:          # (its own arrays stay)
+        log.debug("road layer %s: not adopted: %s: %s", d, type(e).__name__, e)
+        return False
+
+
 def store_later(d, want, f, ctx, on_written=None):
     """store, its write on the writer thread (ASYNC; on_written(bytes) after it). The bytes written when written here
     (not ASYNC, or the queue full), else 0."""
     got = _prepare(d, want, f, ctx)
     if got is None:
         return 0
+    own = (weakref.ref(f), dict(_columns(f))) if ADOPT and _shared() else None
     with _cv:
         if ASYNC and len(_queue) < PENDING_MAX:
-            _queue.append((got, on_written))
+            _queue.append((got, on_written, own))
             if not _thread or not _thread[0].is_alive():
                 t = threading.Thread(target=_writer, daemon=True, name="roads-dec-write")
                 _thread[:] = [t]
@@ -385,6 +436,8 @@ def store_later(d, want, f, ctx, on_written=None):
             _cv.notify()
             return 0
     size = _write(*got)
+    if size and own:
+        _adopt(got, own)
     if size and on_written is not None:
         on_written(size)
     return size
@@ -395,11 +448,14 @@ def _writer():
         with _cv:
             while not _queue:
                 _cv.wait()
-            got, on_written = _queue.pop(0)
+            got, on_written, own = _queue.pop(0)
             _busy[0] += 1
             _writing.append(got[:2])
         try:
             size = _write(*got)
+            if size and own:
+                _adopt(got, own)
+            own = None
             if size and on_written is not None:
                 on_written(size)
         except Exception as e:      # (never the writer's end)
@@ -421,7 +477,7 @@ def after(d, want, fn):
     """Call fn() once this process's write of folder d under key want is over, on the writer thread; at once, here, when
     none is queued or being written (written already, or never)."""
     with _cv:
-        if (d, want) in _writing or any(g[0] == d and g[1] == want for g, _cb in _queue):
+        if (d, want) in _writing or any(g[0] == d and g[1] == want for g, *_x in _queue):
             _after.setdefault((d, want), []).append(fn)
             return False
     fn()
@@ -444,4 +500,4 @@ def flush(timeout=None):
 def pending(d, want):
     """Is a write of folder d under key want queued or being written in this process?"""
     with _cv:
-        return any(g[0] == d and g[1] == want for g, _cb in _queue)
+        return any(g[0] == d and g[1] == want for g, *_x in _queue)

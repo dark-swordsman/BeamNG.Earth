@@ -41,6 +41,7 @@ import fast
 import groundlines
 
 import jobtrace
+import layerkept
 import junctions
 import mapcells
 import mapgeom
@@ -3543,6 +3544,7 @@ def _lane_flow_ids(f):
     if got is None:
         import roadlanes
         got = f.__dict__["_lane_flow_ids"] = roadlanes.ucs4(f.ids)
+    layerkept.read(f, "_lane_flow_ids")
     return got
 
 

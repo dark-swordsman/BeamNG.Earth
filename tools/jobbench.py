@@ -275,6 +275,20 @@ def pick(cap, want, proc):
     return name, load(procs[name]), sorted(glob.glob(os.path.join(cap, f"job-{name}-*.pkl")))
 
 
+def memory(reset=False):
+    """{MB now resident, of it anonymous, the highest since the last reset} (Linux; {} elsewhere)."""
+    try:
+        with open("/proc/self/status") as f:
+            v = dict(l.split(":", 1) for l in f)
+        got = {n: int(v[k].split()[0]) >> 10 for n, k in (("rss", "VmRSS"), ("anon", "RssAnon"), ("high", "VmHWM"))}
+        if reset:
+            with open("/proc/self/clear_refs", "w") as f:
+                f.write("5")
+        return got
+    except (OSError, KeyError):
+        return {}
+
+
 def child(a):
     """The bench's own process: one recorded process's jobs, in order."""
     tree = os.path.abspath(a.tree)
@@ -296,6 +310,7 @@ def child(a):
     initargs[1] = True          # (offline)
     import pools
     pools._named_init(proc["pool"], proc["init"], *initargs)
+    mem = [memory(True)]
     recs, prof = [], None
     grabbed = grab(a.grab, a.grab_dir, a.grab_max) if a.grab else {}
     if a.profile:
@@ -314,6 +329,7 @@ def child(a):
         if prof:
             prof.disable()
         c, t = time.process_time() - c, time.perf_counter() - t
+        mem.append(memory(True))
         now = files(out)
         wrote = {}
         for f, st in now.items():
@@ -323,14 +339,20 @@ def child(a):
         had = now
         recs.append({"i": i, "kind": job_kind(r), "cpu": round(c, 4), "wall": round(t, 4), "error": err,
                      "result": digest(got, back), "parts": parts(got, back), "files": dict(sorted(wrote.items()))})
-        print(f"{i:4d} {recs[-1]['kind']:22s} {c:8.3f} s  {recs[-1]['result']} {len(wrote)} files {err or ''}"[:200], flush=True)
+        print(f"{i:4d} {recs[-1]['kind']:22s} {c:8.3f} s  {recs[-1]['result']} {len(wrote)} files "
+              f"{mem[-1]} {err or ''}"[:240], flush=True)
     if prof:
         prof.dump_stats(a.profile)
     for spec, c in grabbed.items():
         print(f"grabbed {spec}: {c}")
     import resource
+    peak = max([resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024, *(m.get("high", 0) for m in mem)])
+    if a.held:
+        sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+        import heldscan
+        heldscan.scan(a.held)
     with open(a.out, "w") as f:
-        json.dump({"proc": name, "env": a.env, "tree": tree, "peak_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
+        json.dump({"proc": name, "env": a.env, "tree": tree, "peak_mb": peak, "mem": mem,
                    "jobs": recs}, f, indent=1)
     sys.stdout.flush()
     os._exit(0)                 # (the workers' own daemon threads never hold it up)
@@ -365,6 +387,8 @@ def run(a):
             cmd.append("--only")
         if a.profile:
             cmd += ["--profile", os.path.abspath(a.profile)]
+        if a.held:
+            cmd += ["--held", os.path.abspath(a.held)]
         for kv in a.env:
             cmd += ["--env", kv]
         if a.grab:
@@ -441,6 +465,7 @@ def main():
         p.add_argument("--env", action="append", default=[], help="K=V; K= removes it")
         p.add_argument("--tree", default=os.path.dirname(HERE))
         p.add_argument("--profile")
+        p.add_argument("--held", help="FILE: what the process still holds after its jobs, by owner (heldscan.py)")
         p.add_argument("--drop", help="cache folders not copied, comma separated")
         p.add_argument("--tmp", help="where the working copy goes")
         p.add_argument("--work")

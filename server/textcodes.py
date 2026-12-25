@@ -173,6 +173,24 @@ def layer(f):
     return f
 
 
+EMPTY = os.environ.get("BNGE_EMPTY_COLUMNS", "0") == "1"      # (a fork experiment: empty)
+
+
+def empty(n):
+    """A column of n None as one None read n times (8 bytes, not 8 a row; read only)."""
+    return np.broadcast_to(np.full(1, None, object), (n,))
+
+
+def thin(f):
+    """Features f, its object columns that hold None alone as empty() ones, in place: most of the ~50 tag columns joined
+    to a road cell say nothing about any of its roads."""
+    for k, v in f.attrs.items():
+        if type(v) is np.ndarray and v.dtype == object and v.ndim == 1 and len(v) > 1 and v.strides[0] \
+                and v[0] is None and v[-1] is None and not any(x is not None for x in v.tolist()):
+            f.attrs[k] = empty(len(v))
+    return f
+
+
 def lean(arrays):
     """A layer's {name: array} with its text columns coded, or arrays itself where none is. The others that are views
     of the buffer the texts lay in are copied out, or it would live on (tagcolumn.lean)."""

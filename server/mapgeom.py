@@ -24,6 +24,7 @@ import numpy as np
 import dnp
 
 import geodesy
+import layerkept
 
 _ENU_G2E = geodesy.EnuFrame.geodetic_to_enu    # (Features.xy_in: frames converting as EnuFrame does)
 
@@ -138,6 +139,7 @@ class Features:
                 ecef = self.__dict__.get("_ecef")
                 if ecef is None:
                     ecef = self.__dict__["_ecef"] = fast._ef.lonlat_to_ecef(self.lonlat)
+                layerkept.read(self, "_ecef")
                 got = fast._ef.ecef_to_frame(ecef, frame.origin, frame.rot)
             else:
                 e, n, _ = frame.geodetic_to_enu(self.lonlat[:, 1], self.lonlat[:, 0], 0.0)

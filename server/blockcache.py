@@ -136,6 +136,9 @@ _ENV_IGNORED = frozenset({
     "BNGE_BLOCKCACHE", "BNGE_BLOCKCACHE_MB", "BNGE_PLAN_RUN", "BNGE_ROADZ_SESSION", "BNGE_TRACEMALLOC", "BNGE_SAMPLE",
     "BNGE_STACK_DUMP_S", "BNGE_NETLOG", "BNGE_NETSTATE", "BNGE_DEM_STATS", "BNGE_FACTS_LOG", "BNGE_SPECS_LOG", "BNGE_SPECS_KEEP_RULE", "BNGE_RUNWAY_DTD_MEMO", "BNGE_RUNWAY_DTD_BAND",
     "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_COUNT_LEAN", "BNGE_L0_OWN_CELLS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS",
+    "BNGE_LAYER_KEPT",        # (layerkept: cheap tables only on the layers read last, the same tables)
+    "BNGE_LAYER_ADOPT",       # (roadlayercache: a layer just written reads its arrays from the file, the same bytes)
+    "BNGE_EMPTY_COLUMNS",     # (textcodes: a column of None alone as one value, the same column)
     "BNGE_ROAD_ENDS",         # (roads: which roads end at a point, as numbers, the same answers)
     "BNGE_TEXT_CODES",        # (textcodes: a layer's text columns as their distinct texts, the same values)
     "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT",
