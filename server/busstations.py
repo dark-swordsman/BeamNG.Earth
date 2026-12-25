@@ -6,6 +6,7 @@ owns its geometry and the per-layout memos shared by mesh, sign and furniture ca
 import logging
 import os
 import threading
+import weakref
 from collections import OrderedDict
 
 import numpy as np
@@ -34,11 +35,36 @@ def items_from_layers(frame, layers, hub_xy=(0.0, 0.0), radius=260.0):
     return out
 
 
+# (fork experiment BNGE_BUS_ITEMS_KEPT=n: the rows _item_memo keeps, on the n cells' layers last read only, not on every layer
+# as long as the map keeps it: 33-44 MB in every process of a downtown drive. A dropped row is made again when asked for.)
+try:
+    ITEMS_KEPT = max(0, int(os.environ.get("BNGE_BUS_ITEMS_KEPT") or 0))
+except ValueError:
+    ITEMS_KEPT = 0
+_kept_rows = OrderedDict()          # id(layer) -> weakref to it, least recently read first
+_kept_lock = threading.Lock()
+
+
+def _keep_rows(feats):
+    """feats' rows were read now: those of the layers read longest ago, past ITEMS_KEPT, dropped."""
+    out = []
+    with _kept_lock:
+        _kept_rows.pop(id(feats), None)
+        _kept_rows[id(feats)] = weakref.ref(feats)
+        while len(_kept_rows) > ITEMS_KEPT:
+            out.append(_kept_rows.popitem(last=False)[1]())
+    for old in out:
+        if old is not None and old is not feats:
+            old.__dict__.pop("_bs_items", None)     # (a reader in the middle of it keeps its own hold on the dict)
+
+
 def _item_memo(feats):
     """Frame-independent rows kept with the cell's Features, new when a column or rule table it reads was replaced
     since (levelways.promote's class column, a join's): the columns themselves are its key, by identity."""
     if not hasattr(feats, "__dict__"):
         return {}
+    if ITEMS_KEPT:
+        _keep_rows(feats)
     a = feats.attrs
     sig = tuple(a.get(k) for k in ("class", "subtype", "name", "tags", "height", "min_height", "num_floors",
                                    "roof_shape", "surface", "basic_category", "taxonomy", "subclass", "roof_color",

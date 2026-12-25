@@ -57,6 +57,7 @@ Same scenery and same picture as the original once loaded; standing fps unchange
 | Finished road layers shared by all workers | `BNGE_SHARED_LAYERS` | ~200-350 MB private memory (estimate) | isolated | [09](server-ram-09-shared-store.md) |
 | Remembered answers counted in the map cache's limit | `BNGE_MAP_COUNT_MEMOS` | none, +6 % CPU | no gain | [01](server-ram-01-what-fills-it.md) |
 | That counting held to 0.5 % of the time | `BNGE_MAP_COUNT_LEAN` | counting took ~50 of ~1,190 CPU-s in a profiled 8 GB drive | built | this line |
+| Station rows kept for the last 6 map layers only | `BNGE_BUS_ITEMS_KEPT=6` | 44 -> 7 MB held in a road process, but +2 s CPU in 60 jobs and the same peak | no gain | this line |
 | Shared arrays not counted in the map cache's limit | `BNGE_MAP_MAPPED_FREE` | not measured alone | built | [07](server-ram-07-sharing-road-layers.md) |
 | Freed blocks returned at once / trim more often | `BNGE_MMAP_KB`, `BNGE_TRIM_S` | not measured alone | built | [06](server-ram-06-bounds.md) |
 

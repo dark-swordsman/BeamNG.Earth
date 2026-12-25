@@ -214,6 +214,7 @@ _ENV_IGNORED = frozenset({
     "BNGE_SHADE_GRID",    # (genground: the shade step reads the texel grid the step before it made, the same photo)
     "BNGE_CHAIN_SHARE",    # (chainshare: a chain solved by one process of the run read by the others, the same chain)
     "BNGE_LEAN_SETS",    # (grading: merged plan sets held small and read near the asked points only, the same heights)
+    "BNGE_BUS_ITEMS_KEPT",    # (busstations: the rows bus and railway station layouts read are kept for the last n map layers only, made again otherwise: the same rows)
     "BNGE_HALVES_KEPT",    # (groundlines: a tunnel chain's ground road widths gathered once per chain, the same floors)
     "BNGE_QUICK_CLEAR",    # (bldclear.rs: a footprint's samples measured once against the roads, the same outlines)
     "BNGE_POINT_CELLS",    # (pointcells: the map cells, planning region and decks many points lie near found in one Rust pass, the same answers)
