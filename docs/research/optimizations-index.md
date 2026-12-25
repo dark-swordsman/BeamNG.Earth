@@ -26,8 +26,9 @@ other):
 | The setup above + shared work and shared store | 6.8 GB | 907 core-s |
 | + ground, photos, far tiles, railways | 7.1 GB | 827 |
 | + roads, signs, traffic graph, chains | 7.3, 7.2 GB | 726, 723 (the same run twice) |
-| the same, without railways | 6.7 GB | 668 (-8 %) |
-| the same, without buildings | 7.2 GB | 631 (-13 %) |
+| + main process, ground planning (smaller merged plans) | 7.0, 7.0 GB | 681, 671 |
+| the third version, without railways | 6.7 GB | 668 (-8 %) |
+| the third version, without buildings | 7.2 GB | 631 (-13 %) |
 
 Same scenery and same picture as the original once loaded; standing fps unchanged ([game-smooth-03](game-smooth-03-memory-setup-in-game.md)).
 
