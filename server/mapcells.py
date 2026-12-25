@@ -29,6 +29,7 @@ from typing import NamedTuple
 import numpy as np
 import dmath
 import dnp
+import pointcells
 
 ZOOM = 14
 MAX_LAT = 85.0511287798066          # Web-Mercator latitude limit (y in [0, 2**z))
@@ -261,6 +262,10 @@ def cells_near_points(lat, lon, pad_lat, pad_lon, z=ZOOM):
     lon = np.asarray(lon, np.float64).ravel()
     if not lat.size:
         return []
+    if pointcells.ON:
+        got = pointcells.near_cells(lat, lon, pad_lat, pad_lon, z)
+        if got is not None:
+            return [CellKey(z, x, y) for y, x in got]
     x0, y1 = tile_xy(lat - pad_lat, lon - pad_lon, z)
     x1, y0 = tile_xy(lat + pad_lat, lon + pad_lon, z)
     ix0, ix1 = np.floor(x0).astype(np.int64), np.floor(x1).astype(np.int64)

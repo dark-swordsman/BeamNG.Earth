@@ -44,9 +44,11 @@ import nativemaths
 
 import bumps
 import coverboxes
+import deckshare
 import drivefeat
 import mapcells
 import memcaps
+import pointcells
 import racedig
 import railways as railwaysmod
 import roads as roadsmod
@@ -5893,6 +5895,21 @@ class _Planner:
         (_deck_pack_cells)."""
         if not DECK_GROUND_ON:
             return []
+        patches = deckshare.cell(self, key, self._cell_decks_made) if deckshare.ON else self._cell_decks_made(key)
+        return [(k, p[0], p[1], p[2]) for k, p in sorted((patches or {}).items()) if p is not None]
+
+    def _deck_patches_take(self, got):
+        """Complete corrections another process made (deckshare: {deck key: patch or None}) among this one's own."""
+        with self.lock:
+            memo = self.__dict__.setdefault("_dg_memo", OrderedDict())
+            for k, p in got.items():
+                memo.setdefault(k, p)
+                memo.move_to_end(k)
+            while len(memo) > DECK_GROUND_KEPT:
+                memo.popitem(last=False)
+
+    def _cell_decks_made(self, key):
+        """_cell_deck_patches' {deck key: patch or None} of every deck within reach, made here; None: it failed."""
         try:
             lon0, lat0, lon1, lat1 = (float(v) for v in key.bounds())
             keys = self._cells_round(np.array([lat0, lat1]), np.array([lon0, lon1]),
@@ -5908,15 +5925,14 @@ class _Planner:
             x0, y0, x1, y1 = ce.min() - r, cn.min() - r, ce.max() + r, cn.max() + r
             decks = {k: (ln, h) for k, (ln, h) in decks.items()
                      if ln[:, 0].max() >= x0 and ln[:, 1].max() >= y0 and ln[:, 0].min() <= x1 and ln[:, 1].min() <= y1}
-            patches = self._deck_patches(decks, seen)
+            return self._deck_patches(decks, seen)
         except Exception as e:      # (the elevation as it is there rather than no plans; what is planned on it short)
             if type(e).__name__ == "Abandoned":
                 raise
             log.debug("grading: deck ground of cell %s: %s: %s", key, type(e).__name__, e)
             import revisit
             revisit.fault(here=True)
-            return []
-        return [(k, p[0], p[1], p[2]) for k, p in sorted(patches.items()) if p is not None]
+            return None
 
     def _portal_cell_decks(self, key):
         """(cell key's corrected decks (_cell_deck_patches), whether they are kept) for a tunnel portal's ground (apply
@@ -6062,9 +6078,12 @@ class _Planner:
             return None
         e, n, _ = self.frame.geodetic_to_enu(lat, lon, 0.0)
         e, n = np.asarray(e, np.float64), np.asarray(n, np.float64)
-        hit = np.flatnonzero((boxes[:, 2] >= e.min() - r) & (boxes[:, 3] >= n.min() - r) & (boxes[:, 0] <= e.max() + r)
-                             & (boxes[:, 1] <= n.max() + r))
-        if len(hit) and len(e) > 1:     # (a deck within r of one of the points, not only of their box)
+        if pointcells.ON:
+            hit = pointcells.boxes_near(boxes, e, n, r)
+        else:
+            hit = np.flatnonzero((boxes[:, 2] >= e.min() - r) & (boxes[:, 3] >= n.min() - r)
+                                 & (boxes[:, 0] <= e.max() + r) & (boxes[:, 1] <= n.max() + r))
+        if len(hit) and len(e) > 1 and not pointcells.ON:   # (a deck within r of one of the points, not only of their box)
             b = boxes[hit]
             near = ((e[None, :] >= b[:, :1] - r) & (e[None, :] <= b[:, 2:3] + r) & (n[None, :] >= b[:, 1:2] - r)
                     & (n[None, :] <= b[:, 3:4] + r)).any(axis=1)
@@ -8198,6 +8217,8 @@ class _Planner:
         with self.lock:
             secs = [o for key in keys for o in self.opens.get(key, ())]
         out, seen = [], set()
+        if pointcells.ON and secs:      # (the points' box once, not again for every section)
+            lat, lon = np.array([lat.min(), lat.max()]), np.array([lon.min(), lon.max()])
         for xy, spec in secs:
             k = (round(float(xy[0, 0]), 2), round(float(xy[0, 1]), 2), len(xy))
             if k in seen:
@@ -8626,6 +8647,10 @@ class PlanStore:
         import geotiles
         lat = np.asarray(lat, np.float64).ravel()
         lon = np.asarray(lon, np.float64).ravel()
+        if pointcells.ON:
+            one = pointcells.one_tile(lat, lon, geotiles.PLAN_Z)
+            if one is not None:
+                return [(self.planner(one), None)]
         rx, ry = geotiles.region_of(lat, lon)
         rx, ry = np.atleast_1d(rx), np.atleast_1d(ry)
         if len(rx) and (rx == rx[0]).all() and (ry == ry[0]).all():

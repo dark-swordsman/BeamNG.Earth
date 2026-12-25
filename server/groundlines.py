@@ -14,6 +14,10 @@ import numpy as np
 
 ON = os.environ.get("BNGE_TUNNEL_LINES", "").strip().lower() in ("1", "on", "true", "yes")
 EPS = 1e-3              # m: room on the box tests (far above the rounding of the distances)
+# BNGE_HALVES_KEPT=1 (fork experiment, off): halved's arrays kept with the pack while the half widths stay as they were
+# (every part of a chain asks for them, and gathering a city's 4,000 lines again was over half of that step's time). With
+# BNGE_TUNNEL_LINES; gone with the pack, at the chain's end.
+HALVES_KEPT = os.environ.get("BNGE_HALVES_KEPT", "").strip().lower() in ("1", "on", "true", "yes")
 KEPT = 2                # packs kept a thread (a chain's ground, and its copy with the nodes' cells: _chain_pins)
 
 _tls = threading.local()
@@ -39,6 +43,7 @@ class Pack:
             at = self.starts[full]
             self.lo[full], self.hi[full] = np.minimum.reduceat(self.pts, at), np.maximum.reduceat(self.pts, at)
         self._ends = None
+        self.halves = {}        # two -> (the keys' half widths, halved's answer) (BNGE_HALVES_KEPT)
 
     def ends(self):
         """(line indices, their ends (n, 2, 2)) of the "g" keys' lines of 2 points and more, in the sorted keys' order."""
@@ -120,6 +125,15 @@ def halved(ground, halves, two):
     2 points and more only): what the kernels take."""
     p = pack(ground)
     hw = [halves.get(k) for k in p.keys]
+    if HALVES_KEPT:
+        got = p.halves.get(two)
+        if got is None or got[0] != hw:
+            got = p.halves[two] = (hw, _halved(p, hw, two))
+        return got[1]
+    return _halved(p, hw, two)
+
+
+def _halved(p, hw, two):
     keep = np.array([h is not None for h in hw], bool)[p.key] if len(p.key) else np.zeros(0, bool)
     if two:
         keep &= p.lens >= 2
