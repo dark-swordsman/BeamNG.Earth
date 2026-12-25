@@ -351,6 +351,11 @@ ROADS_ONCE_S = 3.0
 # BNGE_LANE_JOINTS=1 (a fork experiment): the joints a cell's lane split asks its neighbours for, shared by the run's
 # processes (lanejoints.py). Off: every process reads and joins the neighbours for them.
 LANE_JOINTS = os.environ.get("BNGE_LANE_JOINTS", "0") == "1"
+# BNE_RAILWAYS=off: a world without railways, for speed (a player's choice, not a fix): the lines are taken out of the
+# roads layer where it is decoded (without_rails), so no track, bed, embankment, crossing or rail bridge is planned or
+# built anywhere after it, and railstations lays no stations. The maps on screen still draw the lines (they read the
+# cells' files). Another world, so a BNE_* switch: in every cache key through revisit's switches. On by default.
+RAILWAYS = os.environ.get("BNE_RAILWAYS", "on").strip().lower() not in ("off", "0", "false")
 MEM_MB = 256        # (192 before 2026-11-10: with places slimmed, a Manhattan 3x3 build still reads ~97 roads layers,
                     # ~341 MB: 256 cut cold road tiles' instructions 3.7 / 2.5 / 1.7 % at Manhattan / Munich / Fells Point
                     # for +45-57 MB peak RSS; budget.py's small machines of 14 GB or more keep SMALL_MAPDATA_MB, the smaller ones SMALL_LOW_MAPDATA_MB / TINY / LEAN)
@@ -668,6 +673,25 @@ def _short_mark_stale(f):
     or longer? (tq456 C1: nothing made on it is kept, so the map data decodes it again when it is next asked)"""
     h = getattr(f, "__dict__", {}).get("_bnge_short")
     return h is not None and h[0] is not None and time.monotonic() - h[0] >= STAND_IN_S
+
+
+def without_rails(f):
+    """The roads layer f without its rail segments and level crossing nodes (RAILWAYS); f itself when it has neither.
+    The joins' state goes with it (lanesections.KEPT)."""
+    sub = f.attrs.get("subtype")
+    rail = np.asarray(sub).astype(str) == "rail" if sub is not None and len(f) else np.zeros(len(f), bool)
+    if not rail.any() and not f.__dict__.get("_rail_nodes"):
+        return f
+    out = f
+    if rail.any():
+        import lanesections
+        out = mapgeom.take(f, ~rail)
+        for k in lanesections.KEPT + ("_osm_built", "_road_revision"):
+            if k in f.__dict__:
+                out.__dict__[k] = f.__dict__[k]
+    if "_rail_nodes" in out.__dict__:
+        out.__dict__["_rail_nodes"] = []
+    return out
 
 
 def _layer_stale(f):
@@ -2338,6 +2362,8 @@ class MapData:
                             and revisit.thread_lidar_faults() == read_lidar and rd.until is None):
                         self._joints_put(_key(key), layer, f, jb, jo, jk)
                     f = levelways.promote(f, frame)         # (a street mapped as a footway over a level crossing: a road)
+                    if not RAILWAYS:
+                        f = without_rails(f)
                     # (a merged highway's own lane sections as their own pieces, before the bends are rounded:
                     # lanesections.py, from PR #880)
                     ctx, bad = [], []

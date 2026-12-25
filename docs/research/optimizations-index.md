@@ -127,14 +127,14 @@ Test inputs and what is not covered: the table in [cpu-02](server-cpu-02-ground.
 ## Cost by feature: what a player could switch off
 
 For players who would trade quality for speed. CPU of one traced first-visit drive (cold downtown Chicago in the game, 1 run, 8 GB
-setup), so rough. "Own switch" was checked in the server's options (`server/earthargs.py`) only, not in the in-game menu.
+setup), so rough. Switches: the server's options (`server/earthargs.py`) and the mod's settings (`settings.lua`), both checked.
 
 | Feature | CPU | Own switch today | What is lost |
 |---|---|---|---|
 | Traffic road graph | 160 s | `--traffic` | Where AI cars can drive |
-| Highway signs | 86 s | none found | Signs |
-| Trees | at least 18 s | `--trees` | Trees |
-| Railways | not known; may be large in ground planning | none found | Tracks and the ground shaped for them |
+| Signs (all kinds together) | 86 s | in the game's settings: highway, direction, town and road signs | Signs |
+| Trees | at least 18 s | `--trees` (server); amount and distance in the menu | Trees |
+| Railways | downtown Chicago, recorded jobs, 1 run each: road tiles 65.3 → 55.1 s (17 jobs), ground plans 25.5 → 21.6 s (4 jobs) | **new:** `BNE_RAILWAYS=off` (in the cache keys; not in the menu yet) | Tracks, stations, crossings, and the ground shaped for them |
 | Distant scenery | about 210 s | `--far-radius` (distance) | View distance |
 | Buildings | inside the road tiles' 302 s, not split out | `--buildings` | Buildings |
 
