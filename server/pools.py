@@ -13,6 +13,7 @@ import jobcapture
 import jobtrace
 import sampler
 import memcaps
+import memprobe
 import logging
 import maprelease
 import os
@@ -275,8 +276,13 @@ def _named_init(name, init, *initargs):
         jobcapture.process(name, init, initargs)
     memcaps.set_role(name)          # (its caches' caps by the pool it serves)
     memcaps.start_log()
+    if memprobe.ON:                 # (BNGE_MEMPROBE, debug: this process's memory)
+        memprobe.stage(name, "spawned")
     if init is not None:
         init(*initargs)
+    if memprobe.ON:
+        memprobe.stage(name, "ready")
+        memprobe.start(name)
 
 
 # s a job may run in a worker before the worker writes every thread's stack to its stderr (the app's server.log), once,
@@ -299,6 +305,10 @@ def _arm_dump():
 
 
 def _call(fn, args, kwargs):
+    return memprobe.job(_call_run, fn, args, kwargs) if memprobe.ON else _call_run(fn, args, kwargs)
+
+
+def _call_run(fn, args, kwargs):
     """A job in the worker, then its memory ceiling (budget.maybe_shed: on a small machine a worker over it drops its
     caches between jobs); never during an idle shed (budget.JOB_LOCK), whose clock it starts again. A job still running
     after HUNG_DUMP_S writes the worker's stacks (_arm_dump)."""

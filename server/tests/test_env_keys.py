@@ -168,6 +168,9 @@ NO_OUTPUT = {
     "BNGE_JOBTRACE": "tq384's opt-in job trace (jobtrace.py): records only; no argument, order, lock or output "
                      "reads it",
     "BNGE_MEMATTR_S": "memory attribution",
+    "BNGE_MEMPROBE": "memory attribution (memprobe.py)",
+    "BNGE_MEMPROBE_LIGHT": "memprobe.py: counters only",
+    "BNGE_NO_THP": "huge pages off (memory test)",
     "BNGE_SAMPLE": "a sampling profiler",
     "BNGE_STACK_DUMP_S": "stack dumps",
     "BNGE_TRACEMALLOC": "memory tracing",
@@ -371,6 +374,9 @@ ENV_INVENTORY = {
     "BNGE_LOW_FREE_GB": (ROUTE, "budget: the free memory threshold (A/B)"),
     "BNGE_MAX_RAM_GB": (ROUTE, "cpupin/budget: the RAM cap (set by cpupin)"),
     "BNGE_MEMATTR_S": (ROUTE, "memory attribution in the log"),
+    "BNGE_MEMPROBE": (ROUTE, "memprobe.py (debug, set by no start): the memory records' directory"),
+    "BNGE_MEMPROBE_LIGHT": (ROUTE, "memprobe.py (debug): counters only"),
+    "BNGE_NO_THP": (ROUTE, "earthd (debug, set by no start): huge pages off"),
     "BNGE_MEMTABLE": (ROUTE, "budget: the run's shared memory table name"),
     "BNGE_MEMWATCH": (ROUTE, "memwatch on or off"),
     "BNGE_MEMWATCH_S": (ROUTE, "memwatch's check cadence"),
@@ -607,7 +613,7 @@ NEW_ROUTE = frozenset({"BNGE_MEM_CAPS", "BNGE_MEM_CAP_MB", "BNGE_MEM_ADMIT", "BN
                        "BNGE_SHARED_TABLES", "BNGE_MAP_RELEASE", "BNGE_MAP_COUNT_MEMOS", "BNGE_MAP_MAPPED_FREE", "BNGE_CIP_LEAN", "BNGE_LAZY_TAGS", "BNGE_PLACES_BUS", "BNGE_ROADS_SPLIT_KEPT", "BNGE_NEAR_KEPT", "BNGE_BLOCK_VERIFY", "BNGE_PIN_HOLD_DAYS", "BNGE_KEY_WHY", "BNGE_NAV_STATS", "BNGE_STATION_REACH", "BNGE_SIGN_BOXES", "BNGE_TUNNEL_LINES", "BNGE_DECK_GEOM", "BNGE_NATIVE_MATHS", "BNGE_TAG_ROWS", "BNGE_RAMPS_NEAR", "BNGE_PROPS_NEAR", "BNGE_SIGNAL_SPOTS", "BNGE_BOARD_EDGES", "BNGE_END_PAIRS", "BNGE_LIMIT_BOXES", "BNGE_CHAIN_SHARE", "BNGE_LEAN_SETS", "BNGE_DECK_SHARE", "BNGE_POINT_CELLS", "BNGE_HALVES_KEPT", "BNGE_BUS_ITEMS_KEPT", "BNGE_QUICK_CLEAR", "BNGE_PLAN_LEAVE", "BNGE_ROADS_AHEAD", "BNGE_LIVE_LATE", "BNGE_LATE_PROCS", "BNGE_ROAD_SLOTS", "BNGE_BRIDGE_LANE", "BNGE_JOBTRACE", "BNGE_SKIN_KEY_SHOWN", "BNGE_JOB_CPU", "BNGE_JOB_CAPTURE", "BNGE_TUNNEL_SPOT", "BNGE_COVER_BOXES", "BNGE_RIVER_CLEAR", "BNGE_MEMWATCH_LIGHT", "BNGE_LANE_ROWS", "BNGE_LANE_JOINTS", "BNGE_ROADS_ONCE", "BNGE_SKIN_STATE_HOLD", "BNGE_SEA_WINDOWS", "BNGE_SEA_ONCE", "BNGE_SHARED_DEM", "BNGE_SHARED_LAYERS", "BNGE_MAP_COUNT_LEAN", "BNGE_L0_OWN_CELLS", "BNGE_RAIL_BRIDGE_MEMO", "BNGE_RAIL_SHORT_JOB", "BNGE_VEG_ONCE", "BNGE_GROUND_LAYER_MEMO", "BNGE_FAST_KERNELS", "BNGE_FAST_PNG", "BNGE_LOTS_AT_ONCE", "BNGE_FAR_SQ_ONCE", "BNGE_GORES_NEAR",
                        "BNGE_PHOTO_FETCH_RAW", "BNGE_STREET_BOXES", "BNGE_VEG_HALVES", "BNGE_SNOW_GROUND", "BNGE_SHADE_GRID",
                        "BNGE_JOBTRACE_RUN", "BNGE_SHORT_CLIMB", "BNGE_MAPDATA_MB", "BNGE_DEM_LEDGER_KEY",
-                       "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS"})
+                       "BNGE_LOCKS_LOCAL", "BNGE_XPROC_LOCAL", "BNGE_XPROC_ROOT", "BNGE_DEC_STATS", "BNGE_MEMPROBE", "BNGE_MEMPROBE_LIGHT", "BNGE_NO_THP"})
 # 1.11.0's _ENV_IGNORED (v1.11.0-beta, a335e9730), frozen: the rest of the set must stay exactly this.
 A335_IGNORED = frozenset({
     "BNGE_AHEAD_BATCH", "BNGE_BAKE_FETCH", "BNGE_BLOCKCACHE", "BNGE_BLOCKCACHE_MB", "BNGE_BLOCK_NOTE_LOG", "BNGE_BUDGET",
