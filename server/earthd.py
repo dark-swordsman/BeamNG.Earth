@@ -833,6 +833,27 @@ FIRST_FANOUT_CPUS = 8       # threads the server's processes may run on (server_
 WARM_SPLIT = os.environ.get("BNE_WARM_SPLIT", "on") != "off"     # (Server.warm_roads; off: both lanes plan ahead)
 CELL_HOME_M = 100e3         # m from an anchor its road plans reach at most, by far (Server.cell_home)
 PLAN_ELSEWHERE_S = 120.0    # s a cell's plans are waited for from there before they are made here after all
+# Fork experiment (default off): waited for longer there, and taken as soon as any process has made them. Made here, on
+# this process's one interpreter lock beside its event loop and far field, one cell took 201 s while both block
+# processes waited for it and a teleport's first block with them (Tokyo 2026-12-25)
+PLAN_PATIENT = os.environ.get("BNGE_PLAN_PATIENT", "0") == "1"
+PLAN_PATIENT_S = 600.0
+PLAN_LOOK_S = 2.0           # s between two looks for them on disk
+
+
+def plans_from(fut, has, limit=PLAN_PATIENT_S, look=PLAN_LOOK_S):
+    """(BNGE_PLAN_PATIENT) Waits for fut, a worker's job planning a cell, or for has(), its plans made by any process.
+    Raises what fut does, and TimeoutError after limit s."""
+    end = time.monotonic() + limit
+    while True:
+        left = end - time.monotonic()
+        if concurrent.futures.wait([fut], timeout=max(0.0, min(look, left))).done:
+            return bool(fut.result())
+        if has():
+            fut.cancel()        # (still queued: not needed; running: it reads them too)
+            return True
+        if left <= look:
+            raise concurrent.futures.TimeoutError()
 LANE_REQUEST, LANE_PREFETCH = 0, 1     # Server.block_pools: the blocks the mod asks for / the prefetch
 # A block whose deck seat was built from stand-in inputs (seatComplete False) is built again later (Server._hm_done,
 # Connection.roads_refresh): SEAT_RETRY_S after the first such build, 2 ** SEAT_RETRY_SHIFT (4) times longer after each
@@ -4672,6 +4693,9 @@ class Server:
         sched = v2host.active()
         if sched is not None:       # (BNE_V2_HOST: no slot held meanwhile; the plan inherits this job's urgency)
             return bool(sched.wait(fut, PLAN_ELSEWHERE_S))
+        shared = getattr(getattr(self, "plan_store", None), "shared", None) if PLAN_PATIENT else None
+        if shared is not None:
+            return plans_from(fut, lambda: shared.has(key))
         return bool(fut.result(timeout=PLAN_ELSEWHERE_S))
 
     def plan_first(self, anchor, cx, cy):
