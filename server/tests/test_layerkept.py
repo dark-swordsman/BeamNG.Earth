@@ -278,6 +278,42 @@ class SmallIndexesTest(unittest.TestCase):
             got = roads._loaded_rows([[[0.0, 0.5, "bridge"]], [], [[0.5, 1.0, "tunnel"]]], 3)
         self.assertEqual(dict(got), {0: [(0.0, 0.5, "bridge")], 1: [], 2: [(0.5, 1.0, "tunnel")]})
 
+    def test_speed_rows_in_arrays(self):
+        import dirsigns
+        import roadsigns
+        import speedrows
+        import speedsigns
+        rng = np.random.default_rng(7)
+        for turn in range(60):
+            rows = {}
+            for k in rng.permutation(int(rng.integers(0, 15))).tolist():
+                pts = rng.normal(0, 400, 2) + np.cumsum(rng.normal(0, 40, (int(rng.integers(2, 9)), 2)), axis=0)
+                rows[f"r{k}"] = (pts / 1e5, pts, (3.5, int(rng.integers(-1, 2)), 2, 1.0, 0.0),
+                                 [(float(a), f"c{a % 4}") for a in range(k % 4)], [(0.5, 30.0), (0.7, 50)][:k % 3],
+                                 [(0.1, 0.2)] * (k % 2), (0, "primary"))
+            with mock.patch.object(speedrows, "ON", False):
+                self.assertIs(speedrows.pack(rows), rows)
+            with mock.patch.object(speedrows, "ON", True):
+                got = speedrows.pack(rows)
+                odd = {"a": (np.zeros((2, 2)), np.zeros((2, 2)), (1.0, 2.0), [], [], [], (0, "x"))}
+                self.assertIs(speedrows.pack(odd), odd)
+            self.assertIs(type(got), speedrows.Rows)
+            self.assertEqual((list(got), len(got), "r99" in got, got.get("r99")), (list(rows), len(rows), False, None))
+            for (fa, a), (fb, b), c in zip(rows.items(), got.items(), got.values()):
+                for r in (b, c, got[fa], tuple(b)):
+                    self.assertEqual((fa, len(r), tuple(r[2:7])), (fb, 7, a[2:]))
+                    for k in (0, 1):
+                        self.assertEqual((r[k].dtype, r[k].shape, r[k].tobytes()), (a[k].dtype, a[k].shape, a[k].tobytes()))
+            box = (-100.0, -100.0, 100.0, 100.0)
+            ring = {"r1": -1}
+            for make in (lambda rs: speedsigns._arrays(list(rs.values()), box),
+                         lambda rs: dirsigns._arrays(rs, box, speedsigns.MARGIN_M, None, {}),
+                         lambda rs: roadsigns.arrays(roadsigns.with_flags(rs, {"r2"}, ring), box)):
+                a, b = make(rows), make(got)
+                self.assertEqual(a is None, b is None)
+                for x, y in zip(a or (), b or ()):
+                    self.assertEqual((x.dtype, x.shape, x.tobytes()), (y.dtype, y.shape, y.tobytes()), turn)
+
     def test_shared_texts(self):
         import sharetext
         a, b = "".join(["pav", "ed road"]), "".join(["paved", " road"])

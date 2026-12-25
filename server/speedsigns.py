@@ -25,6 +25,7 @@ import navgraph
 import roads
 import signroads
 import sharetext
+import speedrows
 
 KERNEL = 98                     # earthfast VERSION with speed_sign_place / speed_sign_mesh
 GENERAL_KERNEL = 171            # ... with speed_sign_general and speed_sign_place's kind, limit before and rank
@@ -113,7 +114,7 @@ def _cell_rows(feats, frame, urban, widths, left_hand, mph, face=STYLE_VIENNA):
     if got is not roads._MISS:
         return got
     with roads._making(st) as mk:
-        got = _cell_rows_made(feats, frame, urban, widths, left_hand, mph, face)
+        got = speedrows.pack(_cell_rows_made(feats, frame, urban, widths, left_hand, mph, face))
     reason = mk.reason
     if reason is None and "_bnge_fallback" in st:
         # (a stand-in layer: mapdata faulted its taker before this making began, so the making itself may end clean;
