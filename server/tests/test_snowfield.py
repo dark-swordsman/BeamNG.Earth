@@ -4,6 +4,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -430,6 +431,37 @@ class FieldTest(unittest.TestCase):
         st = {"ring": "near", "key": None, "tables": {}, "gone": [k]}
         self.assertIn(k, f.publish(st))
         self.assertNotIn(k, f.cells)
+
+
+class DroppedGroundTest(FieldTest):
+    """FieldTest with BNGE_SNOW_GROUND and BNGE_SNOW_DROP: the grounds come back from their files each time."""
+
+    def setUp(self):
+        import snowfield
+        for name in ("SNOW_GROUND", "SNOW_DROP"):
+            p = mock.patch.object(snowfield, name, True)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_far_to_near_takes_the_clear_day(self):
+        self.skipTest("asks for the kept ground itself")
+
+    def test_the_same_tables_and_nothing_kept(self):
+        import snowfield
+        tables = []
+        for drop in (False, True):
+            with mock.patch.object(snowfield, "SNOW_DROP", drop):
+                _sf, f = self.field(-4.0, 0.2, 4)
+                self.gibs(f, True)
+                for hour in range(3):
+                    self.now = self.T0 + hour * 3600
+                    self.run_ring(f, 39.9, -105.1, "near")
+                    self.run_ring(f, 39.9, -105.1, "far")
+                    tables.append((drop, {k: (c.table, c.states, c.z_cell) for k, c in f.cells.items()}))
+                held = [c for c in f.cells.values() if isinstance(c.ground, tuple) or c.gground is not None]
+                self.assertEqual(bool(held), not drop)
+        self.assertEqual(repr([t for d, t in tables if d]), repr([t for d, t in tables if not d]))
+        self.assertTrue(any(c[0] is not None for c in tables[-1][1].values()))
 
 
 class WiringTest(unittest.TestCase):

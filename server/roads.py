@@ -896,8 +896,40 @@ _NO_RANGES = []                     # (the row of a road with no range of its ow
 RANGE_ROWS = os.environ.get("BNGE_RANGE_ROWS", "0") == "1"
 
 
+# (fork experiment BNGE_ROWS_LISTS, off: a layer's rows, once every feature has one, in a list by feature instead of a
+# dictionary: 8 bytes a row, not ~100 with its key; the session's memo is the same list)
+ROWS_LISTS = os.environ.get("BNGE_ROWS_LISTS", "0") == "1"
+
+
+class _FullRows(list):
+    """{feature: row} of every feature 0..n-1, read as the dictionary it stands for; no row is added or replaced."""
+    __slots__ = ()
+
+    def get(self, i, d=None):
+        return self[i] if 0 <= i < len(self) else d
+
+    def setdefault(self, i, row=None):
+        return self[i]
+
+    def __contains__(self, i):
+        return 0 <= i < len(self)
+
+    def __iter__(self):
+        return iter(range(len(self)))
+
+    keys = __iter__
+
+    def values(self):
+        return list.__iter__(self)
+
+    def items(self):
+        return enumerate(list.__iter__(self))
+
+
 def _loaded_rows(rows, n):
     """{i: row} of the first n of a file's rows."""
+    if ROWS_LISTS:
+        return _FullRows([[(a, b, sys.intern(k)) for a, b, k in r] or _NO_RANGES for r in rows[:n]])
     if RANGE_ROWS:
         return {i: [(a, b, sys.intern(k)) for a, b, k in rows[i]] or _NO_RANGES for i in range(n)}
     return {i: [tuple(r) for r in rows[i]] for i in range(n)}
@@ -1540,6 +1572,10 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
                     st["_ranges_short_until"] = mem["until"]
             mraw, mlvl = mem["raw"], mem["lvl"]     # (shared: level_ranges and the rest hand out copies)
             n = len(feats)
+            if ROWS_LISTS:
+                _rows_load(st, *(m if type(m) is _FullRows else _FullRows(m) for m in (mraw, mlvl)), bool(mem["rule"]),
+                           short=mem.get("until") is not None)
+                return
             _rows_load(st, {i: mraw[i] for i in range(n)}, {i: mlvl[i] for i in range(n)}, bool(mem["rule"]),
                        short=mem.get("until") is not None)
             return
@@ -1566,9 +1602,9 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
             mk = _ranges_mem_key(st)
             if mk is not None:
                 with _FACTS_LOCK:
-                    _FACTS_MEM[mk] = {"raw": [raw_m[i] for i in range(len(feats))],
-                                      "lvl": [lvl_m[i] for i in range(len(feats))], "rule": bool(got.get("rule")),
-                                      "until": None}
+                    _FACTS_MEM[mk] = {"raw": raw_m if ROWS_LISTS else [raw_m[i] for i in range(len(feats))],
+                                      "lvl": lvl_m if ROWS_LISTS else [lvl_m[i] for i in range(len(feats))],
+                                      "rule": bool(got.get("rule")), "until": None}
                     while len(_FACTS_MEM) > FACTS_MEM_KEPT:
                         _FACTS_MEM.popitem(last=False)
             return
@@ -1613,6 +1649,12 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
             if st.get("_rows") is snap:
                 for i, r in lvl_s.items():
                     snap.lvl.setdefault(i, r)
+                if ROWS_LISTS and len(snap.lvl) == len(feats) and type(snap.lvl) is dict:
+                    # (every feature's now: the snapshot replaced by one of lists; who still holds the old one reads on)
+                    full = _FullRows([snap.lvl[i] for i in range(len(feats))])
+                    whole = len(snap.raw) == len(feats)
+                    st["_rows"] = Rows(_FullRows([snap.raw[i] for i in range(len(feats))]) if whole else snap.raw,
+                                       snap.rul, full, snap.rule)
     else:
         d = _short_rows_entry(st, reason).lvl     # (short: never published; the layer marked unless on its rule)
         for i, r in lvl_s.items():

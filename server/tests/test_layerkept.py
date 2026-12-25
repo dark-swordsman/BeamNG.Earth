@@ -254,6 +254,30 @@ class SmallIndexesTest(unittest.TestCase):
         self.assertIs(f.__dict__["_tag_ranges"][1], roads._NO_RANGES)
         self.assertEqual(roads._NO_RANGES, [])
 
+    def test_rows_in_lists(self):
+        def rows(on):
+            roads._FACTS_MEM.clear()
+            f = layer()
+            f.rules["flags"] = mapgeom.RuleTable(np.array([0, 2], np.int32), np.array(["is_bridge", "is_tunnel"]),
+                                                 np.array([0.25, 0.0], np.float32), np.array([0.5, 1.0], np.float32))
+            with mock.patch.object(roads, "ROWS_LISTS", on):
+                got = [(roads.raw_level_ranges(f, i), roads.level_ranges(f, i)) for i in range(3)]
+                got += [roads._level_memo(f, [0, 1, 2]), roads._raw_all(f), roads.rule_level_ranges_near(f)]
+            return got, f.__dict__["_rows"]
+        (want, old), (got, new) = rows(False), rows(True)
+        self.assertEqual(got, want)
+        self.assertIs(type(new.lvl), roads._FullRows)
+        self.assertIs(type(old.lvl), dict)
+        for a, b in ((old.raw, new.raw), (old.lvl, new.lvl)):
+            self.assertEqual(dict(b), a)
+            self.assertEqual((list(b), len(b), dict(b.items()), list(b.values())),
+                             (sorted(a), len(a), a, [a[i] for i in sorted(a)]))
+            self.assertEqual(([i in b for i in (0, 2, 3, -1)], b.get(1), b.get(3), b.get(3, 5), b.setdefault(1, "x")),
+                             ([True, True, False, False], a[1], None, 5, a[1]))
+        with mock.patch.object(roads, "ROWS_LISTS", True):
+            got = roads._loaded_rows([[[0.0, 0.5, "bridge"]], [], [[0.5, 1.0, "tunnel"]]], 3)
+        self.assertEqual(dict(got), {0: [(0.0, 0.5, "bridge")], 1: [], 2: [(0.5, 1.0, "tunnel")]})
+
     def test_shared_texts(self):
         import sharetext
         a, b = "".join(["pav", "ed road"]), "".join(["paved", " road"])

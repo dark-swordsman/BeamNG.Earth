@@ -104,6 +104,11 @@ def _ground_bytes(g, zmin, zmax):
     return _GROUND_HEAD.pack(_GROUND_MAGIC, len(g[0]), int(zmin), int(zmax), zlib.crc32(body)) + body
 
 
+# BNGE_SNOW_DROP (fork experiment, off by default; needs BNGE_SNOW_GROUND's files): a cell's two grounds are read only
+# while its table is made (once an hour, or 6 h), so they go after it and come back from their files the next time.
+SNOW_DROP = SNOW_GROUND and os.environ.get("BNGE_SNOW_DROP", "0") == "1"
+
+
 def _read_ground(path):
     """(z, aspect, lat, lon, n, r, c, zmin, zmax) of _ground_bytes' file, or None (none there, or not whole)."""
     try:
@@ -518,9 +523,9 @@ class SnowField:
                 return fast._ef.snowobs_cell_counts(g[0], g[1], g[2], g[3], g[4], obs, box, k0, n).astype(np.int64)
         return None
 
-    def _counts(self, cell, day_win, k0, n):
+    def _counts(self, cell, day_win, k0, n, g=None):
         """The cell's band counts from one IMS day's window (None: no map there)."""
-        g = cell.ground
+        g = cell.ground if g is None else g
         if not g or g[0].size == 0 or day_win is None:
             return None
         r0, c0, win, _box = day_win
@@ -611,17 +616,21 @@ class SnowField:
             if not times:
                 continue
             g = self._ground(cell)
+            if SNOW_DROP:
+                cell.ground = g if not g else None
             if not g:
                 out[cell.key] = (None, [], None, None, now)
                 continue
             zmin, zmax = g[7], g[8]
             k0, n = ef.snowfield_rows(zmin, zmax)
-            today = self._counts(cell, obs_days[0][1] if obs_days else None, k0, n)
-            before = self._counts(cell, obs_days[1][1] if len(obs_days) > 1 else None, k0, n)
+            today = self._counts(cell, obs_days[0][1] if obs_days else None, k0, n, g)
+            before = self._counts(cell, obs_days[1][1] if len(obs_days) > 1 else None, k0, n, g)
             clear = None
             if not cell.far:            # (the clear-satellite rule: the near ring's cells)
                 try:
                     clear = self._clear_counts(cell, k0, n)
+                    if SNOW_DROP:
+                        cell.gground = None
                 except Exception as e:      # (GIBS down: IMS alone this time)
                     log.info("snow field: no clear day for %s: %s: %s", cell.key, type(e).__name__, e)
             upto = snowmod.hour_index(times, now)

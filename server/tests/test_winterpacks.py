@@ -120,6 +120,20 @@ class LeafTest(Base):
         g = p.leaf_grid()
         self.assertEqual((g.evergreen.shape, g.res, g.west, g.north, g.scale), ((3600, 7200), 0.05, -180.0, 90.0, 250))
 
+    def test_the_grid_mapped_from_its_file(self):
+        """BNGE_LEAF_MAPPED: the same grid, as views of a file; without a place for the file, the arrays themselves."""
+        want = wp.Packs(self.cache, Fetcher(site())).leaf_grid()
+        with mock.patch.object(wp, "LEAF_MAPPED", True):
+            p = wp.Packs(self.cache, Fetcher(site()))
+            got = p.leaf_grid()
+            self.assertFalse(got.trees.flags.owndata or got.trees.flags.writeable)
+            self.assertAlmostEqual(p.evergreen_share(44.25, -72.6), 0.8)
+            with mock.patch("sharedtables.publish", side_effect=OSError("disk full")):
+                plain = wp.Packs(self.cache, Fetcher(site())).leaf_grid()
+        for g in (got, plain):
+            self.assertTrue(np.array_equal(g.evergreen, want.evergreen) and np.array_equal(g.trees, want.trees))
+            self.assertEqual(g[2:], want[2:])
+
     def test_versions_name_each_build(self):
         p = wp.Packs(self.cache, Fetcher(site()))
         self.assertEqual(p.versions(), {"leaftype": "v1-0123456789abcdef", "watershare": "v1-fedcba9876543210"})

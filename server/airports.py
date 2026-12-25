@@ -1140,6 +1140,11 @@ class SharedAirportDB(AirportDB):
         self._cells, self._group_of, self._infl, self._sel = {}, {}, {}, {}
 
 
+# (fork experiment BNGE_AIRPORTS_MAPPED, off, needs BNGE_SHARED_TABLES: the server's main process reads its runway rows
+# from the workers' mapped file too, each made when asked for: ~20,000 Runway objects with their ends, ~20 MB)
+MAIN_MAPPED = os.environ.get("BNGE_AIRPORTS_MAPPED", "0") == "1"
+
+
 def shared_dir(cache_dir):
     return os.path.join(cache_dir, "airports", "shared")
 
@@ -1559,6 +1564,8 @@ def load_for_run(cache_dir, fetcher, deadline_s=RUN_LOAD_S):
             if SHARED_TABLES:       # (the mapped table behind the run file: (path, sha256, its path, its sha256))
                 try:
                     run += write_shared(cache_dir, lean)
+                    if MAIN_MAPPED:     # (the server's own rows out of the same file; its airports and helipads stay)
+                        db.runways = read_shared(*run[2:4]).runways
                 except Exception as e:
                     log.warning("airports: no mapped runway table (%s: %s): each worker loads its own",
                                 type(e).__name__, e)

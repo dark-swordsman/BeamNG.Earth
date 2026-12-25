@@ -242,6 +242,28 @@ class FallbackTest(Base):
                 with self.assertRaises(ValueError):
                     airports.read_shared(p, hashlib.sha256(body).hexdigest())
 
+    def test_the_main_process_maps_its_runways(self):
+        a, r, _ = af.world()
+
+        class Store:
+            def __init__(self, *_):
+                pass
+
+            def load(self, max_age=None):
+                return airports.AirportDB.from_csv(a, r)
+        db = Store().load()
+        with mock.patch.object(airports, "Store", Store), mock.patch.object(airports, "start_refresh"):
+            with mock.patch.object(airports, "SHARED_TABLES", True), mock.patch.object(airports, "MAIN_MAPPED", True):
+                mapped, run = airports.load_for_run(self.dir, None)
+            self.addCleanup(airports.release_run, run[0])
+        self.assertIsInstance(mapped.runways, airports._MappedRunways)
+        self.assertEqual(list(mapped.runways), list(db.runways))
+        self.assertEqual((mapped.airports, mapped.helipads, mapped._by_airport),
+                         (db.airports, db.helipads, db._by_airport))
+        for rw in db.runways[:20]:
+            self.assertEqual(mapped.near(rw.le.lat, rw.le.lon, 5000.0), db.near(rw.le.lat, rw.le.lon, 5000.0))
+            self.assertEqual(mapped.runways_of(rw.airport_ident), db.runways_of(rw.airport_ident))
+
     def test_load_for_run(self):
         a, r, _ = af.world()
 

@@ -288,11 +288,32 @@ def _out(a):
     return a if a.ndim else float(a[()])
 
 
+# (fork experiment BNGE_LEAF_MAPPED, off: the whole earth's leaf grid, 2 x 26 MB, as a file the process maps: only the
+# pages of the places read are in memory, and those the system can take back)
+LEAF_MAPPED = os.environ.get("BNGE_LEAF_MAPPED", "0") == "1"
+
+
+def _mapped(cache_dir, version, bands):
+    """bands {name: array} as read-only views of their file under cache_dir; the arrays themselves when there is none."""
+    import sharedtables
+    folder = os.path.join(cache_dir, "winterpacks", "shared")
+    try:
+        path, sha = sharedtables.publish(folder, "leaftype", 1, version, sharedtables.pack("leaftype", 1, version, {},
+                                                                                         bands))
+        got = sharedtables.load(path, sha, "leaftype", 1, version)[1]
+        sharedtables.sweep(folder, keep=(path,))
+        return got
+    except (OSError, ValueError, KeyError) as e:
+        log.info("winterpacks leaftype: not mapped: %s: %s", type(e).__name__, e)
+        return bands
+
+
 class Packs:
     """Both packs of one cache folder (packs(): one per process and folder)."""
 
     def __init__(self, cache_dir, fetcher, local=None):
         local = local or local_dir()
+        self.cache_dir = cache_dir
         self.leaf = Pack(cache_dir, fetcher, LEAF, local)
         self.water = Pack(cache_dir, fetcher, WATER, local)
         self.lock = threading.Lock()
@@ -320,8 +341,10 @@ class Packs:
             if body is not None:
                 try:
                     a = _decode_png(body, "LA", LEAF_W, LEAF_H)
-                    got = LeafGrid(np.ascontiguousarray(a[:, :, 0]), np.ascontiguousarray(a[:, :, 1]),
-                                   1.0 / LEAF_PER_DEG, -180.0, 90.0, SCALE)
+                    bands = {"evergreen": np.ascontiguousarray(a[:, :, 0]), "trees": np.ascontiguousarray(a[:, :, 1])}
+                    if LEAF_MAPPED and self.cache_dir:
+                        bands = _mapped(self.cache_dir, f["sha256"][:16], bands)
+                    got = LeafGrid(bands["evergreen"], bands["trees"], 1.0 / LEAF_PER_DEG, -180.0, 90.0, SCALE)
                 except Exception as e:
                     log.warning("winterpacks leaftype: %s: %s", type(e).__name__, e)
         with self.lock:
