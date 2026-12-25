@@ -3,6 +3,18 @@
 For the last step of the performance work, once testing and the visual check are done. No pull request: one issue with what we found, so
 the maintainers can pick what they want to build.
 
+## 0a. The visual check, by video
+
+Not by hand in the game: the same drives recorded twice at 1080p60, and watched side by side.
+
+- **Old** = upstream's code at the base commit, their own kernel, no switches. **New** = our code, everything on.
+- Several areas (dense city, a second city, suburbs or desert, mountains, open country), from the same starting cache, with the same time of day,
+  fixed clear weather and no traffic, so that what differs is ours.
+- Stacked top (old) and bottom (new), each with its frame time graph. Matched by place on the route, because the mod holds the car while ground
+  loads and the two fall out of step; how far apart they are in time is shown on the picture.
+- Also standing views with everything loaded, compared picture by picture: these show missing or changed things apart from loading.
+- Recording costs the game something. Performance numbers come from runs without recording.
+
 ## 0. Before anything is published: dark's own review
 
 Order of the last steps: visual check, then this review, then the issue and the folder. Nothing goes out that dark has not read,
@@ -18,6 +30,19 @@ understood and tried. To make that doable:
   - what tests cover it, and what nobody has checked.
 - **A checklist** with three boxes a change: understood, tried, keep or drop. dark ticks them; an unticked change is not in the report.
 - Anything dark can't follow from its page gets a simpler page or simpler code, or is dropped.
+
+## What was already there, and what is ours
+
+The report keeps these apart, on every page and in the issue. Checked 2026-12-24 against `8c09ea1d6`:
+
+| | Examples |
+|---|---|
+| **Already in the project; we only measured it** | Quality presets Low to Extreme; ground grid 1 or 2 m (`groundGrid`, `BNGE_GROUND_SQUARE`); ground photo size; terrain detail; building and tree distance; the memory limit setting (`maxRamGb`, `--max-ram-gb`); core limits; `BNE_DEM_ZOOM` |
+| **Already there, changed by us** | The memory limit: it did not hold (13.4 GB with 8 GB set); our switches make it hold much closer |
+| **New, ours** | All 68 switches in the everything-on setup, the mod's nine switches (`ONE_REBIND`, `NEAR_ONLY`, ...), `BNE_RAILWAYS=off` with its menu entry, the measuring tools |
+
+A gain from an existing setting is advice to players or a different default, never presented as our optimisation. Check the list again on the
+final base commit: `git grep -w NAME <base commit>` finds nothing for a name that is ours.
 
 ## 1. The issue
 
