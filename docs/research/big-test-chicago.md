@@ -52,3 +52,30 @@ all for the original.
 
 The two did not do the same work: the original made far fewer road tiles before the replay ended, so its CPU is not that of the same
 finished world. The CPU difference is therefore a rough figure, not a like-for-like one; why it made so few was not looked into.
+
+## Teleport tour in the game
+
+Same day and PC. One game session teleported over eight places from the base cache, 60 s at each: seconds until the world is ready.
+"Before" is every switch on but `BNGE_PLAN_LEAVE`, commit 362778e09 or later; the last three columns have it (c4aa996ac). One run a column.
+
+| | Original | 8 GB, before | 8 GB | 8 GB, again | 7.5 GB |
+|---|---|---|---|---|---|
+| Chicago | 23.3 | 12.2 | 9.1 | 9.1 | 9.5 |
+| Manhattan | 25.1 | 11.0 | 11.2 | 11.1 | 5.0 |
+| Phoenix | 12.1 | 4.0 | 4.1 | 4.0 | 5.0 |
+| Kansas fields | 8.0 | 4.0 | 4.0 | 4.0 | 4.0 |
+| London | 12.5 | 5.6 | 5.8 | 5.1 | 4.0 |
+| Tokyo | 79.4 | 8.0 | 7.0 | 6.0 | 7.0 |
+| Innsbruck | 17.1 | **88.5** | **8.0** | 19.1 | 14.0 |
+| Chicago again | not within 300 s | 13.1 | 4.0 | 15.1 | 6.0 |
+| Server memory, peak MB (PSS) | 18,348 | 8,744 | 8,796 | 8,692 | 8,375 |
+| One-second samples over 8,192 MB | 928 of 953 | 25 of 627 | 70 of 534 | 56 of 554 | 3 of 535 |
+
+- **What `BNGE_PLAN_LEAVE` fixes:** a teleport's first block goes to the block worker that also plans map cells for the server's own process.
+  Those requests were never cancelled, so Innsbruck waited behind Tokyo's cells, 40-100 CPU-s each. The switch gives up road plans of a place
+  that was left, wherever they are made: those requests, plan-ahead threads, blocks, trees, the traffic graph, far tiles.
+- A first version left out the server's own requests: Innsbruck then took 188 s (one run).
+- **The limit is a target, not a ceiling.** `--max-ram-gb 8` goes ~0.6 GB over for up to a minute in dense cities; at 7.5 the server passed
+  8 GB for 3 s, by 0.2 GB, and was no slower (one run).
+- A stopped far tile logs an error line; the tile is of the place left.
+- Seen on the way, not changed: `railunderpass.holes` catches the stop as any error, so a block given up there goes on without its hole.
