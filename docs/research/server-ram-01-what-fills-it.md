@@ -401,3 +401,28 @@ A snapshot needs free memory for the forked copies (they share pages, but busy p
 - No probed run was made with the best setups, so what remains in them is known by process, not by owner.
 - The full test suite was not run on the probe branch, nor its settings check (`test_env_keys`).
 - The probe was checked on a small made-up process and by its totals, not by unit tests.
+
+## 9. What fills it now
+
+MEASURED 2026-12-24, one probed run of the same cold drive, `--max-ram-gb 8`, every switch of the index on (branch `perf/mem-probe-now`: c4aa996ac and
+the probe). 6 processes. Peak 7,141 PSS: 6,176 of own memory and 965 of mapped files. The snapshot, own memory in MiB:
+
+| Owner | Original, Auto (section 2) | Now, 8 GB |
+|---|---|---|
+| Map layers, with memos and dropped layers | 5,264 | 2,166 |
+| Elevation tiles | 2,190 | 16 (now shared mapped files) |
+| Cell archive reader (`cip`) | 1,334 | 42 |
+| Plan sets and other planner data | 1,616 | 202 (merged sets may now sit in native memory) |
+| Sea and lake rasters | 332 | 13 (now mostly mapped files) |
+| Ground photo, height chunks, photo tiles | 558 | 244 |
+| Native memory in use | 1,363 | 967 |
+| Freed, still held by malloc | 1,009 | 296 |
+| Everything else | 2,724 | 1,990 |
+| **All** | **16,390** | **5,936** |
+
+- The two columns differ in the limit and in the number of processes (11 and 6), not in the switches alone.
+- **Map layers are still the largest owner:** 1,135 of the 2,166 is memos worked out from them, 961 the columns, 70 held outside the cache.
+- Copies of data another process holds: 525 of 1,618 in blocks of 64 KB or more, down from 6,308 of 9,198. Largest: building columns
+  (124) and infrastructure columns (98); only road layers are shared today.
+- "Everything else" holds 378 of code and objects with no named owner, ~490 of malloc overhead and unnamed areas, and small owners.
+- One place only. The teleport tour, which peaks at 8.7-8.8 GB, was not probed.
