@@ -49,7 +49,7 @@ FORMAT = 2                  # (2: the OSM road tags' build in the key, joined at
 STATE = ("_lanes_built", "_rails_built", "_osm_built", "_rail_nodes", "_sign_nodes", "_road_revision",
          "_lane_section_joints")
 MEMOS = ("_xy_in", "_centres", "_boxes", "_boxes_in", "_ll_boxes", "_lonlat_boxes", "_feature_boxes", "_ecef",
-         "_id_pos", "_ids_at")      # pure in the arrays, made again when asked for: not kept
+         "_id_pos", "_id_index", "_ids_at")      # pure in the arrays, made again when asked for: not kept
 FIELDS = ("layer", "ids", "kind", "part_off", "ring_off", "coord_off", "lonlat", "en", "own", "clipped", "attrs", "rules")
 _T = "\x00t"                # the marks in the JSON: a tuple,
 _A = "\x00a"                # a numpy array [dtype, shape, its bytes in hex],

@@ -39,6 +39,7 @@ import deckgeom
 import dnp
 import fast
 import groundlines
+import idrows
 
 import jobtrace
 import layerkept
@@ -411,10 +412,7 @@ def home_copy(feats, i):
         return None
     if "_bnge_fallback" in other.__dict__ or mapdata._layer_stale(other):
         revisit.fault(here=True)        # (a stand-in or stale home copy, held: its first taker had the fault)
-    pos = other.__dict__.get("_id_pos")
-    if pos is None:
-        pos = other.__dict__["_id_pos"] = {fid: j for j, fid in enumerate(other.ids.tolist())}
-    j = pos.get(feats.ids[i])
+    j = _id_pos(other).get(feats.ids[i])
     return None if j is None else (other, j)
 
 
@@ -463,9 +461,7 @@ def _home_keep(feats, homes, cells):
         snap, rule = st.get("_rows"), bool(st.get("_lidar_rule"))
         if snap is None or snap.rule and not rule or rule and _run_facts_path(st) is None:
             continue                    # (ranges on the rule: kept as long as the run's own file keeps them, no longer)
-        pos = st.get("_id_pos")
-        if pos is None:
-            pos = st["_id_pos"] = {fid: j for j, fid in enumerate(other.ids.tolist())}
+        pos = _id_pos(other)
         ids, lvl = feats.ids, snap.lvl
         mine = [(i, pos.get(ids[i])) for i, h in enumerate(homes) if h == c]
         if any(j is not None and j not in lvl for _i, j in mine):
@@ -700,10 +696,7 @@ def _level_lists(feats, idx):
             if other is not None:
                 if "_bnge_fallback" in other.__dict__ or mapdata._layer_stale(other):
                     standin = True          # (a stand-in or stale home copy, held: its first taker had the fault)
-                pos = other.__dict__.get("_id_pos")
-                if pos is None:
-                    pos = other.__dict__["_id_pos"] = {fid: k for k, fid in enumerate(other.ids.tolist())}
-                j = pos.get(feats.ids[i])
+                j = _id_pos(other).get(feats.ids[i])
             if j is None:
                 own.append(i)
             else:
@@ -897,6 +890,17 @@ class _making:
 
 
 _NO_RANGES = []                     # (the row of a road with no range of its own, one for all: nobody changes a row)
+# (fork experiment BNGE_RANGE_ROWS, off: that row for the tag ranges, the level rows and rows from a file too, and a road
+# whose tag, raw and level rows say the same keeps one of them: five in six are empty, and each was a list of its own
+# five times over in a process)
+RANGE_ROWS = os.environ.get("BNGE_RANGE_ROWS", "0") == "1"
+
+
+def _loaded_rows(rows, n):
+    """{i: row} of the first n of a file's rows."""
+    if RANGE_ROWS:
+        return {i: [(a, b, sys.intern(k)) for a, b, k in rows[i]] or _NO_RANGES for i in range(n)}
+    return {i: [tuple(r) for r in rows[i]] for i in range(n)}
 
 
 def _rows_put(st, snap, part, idx, rows, reason):
@@ -941,6 +945,8 @@ def _layer_memo(feats, name, make):
 def _layer_memo_keyed(feats, name, key, make):
     """_layer_memo of the entry key of feats' dict memo name."""
     st = feats.__dict__
+    if name in layerkept.AT:        # (BNGE_LAYER_KEPT_AT, off)
+        layerkept.at(feats, name)
     memo = st.get(name)
     got = memo.get(key) if memo is not None else None
     if got is not None:
@@ -1540,8 +1546,8 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
         got = _facts_load(feats, "ranges", None)
         if got is not None and len(got.get("raw", ())) == len(feats) and len(got.get("lvl", ())) == len(feats):
             n = len(feats)
-            _rows_load(st, {i: [tuple(r) for r in got["raw"][i]] for i in range(n)},
-                       {i: [tuple(r) for r in got["lvl"][i]] for i in range(n)}, False)
+            _rows_load(st, _loaded_rows(got["raw"], n),
+                       _loaded_rows(got["lvl"], n), False)
             return
     if load_only:
         st["_ranges_state"] = "loadable"        # (the eager build waits for level_ranges: road_specs reads the raw)
@@ -1554,8 +1560,8 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
         got, mine = xproc.once(run_path + ".lock", lambda: _run_facts_load(run_path, len(feats)), FACTS_WAIT_S)
         if got is not None:
             n = len(feats)
-            raw_m = {i: [tuple(r) for r in got["raw"][i]] for i in range(n)}
-            lvl_m = {i: [tuple(r) for r in got["lvl"][i]] for i in range(n)}
+            raw_m = _loaded_rows(got["raw"], n)
+            lvl_m = _loaded_rows(got["lvl"], n)
             _rows_load(st, raw_m, lvl_m, bool(got.get("rule")))
             mk = _ranges_mem_key(st)
             if mk is not None:
@@ -1580,7 +1586,7 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
                 rows = _raw_all(feats)
             else:
                 rows, prov = adm.capture(feats, _raw_all)
-            raw = fast._ef.range_snapshot(rows, len(feats))
+            raw = [rows[i] for i in range(len(feats))] if RANGE_ROWS else fast._ef.range_snapshot(rows, len(feats))
             near = _near_bridge_ends(feats)
             answers = _lidar_answers(feats) if LIDAR_GAPS_ON else {}
             with _FACTS_LOCK:
@@ -1589,7 +1595,11 @@ def _cell_ranges_claimed(feats, st, tried, load_only):
             _level_many(feats, todo, memo=lvl_s)
             if ruled and st.get("_lidar_rule"):
                 revisit.fault(lidar=True)       # (as level_ranges: built on the rule for want of the lidar)
-            lvl = fast._ef.range_snapshot(lvl_s, len(feats))
+            if RANGE_ROWS:              # (the memo's own rows, a level row that says what its raw one does being that one)
+                lvl = [a if a == b else b for a, b in zip(raw, (lvl_s[i] or _NO_RANGES for i in range(len(feats))))]
+                lvl_s.update(enumerate(lvl))
+            else:
+                lvl = fast._ef.range_snapshot(lvl_s, len(feats))
     except BaseException:
         if mine:
             import xproc
@@ -2092,7 +2102,7 @@ def _level_ranges_many(feats, idx):
     for k, i in enumerate(idx):
         extra = list(own.get(i) or ()) if own is not None else []
         extra += far.get(i, ())
-        out.append(list(tags[i]))
+        out.append(tags[i] if RANGE_ROWS else list(tags[i]))
         if extra:
             rows.append((k, i, extra))
     if rows:
@@ -2230,10 +2240,7 @@ def _gradesep_many(feats, idx):
             hook = other.__dict__.get("_bnge_gradesep")    # one held gave no fault at all. tq440 A, L9)
             if hook is None:
                 continue
-            pos = other.__dict__.get("_id_pos")
-            if pos is None:
-                pos = other.__dict__["_id_pos"] = {f: j for j, f in enumerate(other.ids.tolist())}
-            j = pos.get(fid)
+            j = _id_pos(other).get(fid)
             if j is not None:
                 got.extend(hook(other).get(j) or ())
         if got:
@@ -2319,7 +2326,8 @@ def _tag_flat(feats):
 def _tag_ranges_all(feats):
     off, rng, kinds = _tag_flat(feats)
     rl, kl, ol = rng.tolist(), kinds.tolist(), off.tolist()
-    return [[(rl[r][0], rl[r][1], _KIND_NAMES[kl[r]]) for r in range(ol[i], ol[i + 1])] for i in range(len(feats))]
+    return [_NO_RANGES if RANGE_ROWS and ol[i] == ol[i + 1] else
+            [(rl[r][0], rl[r][1], _KIND_NAMES[kl[r]]) for r in range(ol[i], ol[i + 1])] for i in range(len(feats))]
 
 
 PASSAGE_M = 40.0        # m: a tunnel range this short between two bridge ranges is a passage through a tower
@@ -3380,6 +3388,16 @@ def joint_desc(copies, fn):
     return fast._ef.joint_desc(cells, rows)
 
 
+def _id_pos(f):
+    """{road id: row} of a layer (a .get of it), made once (kept on it)."""
+    got = idrows.of(f)
+    if got is None:
+        got = f.__dict__.get("_id_pos")
+        if got is None:
+            got = f.__dict__["_id_pos"] = {fid: j for j, fid in enumerate(f.ids.tolist())}
+    return got
+
+
 def _id_rows(f):
     """{road id: [rows]} of a layer, made once (kept on it)."""
     got = f.__dict__.get("_id_rows")
@@ -3400,7 +3418,8 @@ class _Copies:
 
     def get(self, fid, default=None):
         fid = str(fid)
-        out = [(f, i) for f in self.cells for i in _id_rows(f).get(fid, ())]
+        out = [(f, i) for f in self.cells for ix in (idrows.of(f),)
+               for i in (_id_rows(f).get(fid, ()) if ix is None else ix.rows(fid))]
         return out if out else default
 
 

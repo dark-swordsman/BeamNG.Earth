@@ -205,6 +205,40 @@ class SmallIndexesTest(unittest.TestCase):
                 self.assertEqual(of(lean, (x, y, x + w, y + w)), of(groups, (x, y, x + w, y + w)))
 
 
+    @unittest.skipUnless(textcodes._Rows, "needs the fork's kernel")
+    def test_id_rows(self):
+        import idrows
+        ids = np.array([f"id{k % 700:05d}é" for k in range(900)])
+        once = np.array([f"w{k * 7919 % 1000}" for k in range(1000)])
+        for a in (ids, once, ids[:0]):
+            t = textcodes.Text.of(a)
+            f, g = (mapgeom.Features.__new__(mapgeom.Features) for _ in range(2))
+            f.ids, g.ids = t, a
+            with mock.patch.object(idrows, "ON", True):
+                pos, copies = roads._id_pos(f), roads.copies_of([f])
+                self.assertIsInstance(pos, idrows.IdRows)
+                self.assertNotIn("_id_pos", f.__dict__)
+                want, theirs = roads._id_pos(g), roads.copies_of([g])
+                self.assertIsInstance(want, dict)       # (its ids are not coded)
+                for fid in [*a.tolist()[:800], "", "nope", "zz", "w"]:
+                    self.assertEqual(pos.get(fid), want.get(fid))
+                    self.assertEqual([i for _f, i in copies.get(fid) or ()], [i for _f, i in theirs.get(fid) or ()])
+
+    def test_range_rows(self):
+        def ranges(on):
+            f = layer()
+            f.rules["flags"] = mapgeom.RuleTable(np.array([0, 2], np.int32), np.array(["is_bridge", "is_tunnel"]),
+                                                 np.array([0.25, 0.0], np.float32), np.array([0.5, 1.0], np.float32))
+            with mock.patch.object(roads, "RANGE_ROWS", on):
+                got = [(roads.tag_level_ranges(f, i), roads.raw_level_ranges(f, i), roads.level_ranges(f, i)) for i in range(3)]
+                got.append(roads._loaded_rows([[[0.0, 0.5, "bridge"]], [], [[0.5, 1.0, "tunnel"]]], 3))
+            return got, f
+        (want, _), (got, f) = ranges(False), ranges(True)
+        self.assertEqual(got, want)
+        self.assertTrue(any(r for row in got[:3] for r in row))
+        self.assertIs(f.__dict__["_tag_ranges"][1], roads._NO_RANGES)
+        self.assertEqual(roads._NO_RANGES, [])
+
     def test_shared_texts(self):
         import sharetext
         a, b = "".join(["pav", "ed road"]), "".join(["paved", " road"])

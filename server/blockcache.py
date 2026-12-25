@@ -146,6 +146,8 @@ _ENV_IGNORED = frozenset({
     "BNGE_RULE_ROWS",          # (mapgeom: a rule table's rows by offsets, the same rows (test_layerkept))
     "BNGE_TAG_GROUPS",         # (leangroups: a tag file's row groups packed, the same values (test_layerkept))
     "BNGE_BUS_ITEMS_LEAN",     # (busstations: a remembered row's form, the same rows given (test_layerkept))
+    "BNGE_ID_ROWS",            # (idrows: which rows have an id, the same answers (test_layerkept))
+    "BNGE_RANGE_ROWS",         # (roads: equal range rows kept once, the same values (test_layerkept))
     "BNGE_SHARE_TEXTS",        # (sharetext: one string for equal texts, the same values (test_layerkept))
     "BNGE_RAIL_KEPT",          # (railprofile: how many railway heights stay in memory, made again the same)
     "BNGE_CHUNK_GEO_KEPT",     # (heightmap: how many chunks' coordinates stay in memory, worked out again the same)

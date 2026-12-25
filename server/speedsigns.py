@@ -20,6 +20,7 @@ import fast
 import dnp
 import mapcells
 import nativemaths
+import layerkept
 import navgraph
 import roads
 import signroads
@@ -102,6 +103,7 @@ def _cell_rows(feats, frame, urban, widths, left_hand, mph, face=STYLE_VIENNA):
     key = (frame.lat0, frame.lon0, frame.h0, bool(left_hand), urban, widths, bool(mph), face,
            feats.__dict__.get("_lanes_built"))
     st = feats.__dict__
+    layerkept.at(feats, "_speed_rows")      # (BNGE_LAYER_KEPT_AT, off)
     with _lock:
         memo = st.setdefault('_speed_rows', {})
         got = memo.get(key)
