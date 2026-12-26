@@ -52,6 +52,12 @@ dark, 2026-12-25: before the write-up, start the search for optimisations again 
 Known starting points: map cells and plans made again after a small cache drops them (plans are held to 24 MB now), the same tables worked out once in each
 process, and fewer processes with more threads.
 
+Found by the recordings of 2026-12-26 ([both rounds](recordings-2026-12-26.md)):
+
+- **Tokyo never finishes loading in our version** at the 8 GB limit: the distant land stays mostly missing for minutes and the road tiles come late. Seen in both rounds.
+- **A few distant bridge tiles fail and are asked for again, 100 to 230 times** (`brfar`, `ValueError`). The original does it too, at three of the same four tiles.
+- The load boost ends after 2 minutes although Tokyo is still loading; rail data is worked out twice there.
+
 ## What was already there, and what is ours
 
 The report keeps these apart, on every page and in the issue. Checked 2026-12-24 against `8c09ea1d6`:
