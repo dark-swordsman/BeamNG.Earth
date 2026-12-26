@@ -37,7 +37,16 @@ In Chicago, Manhattan, Los Angeles, London and Innsbruck ours is 5 to 22 % lower
 - In those five, ours began the drive with the whole distant view loaded (372 to 433 tiles) and 5,000 to 10,600 trees. The original had 200 to
   350 distant tiles, still loading, and 0 to 1,900 trees, after the same 4 minutes.
 - **Where both began fully loaded, ours is not slower:** Phoenix in both rounds (86 / 89 → 92 / 92) and I-25 in round 2 (105 → 105).
-- **Not proven for the five cities:** that needs a drive where the original has finished loading there too.
+- **Checked in two of the five** with up to 15 minutes to load before the drive, one run each, not filmed:
+
+| | Loading finished after, s | Trees at the start | Frames a second | Frames over 50 ms | Server memory, peak GB |
+|---|---|---|---|---|---|
+| Chicago | 617 → **151** | 8,737 → 8,737 | 92 → 92 | 10 → 3 | 18.5 → **4.8** |
+| Innsbruck | not in 900 → **181** | 835 → 10,640 | 102 → 89 | 18 → 2 | 21.1 → **5.6** |
+
+- **Chicago, both fully loaded: the same frame rate.** Ours was loaded four times sooner.
+- **Innsbruck is still not a like-for-like pair:** after 15 minutes the original had 835 of the 10,640 trees. The lower rate there fits the extra trees,
+  but that is not proven. Manhattan, Los Angeles and London were not checked this way.
 
 ## Tokyo: our weak spot
 
